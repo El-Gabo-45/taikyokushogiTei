@@ -640,6 +640,18 @@ pub fn hashfull() -> u16 {
     search::hashfull()
 }
 
+/// Best root moves with their scores after the most recent search on this
+/// thread (analysis/UI only).
+pub type RootCandidate = (Move, i32);
+
+#[must_use]
+pub fn root_candidates(n: usize) -> Vec<RootCandidate> {
+    search::root_candidates(n)
+        .into_iter()
+        .map(|(m, score)| (Move { inner: m }, score))
+        .collect()
+}
+
 /// Whether the given `piece_type` ID is a royal piece (King, Crown Prince,
 /// or any other piece type whose capture ends the game). Exposed for
 /// external tooling that has to tell royals apart from other pieces.

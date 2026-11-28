@@ -7,7 +7,7 @@
  */
 
 import type { GameState } from '../game/state';
-import type { MoveData, Square } from '../types/board';
+import type { BoardState, MoveData, Square } from '../types/board';
 import { fromViewSquare } from '../game/view';
 import { layoutFor, render, renderOverlay } from './renderer';
 import { openChoiceModal } from './modal';
@@ -152,6 +152,28 @@ export class Controller {
     const board = this.state.board;
     if (!board) return;
 
+    // On-board promotion choice takes precedence over normal selection.
+    const choice = this.state.promotionChoice;
+    if (choice) {
+      if (r === choice.target[0] && c === choice.target[1]) {
+        const promoted = choice.promoted[0];
+        this.state.setPromotionChoice(null);
+        if (promoted) await this.playChoice(promoted);
+        return;
+      }
+      if (
+        choice.decline &&
+        r === choice.decline[0] &&
+        c === choice.decline[1]
+      ) {
+        const plain = choice.plain[0];
+        this.state.setPromotionChoice(null);
+        if (plain) await this.playChoice(plain);
+        return;
+      }
+      this.state.setPromotionChoice(null);
+    }
+
     // If a piece is selected and we click a legal target → play.
     if (this.state.selectedSq) {
       const matches = this.state.legalMoves.filter((m) => m.to[0] === r && m.to[1] === c);
@@ -186,6 +208,46 @@ export class Controller {
     void this.state.inspect(r, c);
   }
 
+  /** Find a nearby empty square for the "stay unpromoted" token. */
+  private findDeclineSquare(target: Square, board: BoardState): Square | null {
+    for (let distance = 1; distance <= 6; distance++) {
+      for (let dr = -distance; dr <= distance; dr++) {
+        for (const dc of [-distance, distance]) {
+          const candidates: [number, number][] = [
+            [target[0] + dr, target[1] + dc],
+            [target[0] + dc, target[1] + dr],
+          ];
+          for (const candidate of candidates) {
+            const r = candidate[0];
+            const c = candidate[1];
+            if (r === undefined || c === undefined) continue;
+            if (r < 0 || r >= 36 || c < 0 || c >= 36) continue;
+            if (board.board[r]?.[c]) continue;
+            if (r === target[0] && c === target[1]) continue;
+            if (this.state.selectedSq?.[0] === r && this.state.selectedSq?.[1] === c) continue;
+            return [r, c];
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Apply one of the on-board promotion choices. */
+  private async playChoice(m: MoveData): Promise<void> {
+    const selected = this.state.selectedSq;
+    if (!selected) return;
+    await this.state.play(
+      selected[0],
+      selected[1],
+      m.to[0],
+      m.to[1],
+      m.promotion,
+      m.mid_sq ?? null,
+    );
+    this.state.clearSelection();
+  }
+
   /** Apply a move—asking the user only when several moves are possible. */
   private async handleTarget(matches: MoveData[]): Promise<void> {
     const board = this.state.board;
@@ -194,6 +256,21 @@ export class Controller {
 
     let target: MoveData | null = matches[0] ?? null;
     if (matches.length > 1) {
+      const promoted = matches.filter((m) => m.promotion);
+      const plain = matches.filter((m) => !m.promotion);
+      const first = matches[0];
+      if (first && promoted.length === 1 && plain.length === 1) {
+        const firstTo = first.to;
+        const targetSq: Square = [firstTo[0], firstTo[1]];
+        this.state.setPromotionChoice({
+          target: targetSq,
+          promoted,
+          plain,
+          decline: this.findDeclineSquare(targetSq, board),
+        });
+        return;
+      }
+      // Other ambiguities (multiple igui victims, etc.) keep the native dialog.
       const choices = matches.map((m, i) => ({
         label: describeMove(m, i),
         detail: [
@@ -275,6 +352,7 @@ export class Controller {
       arrows: this.state.analysisArrows,
       flip: this.state.settings.flip,
       zoom: this.state.settings.zoom,
+      choice: this.state.promotionChoice,
     });
   }
 }

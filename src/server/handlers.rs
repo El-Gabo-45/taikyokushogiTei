@@ -736,6 +736,8 @@ struct SearchOutcome {
     no_moves: bool,
     /// Best move at each completed depth.
     pv: Vec<EngineMove>,
+    /// Highest-scoring root moves (move, score).
+    root_moves: Vec<(EngineMove, i32)>,
 }
 
 /// Run the search on the blocking pool. `depth == RANDOM_DEPTH` picks a
@@ -774,6 +776,7 @@ async fn execute_search(
                 hashfull: crate::hashfull(),
                 no_moves: mv.is_none(),
                 pv: Vec::new(),
+                root_moves: Vec::new(),
             }
         } else {
             let mut pv = Vec::new();
@@ -782,6 +785,7 @@ async fn execute_search(
                     pv.push(mv);
                 }
             });
+            let root_moves = crate::root_candidates(5);
             SearchOutcome {
                 best_move: r.best_move,
                 score: r.score,
@@ -790,6 +794,7 @@ async fn execute_search(
                 hashfull: crate::hashfull(),
                 no_moves: r.best_move.is_none(),
                 pv,
+                root_moves,
             }
         }
     })
@@ -804,6 +809,7 @@ async fn execute_search(
             hashfull: 0,
             no_moves: false,
             pv: Vec::new(),
+            root_moves: Vec::new(),
         }
     }))
 }
@@ -962,6 +968,14 @@ pub async fn post_search(
         depth,
         hashfull: outcome.hashfull,
         pv: outcome.pv.iter().map(|m| move_to_data(m, true)).collect(),
+        root_moves: outcome
+            .root_moves
+            .iter()
+            .map(|(m, score)| crate::server::types::RootMoveInfo {
+                mv: move_to_data(m, true),
+                score: *score,
+            })
+            .collect(),
         tsfen: tsfen_of_snapshot,
     }))
 }

@@ -531,6 +531,15 @@ describe('GameState display preferences and keyboard cursor', () => {
     expect(state.settings.evalSide).toBe('right');
   });
 
+  it('keeps a local game library', () => {
+    const state = freshState();
+    state.board = makeBoard();
+    state.saveToLibrary('Test game');
+    expect(state.games.map((g) => g.name)).toContain('Test game');
+    state.deleteFromLibrary('Test game');
+    expect(state.games.map((g) => g.name)).not.toContain('Test game');
+  });
+
   it('moves the cursor but clamps it to the board', () => {
     const state = freshState();
     state.cursor = [0, 0];

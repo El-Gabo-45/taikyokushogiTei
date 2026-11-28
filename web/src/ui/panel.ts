@@ -127,6 +127,8 @@ export function updatePanels(state: GameState): void {
 
   // ── Score chart ───────────────────────────────────────────
   drawScoreChart(board.score_history);
+  updateGamesPanel(state);
+  updateSearchTree(state);
   updateAnalysisPanel(state);
   updateReviewPanel(state);
 
@@ -158,6 +160,77 @@ export function updatePanels(state: GameState): void {
   if (tsfen && document.activeElement !== tsfen) {
     tsfen.value = board.tsfen;
   }
+}
+
+function moveLabel(m: { from?: [number, number] | null; to: [number, number] }): string {
+  const from = m.from ?? [0, 0];
+  return `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}`;
+}
+
+function updateGamesPanel(state: GameState): void {
+  setText('games-count', String(state.games.length));
+  const list = $<HTMLSelectElement>('games-list');
+  if (!list) return;
+  const filter = $<HTMLInputElement>('games-filter')?.value.trim().toLowerCase() ?? '';
+  const shown = state.games.filter((g) => g.name.toLowerCase().includes(filter));
+  const signature = shown.map((g) => g.name).join('|') + '/' + list.value;
+  if (list.dataset['signature'] !== signature) {
+    list.dataset['signature'] = signature;
+    list.replaceChildren(
+      ...shown.map((g) => {
+        const option = document.createElement('option');
+        option.value = g.name;
+        option.textContent = g.name;
+        return option;
+      }),
+    );
+    if (shown.length && !shown.some((g) => g.name === list.value)) {
+      list.value = shown[0]?.name ?? '';
+    }
+  }
+  setDisabled('btn-games-load', !list.value || state.busy);
+  setDisabled('btn-games-delete', !list.value);
+}
+
+function updateSearchTree(state: GameState): void {
+  const root = $('search-tree');
+  if (!root) return;
+  const scored = state.analysisRootMoves;
+  const signature = scored.map((c) => `${moveLabel(c.mv)}:${c.score}`).join('|');
+  if (root.dataset['signature'] === signature) return;
+  root.dataset['signature'] = signature;
+  if (!scored.length) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = 'No search yet.';
+    root.replaceChildren(hint);
+    return;
+  }
+  const list = document.createElement('ul');
+  scored.forEach((candidate, index) => {
+    const li = document.createElement('li');
+    const details = document.createElement('details');
+    if (index === 0) details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = `${moveLabel(candidate.mv)} · `;
+    const score = document.createElement('span');
+    score.className = 'score';
+    score.textContent = String(candidate.score);
+    summary.append(score);
+    if (index === 0) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = ' best';
+      summary.append(tag);
+    }
+    details.append(summary);
+    const child = document.createElement('div');
+    child.textContent = `depth ${state.analysisSettings.depth} · ${candidate.mv.promotion ? 'promotion' : 'normal'}`;
+    details.append(child);
+    li.append(details);
+    list.append(li);
+  });
+  root.replaceChildren(list);
 }
 
 function updateAnalysisPanel(state: GameState): void {

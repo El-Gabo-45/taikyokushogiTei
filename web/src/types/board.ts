@@ -177,7 +177,14 @@ export interface SearchResponse {
   depth: number;
   /** Best move at each completed depth (lightweight PV for arrows). */
   pv: MoveData[];
+  /** Highest-scoring root moves with last-known scores. */
+  root_moves: RootMoveInfo[];
   tsfen: string;
+}
+
+export interface RootMoveInfo {
+  mv: MoveData;
+  score: number;
 }
 
 /** Response shared by forward/goto navigation. */

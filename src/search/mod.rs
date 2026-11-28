@@ -94,6 +94,9 @@ pub struct IterInfo {
     pub hashfull: u16,
 }
 
+/// A root move paired with its last-known search score.
+pub type ScoredMove = (crate::types::Move, i32);
+
 /// A complete search engine in a box: transposition table, killer/history
 /// tables, per-ply scratch pool, cached root move list and cooperative stop
 /// flag.
@@ -537,6 +540,13 @@ pub fn search_with_callback(
         s.borrow_mut()
             .search_with_stop(board, depth, time_limit_ms, &stop, on_iter)
     })
+}
+
+/// Best root moves with their last-known scores from the calling thread's
+/// default searcher. Call right after [`search`] for analysis data.
+#[must_use]
+pub fn root_candidates(n: usize) -> Vec<ScoredMove> {
+    DEFAULT_SEARCHER.with(|s| s.borrow().root.best_n(n))
 }
 
 /// Resize the default (per-thread) searcher's transposition table to `mb` MiB.

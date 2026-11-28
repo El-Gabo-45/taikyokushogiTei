@@ -236,8 +236,17 @@ pub struct SearchResponse {
     pub hashfull: u16,
     /// Best move chosen at each completed depth (lightweight PV for arrows).
     pub pv: Vec<MoveData>,
+    /// Highest-scoring root moves with their last-known scores.
+    pub root_moves: Vec<RootMoveInfo>,
     /// Position the search ran on, for cross-checking.
     pub tsfen: String,
+}
+
+/// One scored root move returned with an analysis search.
+#[derive(Serialize)]
+pub struct RootMoveInfo {
+    pub mv: MoveData,
+    pub score: i32,
 }
 
 /// Result of `GET /api/perft?depth=N`.

@@ -6,8 +6,8 @@
     <!-- Opt into OS-level text scaling so accessibility font settings apply. -->
     <meta name="text-scale" content="scale" />
     <title>Taikyoku Shogi — Engine Web GUI</title>
-    <script type="module" crossorigin src="/assets/index-C4i425vn.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CHcr2QKj.css">
+    <script type="module" crossorigin src="/assets/index-BSlv04Hz.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CMXB6wkD.css">
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -162,6 +162,30 @@
               <kbd>N</kbd> new · <kbd>U</kbd> undo · <kbd>A</kbd> auto · <kbd>K</kbd> kanji ·
               <kbd>F</kbd> flip · <kbd>Space</kbd> AI move · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>D</kbd> dev tools
             </div>
+          </section>
+
+          <section class="panel games-panel" id="games-panel">
+            <h3>Games <span class="hint" id="games-count">0</span></h3>
+            <search>
+              <label for="games-filter">Filter</label>
+              <input id="games-filter" type="search" placeholder="Filter saved names…" autocomplete="off" spellcheck="false" />
+            </search>
+            <label for="games-list">Saved positions</label>
+            <select id="games-list" size="6"></select>
+            <div class="engine-tool-row">
+              <label for="games-name">Name</label>
+              <input id="games-name" type="text" placeholder="Current position" autocomplete="off" />
+              <button type="button" id="btn-games-save">Save</button>
+            </div>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-games-load">Load</button>
+              <button type="button" id="btn-games-delete">Delete</button>
+            </div>
+          </section>
+
+          <section class="panel tree-panel" id="tree-panel">
+            <h3>Search tree <span class="hint">best / score</span></h3>
+            <div id="search-tree" class="search-tree"><p class="hint">No search yet.</p></div>
           </section>
 
           <section class="panel analysis-panel" id="analysis-panel">

@@ -128,6 +128,14 @@ cd web && npm install && npm run build && cd ..
 - **Vertical evaluation bar** beside the board (right by default; switch with
   `Eval: right/left`). White fills from the top, Black from the bottom, with a
   visible zero marker. It flips with the board orientation.
+- **Game library**: save the current TSFEN under a name in `localStorage`, filter
+  the list, load or delete entries — no server files needed.
+- **Search tree**: expandable root candidates with last-known scores and a
+  `best` marker, supplied by `/api/search` (`root_moves`).
+- **On-board promotion**: choosing a destination with both promoted and plain
+  moves draws a green `+` chip on the square and a pale `=` chip on a nearby
+  empty square; click either to decide. Complex ambiguities still use the
+  native dialog.
 - **Analysis panel**: Start / Stop / Apply & restart a continuous analysis job
   (client-side polling of `/api/search`) with depth, number of candidate lines
   and a CPU/time budget. The best move is a green arrow on the board overlay;

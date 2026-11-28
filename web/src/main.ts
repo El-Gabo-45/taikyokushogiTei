@@ -171,6 +171,21 @@ $<HTMLInputElement>('white-depth').addEventListener('change', (event) => {
   state.setControllerDepth(1, Number((event.target as HTMLInputElement).value));
 });
 
+// ── Game library ───────────────────────────────────────────────────
+$('games-filter').addEventListener('input', () => updatePanels(state));
+$('btn-games-save').addEventListener('click', () => {
+  state.saveToLibrary($<HTMLInputElement>('games-name').value);
+  $<HTMLInputElement>('games-name').value = '';
+});
+$('btn-games-load').addEventListener('click', () => {
+  const name = $<HTMLSelectElement>('games-list').value;
+  if (name) void state.loadFromLibrary(name);
+});
+$('btn-games-delete').addEventListener('click', () => {
+  const name = $<HTMLSelectElement>('games-list').value;
+  if (name) state.deleteFromLibrary(name);
+});
+
 // ── Analysis + review panels ───────────────────────────────────────
 $('btn-analysis-start').addEventListener('click', () => state.startAnalysis());
 $('btn-analysis-stop').addEventListener('click', () => state.stopAnalysis());

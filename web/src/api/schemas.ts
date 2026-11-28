@@ -161,6 +161,7 @@ export const searchResponseSchema = checked<SearchResponse>(
     hashfull: z.number(),
     depth: z.number(),
     pv: z.array(moveDataSchema),
+    root_moves: z.array(z.object({ mv: moveDataSchema, score: z.number() })),
     tsfen: z.string(),
   }),
 );

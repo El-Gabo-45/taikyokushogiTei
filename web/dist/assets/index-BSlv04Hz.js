@@ -5557,6 +5557,10 @@ var searchResponseSchema = checked(object({
 	hashfull: number(),
 	depth: number(),
 	pv: array(moveDataSchema),
+	root_moves: array(object({
+		mv: moveDataSchema,
+		score: number()
+	})),
 	tsfen: string()
 }));
 var navigateSchema = checked(object({
@@ -5927,6 +5931,7 @@ function chartPoints(values, width, height, padding = 3) {
 }
 // src/game/state.ts
 var PREFS_KEY = "taikyokushogi.prefs.v1";
+var GAMES_KEY = "taikyokushogi.games.v1";
 var AI_DELAY_MS = 120;
 var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var GameState = class {
@@ -5954,6 +5959,8 @@ var GameState = class {
 	};
 	/** Arrows shown on the annotation overlay (analysis best move / candidates). */
 	analysisArrows = [];
+	/** Pending on-board promotion choice. */
+	promotionChoice = null;
 	/** Move list and score history used by the review/scrub UI. */
 	history = null;
 	/** Longest game seen in this session (timeline length for the slider). */
@@ -5963,6 +5970,7 @@ var GameState = class {
 	analysisStatus = "Ready";
 	analysisElapsedMs = 0;
 	analysisPv = [];
+	analysisRootMoves = [];
 	analysisSettings = {
 		depth: 4,
 		timeMs: 3e3,
@@ -5974,6 +5982,7 @@ var GameState = class {
 	cursor = [24, 18];
 	constructor() {
 		this.loadPrefs();
+		this.loadGames();
 	}
 	/** Engine metadata, fetched once at startup. */
 	engineInfo = null;
@@ -5989,6 +5998,8 @@ var GameState = class {
 	message = null;
 	/** True while a network request is in flight. */
 	busy = false;
+	/** Browser-local game library. */
+	games = [];
 	listeners = /* @__PURE__ */ new Set();
 	pieceCache = /* @__PURE__ */ new Map();
 	aiPending = false;
@@ -6032,6 +6043,47 @@ var GameState = class {
 		try {
 			localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 		} catch {}
+	}
+	loadGames() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			const raw = localStorage.getItem(GAMES_KEY);
+			const parsed = raw ? JSON.parse(raw) : [];
+			this.games = Array.isArray(parsed) ? parsed : [];
+		} catch {
+			this.games = [];
+		}
+	}
+	persistGames() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			localStorage.setItem(GAMES_KEY, JSON.stringify(this.games));
+		} catch {}
+	}
+	/** Save the current TSFEN under a name in the browser game library. */
+	saveToLibrary(name) {
+		const tsfen = this.board?.tsfen;
+		if (!tsfen) return;
+		const clean = name.trim() || `Game ${this.games.length + 1}`;
+		this.games = [{
+			name: clean,
+			tsfen,
+			savedAt: Date.now()
+		}, ...this.games.filter((g) => g.name !== clean)];
+		this.persistGames();
+		this.setMessage(`Saved “${clean}” to the game library`, "success");
+		this.notify();
+	}
+	/** Load a library entry onto the server board. */
+	async loadFromLibrary(name) {
+		const game = this.games.find((g) => g.name === name);
+		if (!game) return;
+		await this.load(game.tsfen);
+	}
+	deleteFromLibrary(name) {
+		this.games = this.games.filter((g) => g.name !== name);
+		this.persistGames();
+		this.notify();
 	}
 	subscribe(fn) {
 		this.listeners.add(fn);
@@ -6322,6 +6374,10 @@ var GameState = class {
 		}
 		this.notify();
 	}
+	setPromotionChoice(choice) {
+		this.promotionChoice = choice;
+		this.notify();
+	}
 	clearInspection() {
 		if (!this.inspection) return;
 		this.inspection = null;
@@ -6384,6 +6440,7 @@ var GameState = class {
 	/** Turn a search response into overlay arrows and a lightweight PV. */
 	applyAnalysisResult(resp) {
 		this.analysisPv = resp.pv.slice(0, Math.max(1, this.analysisSettings.lines));
+		this.analysisRootMoves = resp.root_moves ?? [];
 		const moves = this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
 		this.analysisArrows = moves.map((m, index) => {
 			const from = m.from ?? [0, 0];
@@ -7215,6 +7272,28 @@ function renderOverlay(ctx, opts) {
 			segment(arrow.via, arrow.to, arrow, index);
 		} else segment(arrow.from, arrow.to, arrow, index);
 	});
+	if (opts.choice) {
+		const token = (sq, label, fill, ink) => {
+			const [vr, vc] = toViewSquare(sq, opts.flip);
+			const x = coord + vc * cell;
+			const y = coord + vr * cell;
+			ctx.save();
+			ctx.globalAlpha = 1;
+			ctx.fillStyle = fill;
+			ctx.strokeStyle = "#2f5d50";
+			ctx.lineWidth = Math.max(1, cell * .08);
+			ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+			ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+			ctx.fillStyle = ink;
+			ctx.font = `bold ${Math.max(9, cell * .55)}px sans-serif`;
+			ctx.textAlign = "center";
+			ctx.textBaseline = "middle";
+			ctx.fillText(label, x + cell / 2, y + cell / 2);
+			ctx.restore();
+		};
+		token(opts.choice.target, "+", "#2f5d50", "#f4f0e6");
+		if (opts.choice.decline) token(opts.choice.decline, "=", "#f4f0e6", "#2f5d50");
+	}
 }
 // src/ui/modal.ts
 function openChoiceModal(title, description, options) {
@@ -7368,6 +7447,22 @@ var Controller = class {
 		const [r, c] = sq;
 		const board = this.state.board;
 		if (!board) return;
+		const choice = this.state.promotionChoice;
+		if (choice) {
+			if (r === choice.target[0] && c === choice.target[1]) {
+				const promoted = choice.promoted[0];
+				this.state.setPromotionChoice(null);
+				if (promoted) await this.playChoice(promoted);
+				return;
+			}
+			if (choice.decline && r === choice.decline[0] && c === choice.decline[1]) {
+				const plain = choice.plain[0];
+				this.state.setPromotionChoice(null);
+				if (plain) await this.playChoice(plain);
+				return;
+			}
+			this.state.setPromotionChoice(null);
+		}
 		if (this.state.selectedSq) {
 			const matches = this.state.legalMoves.filter((m) => m.to[0] === r && m.to[1] === c);
 			if (matches.length > 0) {
@@ -7394,12 +7489,51 @@ var Controller = class {
 		if (cell.color === board.side_to_move && !board.game_over) await this.state.select(r, c);
 		this.state.inspect(r, c);
 	}
+	/** Find a nearby empty square for the "stay unpromoted" token. */
+	findDeclineSquare(target, board) {
+		for (let distance = 1; distance <= 6; distance++) for (let dr = -distance; dr <= distance; dr++) for (const dc of [-distance, distance]) {
+			const candidates = [[target[0] + dr, target[1] + dc], [target[0] + dc, target[1] + dr]];
+			for (const candidate of candidates) {
+				const r = candidate[0];
+				const c = candidate[1];
+				if (r === void 0 || c === void 0) continue;
+				if (r < 0 || r >= 36 || c < 0 || c >= 36) continue;
+				if (board.board[r]?.[c]) continue;
+				if (r === target[0] && c === target[1]) continue;
+				if (this.state.selectedSq?.[0] === r && this.state.selectedSq?.[1] === c) continue;
+				return [r, c];
+			}
+		}
+		return null;
+	}
+	/** Apply one of the on-board promotion choices. */
+	async playChoice(m) {
+		const selected = this.state.selectedSq;
+		if (!selected) return;
+		await this.state.play(selected[0], selected[1], m.to[0], m.to[1], m.promotion, m.mid_sq ?? null);
+		this.state.clearSelection();
+	}
 	/** Apply a move—asking the user only when several moves are possible. */
 	async handleTarget(matches) {
-		if (!this.state.board || !this.state.selectedSq) return;
+		const board = this.state.board;
+		if (!board || !this.state.selectedSq) return;
 		const [fr, fc] = this.state.selectedSq;
 		let target = matches[0] ?? null;
 		if (matches.length > 1) {
+			const promoted = matches.filter((m) => m.promotion);
+			const plain = matches.filter((m) => !m.promotion);
+			const first = matches[0];
+			if (first && promoted.length === 1 && plain.length === 1) {
+				const firstTo = first.to;
+				const targetSq = [firstTo[0], firstTo[1]];
+				this.state.setPromotionChoice({
+					target: targetSq,
+					promoted,
+					plain,
+					decline: this.findDeclineSquare(targetSq, board)
+				});
+				return;
+			}
 			const choices = matches.map((m, i) => ({
 				label: describeMove(m, i),
 				detail: [
@@ -7462,7 +7596,8 @@ var Controller = class {
 		renderOverlay(this.overlayCtx, {
 			arrows: this.state.analysisArrows,
 			flip: this.state.settings.flip,
-			zoom: this.state.settings.zoom
+			zoom: this.state.settings.zoom,
+			choice: this.state.promotionChoice
 		});
 	}
 };
@@ -7552,6 +7687,8 @@ function updatePanels(state) {
 		}
 	}
 	drawScoreChart(board.score_history);
+	updateGamesPanel(state);
+	updateSearchTree(state);
 	updateAnalysisPanel(state);
 	updateReviewPanel(state);
 	const autoBtn = $$1("btn-auto");
@@ -7576,6 +7713,70 @@ function updatePanels(state) {
 	setDisabled("btn-load", state.busy);
 	const tsfen = $$1("tsfen-box");
 	if (tsfen && document.activeElement !== tsfen) tsfen.value = board.tsfen;
+}
+function moveLabel(m) {
+	const from = m.from ?? [0, 0];
+	return `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}`;
+}
+function updateGamesPanel(state) {
+	setText("games-count", String(state.games.length));
+	const list = $$1("games-list");
+	if (!list) return;
+	const filter = $$1("games-filter")?.value.trim().toLowerCase() ?? "";
+	const shown = state.games.filter((g) => g.name.toLowerCase().includes(filter));
+	const signature = shown.map((g) => g.name).join("|") + "/" + list.value;
+	if (list.dataset["signature"] !== signature) {
+		list.dataset["signature"] = signature;
+		list.replaceChildren(...shown.map((g) => {
+			const option = document.createElement("option");
+			option.value = g.name;
+			option.textContent = g.name;
+			return option;
+		}));
+		if (shown.length && !shown.some((g) => g.name === list.value)) list.value = shown[0]?.name ?? "";
+	}
+	setDisabled("btn-games-load", !list.value || state.busy);
+	setDisabled("btn-games-delete", !list.value);
+}
+function updateSearchTree(state) {
+	const root = $$1("search-tree");
+	if (!root) return;
+	const scored = state.analysisRootMoves;
+	const signature = scored.map((c) => `${moveLabel(c.mv)}:${c.score}`).join("|");
+	if (root.dataset["signature"] === signature) return;
+	root.dataset["signature"] = signature;
+	if (!scored.length) {
+		const hint = document.createElement("p");
+		hint.className = "hint";
+		hint.textContent = "No search yet.";
+		root.replaceChildren(hint);
+		return;
+	}
+	const list = document.createElement("ul");
+	scored.forEach((candidate, index) => {
+		const li = document.createElement("li");
+		const details = document.createElement("details");
+		if (index === 0) details.open = true;
+		const summary = document.createElement("summary");
+		summary.textContent = `${moveLabel(candidate.mv)} · `;
+		const score = document.createElement("span");
+		score.className = "score";
+		score.textContent = String(candidate.score);
+		summary.append(score);
+		if (index === 0) {
+			const tag = document.createElement("span");
+			tag.className = "tag";
+			tag.textContent = " best";
+			summary.append(tag);
+		}
+		details.append(summary);
+		const child = document.createElement("div");
+		child.textContent = `depth ${state.analysisSettings.depth} · ${candidate.mv.promotion ? "promotion" : "normal"}`;
+		details.append(child);
+		li.append(details);
+		list.append(li);
+	});
+	root.replaceChildren(list);
 }
 function updateAnalysisPanel(state) {
 	setText("analysis-status", state.analysisStatus);
@@ -7856,6 +8057,19 @@ $("black-depth").addEventListener("change", (event) => {
 });
 $("white-depth").addEventListener("change", (event) => {
 	state.setControllerDepth(1, Number(event.target.value));
+});
+$("games-filter").addEventListener("input", () => updatePanels(state));
+$("btn-games-save").addEventListener("click", () => {
+	state.saveToLibrary($("games-name").value);
+	$("games-name").value = "";
+});
+$("btn-games-load").addEventListener("click", () => {
+	const name = $("games-list").value;
+	if (name) state.loadFromLibrary(name);
+});
+$("btn-games-delete").addEventListener("click", () => {
+	const name = $("games-list").value;
+	if (name) state.deleteFromLibrary(name);
 });
 $("btn-analysis-start").addEventListener("click", () => state.startAnalysis());
 $("btn-analysis-stop").addEventListener("click", () => state.stopAnalysis());

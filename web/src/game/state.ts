@@ -15,6 +15,7 @@ import type {
   HistoryInfo,
   MoveData,
   PieceInfo,
+  RootMoveInfo,
   SaveInfo,
   SearchResponse,
   SearchStats,
@@ -77,11 +78,27 @@ type Prefs = Pick<
 >;
 
 const PREFS_KEY = 'taikyokushogi.prefs.v1';
+const GAMES_KEY = 'taikyokushogi.games.v1';
 
 export interface Inspection {
   square: Square;
   piece: CellData;
   info: PieceInfo | null;
+}
+
+/** A TSFEN position saved in the browser's local game library. */
+export interface SavedGame {
+  name: string;
+  tsfen: string;
+  savedAt: number;
+}
+
+/** On-board promotion choice: destination vs. an adjacent "stay unpromoted" square. */
+export interface PromotionChoice {
+  target: Square;
+  promoted: MoveData[];
+  plain: MoveData[];
+  decline: Square | null;
 }
 
 export interface GameMessage {
@@ -120,6 +137,8 @@ export class GameState {
 
   /** Arrows shown on the annotation overlay (analysis best move / candidates). */
   analysisArrows: import('../ui/renderer').OverlayArrow[] = [];
+  /** Pending on-board promotion choice. */
+  promotionChoice: PromotionChoice | null = null;
 
   /** Move list and score history used by the review/scrub UI. */
   history: HistoryInfo | null = null;
@@ -130,6 +149,7 @@ export class GameState {
   analysisStatus = 'Ready';
   analysisElapsedMs = 0;
   analysisPv: MoveData[] = [];
+  analysisRootMoves: RootMoveInfo[] = [];
   analysisSettings = { depth: 4, timeMs: 3000, cpuPercent: 100, lines: 3 };
   private analysisEpoch = 0;
 
@@ -138,6 +158,7 @@ export class GameState {
 
   constructor() {
     this.loadPrefs();
+    this.loadGames();
   }
 
   /** Engine metadata, fetched once at startup. */
@@ -154,6 +175,8 @@ export class GameState {
   message: GameMessage | null = null;
   /** True while a network request is in flight. */
   busy = false;
+  /** Browser-local game library. */
+  games: SavedGame[] = [];
 
   private readonly listeners = new Set<Listener>();
   private readonly pieceCache = new Map<string, PieceInfo>();
@@ -225,6 +248,53 @@ export class GameState {
     } catch {
       // Storage may be unavailable (private browsing); settings still work.
     }
+  }
+
+  private loadGames(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(GAMES_KEY);
+      const parsed = raw ? (JSON.parse(raw) as SavedGame[]) : [];
+      this.games = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      this.games = [];
+    }
+  }
+
+  private persistGames(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(GAMES_KEY, JSON.stringify(this.games));
+    } catch {
+      // Storage may be disabled; the in-memory list still works this session.
+    }
+  }
+
+  /** Save the current TSFEN under a name in the browser game library. */
+  saveToLibrary(name: string): void {
+    const tsfen = this.board?.tsfen;
+    if (!tsfen) return;
+    const clean = name.trim() || `Game ${this.games.length + 1}`;
+    this.games = [
+      { name: clean, tsfen, savedAt: Date.now() },
+      ...this.games.filter((g) => g.name !== clean),
+    ];
+    this.persistGames();
+    this.setMessage(`Saved “${clean}” to the game library`, 'success');
+    this.notify();
+  }
+
+  /** Load a library entry onto the server board. */
+  async loadFromLibrary(name: string): Promise<void> {
+    const game = this.games.find((g) => g.name === name);
+    if (!game) return;
+    await this.load(game.tsfen);
+  }
+
+  deleteFromLibrary(name: string): void {
+    this.games = this.games.filter((g) => g.name !== name);
+    this.persistGames();
+    this.notify();
   }
 
   // ----------------------------------------------------------------
@@ -554,6 +624,11 @@ export class GameState {
     this.notify();
   }
 
+  setPromotionChoice(choice: PromotionChoice | null): void {
+    this.promotionChoice = choice;
+    this.notify();
+  }
+
   clearInspection(): void {
     if (!this.inspection) return;
     this.inspection = null;
@@ -633,6 +708,7 @@ export class GameState {
   /** Turn a search response into overlay arrows and a lightweight PV. */
   private applyAnalysisResult(resp: SearchResponse): void {
     this.analysisPv = resp.pv.slice(0, Math.max(1, this.analysisSettings.lines));
+    this.analysisRootMoves = resp.root_moves ?? [];
     const moves = this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
     this.analysisArrows = moves.map((m, index) => {
       const from = m.from ?? [0, 0];

@@ -348,10 +348,16 @@ export interface OverlayArrow {
   best?: boolean;
 }
 
+export interface OverlayChoice {
+  target: Square;
+  decline: Square | null;
+}
+
 export interface OverlayOptions {
   arrows: OverlayArrow[];
   flip: boolean;
   zoom: number;
+  choice?: OverlayChoice | null;
 }
 
 export function renderOverlay(ctx: CanvasRenderingContext2D, opts: OverlayOptions): void {
@@ -405,4 +411,29 @@ export function renderOverlay(ctx: CanvasRenderingContext2D, opts: OverlayOption
       segment(arrow.from, arrow.to, arrow, index);
     }
   });
+
+  // Promotion choice: a green "+" chip on the destination and a pale "="
+  // chip on a nearby empty square for staying unpromoted.
+  if (opts.choice) {
+    const token = (sq: Square, label: string, fill: string, ink: string) => {
+      const [vr, vc] = toViewSquare(sq, opts.flip);
+      const x = coord + vc * cell;
+      const y = coord + vr * cell;
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = '#2f5d50';
+      ctx.lineWidth = Math.max(1, cell * 0.08);
+      ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+      ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+      ctx.fillStyle = ink;
+      ctx.font = `bold ${Math.max(9, cell * 0.55)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + cell / 2, y + cell / 2);
+      ctx.restore();
+    };
+    token(opts.choice.target, '+', '#2f5d50', '#f4f0e6');
+    if (opts.choice.decline) token(opts.choice.decline, '=', '#f4f0e6', '#2f5d50');
+  }
 }

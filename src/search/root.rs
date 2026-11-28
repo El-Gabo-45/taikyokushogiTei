@@ -31,6 +31,7 @@
 //! possible and no move list is ever regenerated (unless the root position
 //! itself changed).
 
+use super::ScoredMove;
 use super::buffers::SearchPool;
 use super::heuristics::Heuristics;
 use super::ordering::{self, piece_vals};
@@ -85,6 +86,17 @@ impl RootState {
     #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.moves.len()
+    }
+
+    /// Best `n` root moves with their last-known scores, for analysis UI.
+    pub(crate) fn best_n(&self, n: usize) -> Vec<ScoredMove> {
+        let mut indices: Vec<usize> = (0..self.moves.len()).collect();
+        indices.sort_by(|a, b| self.scores[*b].cmp(&self.scores[*a]));
+        indices
+            .into_iter()
+            .take(n)
+            .map(|i| (self.moves[i], self.scores[i]))
+            .collect()
     }
 
     /// Rebuild the list if the root position changed; otherwise keep the list

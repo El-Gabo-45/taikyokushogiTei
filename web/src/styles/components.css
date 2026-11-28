@@ -131,6 +131,27 @@
   background: rgba(0, 0, 0, 0.25);
 }
 
+/* Game library + search tree */
+.games-panel search { display: flex; align-items: center; gap: 6px; margin-block: 4px; }
+.games-panel input[type='search'],
+.games-panel input[type='text'] {
+  font: inherit;
+  font-size: max(1rem, 0.8em);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 3px 6px;
+  min-inline-size: 0;
+  flex: 1;
+}
+.games-panel select { inline-size: 100%; font: inherit; font-size: max(1rem, 0.8em); }
+.search-tree { max-block-size: 12rem; overflow: auto; font-size: 10px; }
+.search-tree details { margin-inline-start: 8px; }
+.search-tree summary { cursor: pointer; padding-block: 1px; }
+.search-tree .tag { color: var(--ok); font-weight: 700; }
+.search-tree .score { color: var(--accent-2); }
+
 /* Analysis + review panels */
 .analysis-head {
   display: flex;
