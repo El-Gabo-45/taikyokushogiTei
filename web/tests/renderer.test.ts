@@ -14,8 +14,8 @@ describe('piece token font sizing', () => {
     for (const cell of [10, 28, 56]) {
       for (const symbol of ['P', '王将', '左山鷲', '二十四方位']) {
         const size = tokenFontSize(symbol, cell);
-        expect(size).toBeGreaterThanOrEqual(7);
-        expect(size).toBeLessThanOrEqual(cell * 0.8);
+        expect(size).toBeGreaterThanOrEqual(6);
+        expect(size).toBeLessThanOrEqual(cell * 0.6);
       }
     }
   });

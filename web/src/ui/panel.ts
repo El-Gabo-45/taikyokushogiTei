@@ -214,7 +214,17 @@ function drawPiecePreview(piece: import('../types/board').CellData | null): void
     ctx.fillText('—', canvas.width / 2, canvas.height / 2);
     return;
   }
-  drawToken(ctx, 4, 4, canvas.width - 8, piece.color, piece.is_royal, pieceKanji(piece.piece));
+  const abbrev = piece.piece;
+  const promoted = abbrev.startsWith('+');
+  drawToken(
+    ctx,
+    4,
+    4,
+    canvas.width - 8,
+    piece.color,
+    promoted,
+    pieceKanji(promoted ? abbrev.slice(1) : abbrev),
+  );
 }
 
 function drawScoreChart(history: number[]): void {

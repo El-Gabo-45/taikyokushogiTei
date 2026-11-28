@@ -108,6 +108,11 @@ cd web && npm install && npm run build && cd ..
   right, flipping with the board. Toggle it with the **Eval bar** button
   (`showEvalBar` setting); the engine's material score is in pawn units
   (500 = one pawn) and the bar saturates at ±10,000.
+- **Taikyoku-style pieces**: wooden shogi pentagons on a wood board with a thin
+  grid. There is no black/white piece colour distinction — the second player's
+  piece is the same pentagon rotated 180°, kanji are stacked vertically, and
+  promoted pieces use red ink (matching the ATSA `play` frontend used with
+  Tomatene). Selecting a piece shows it enlarged in the Piece Inspector.
 - **Flip board**, **zoom slider**, kanji/English glyphs, last-move and hover
   highlights, responsive layout, keyboard shortcuts (N/U/A/K/F/±/Space)
 - **New Game**, **Undo** (multi-ply via API), **Auto** play and **AI Move**

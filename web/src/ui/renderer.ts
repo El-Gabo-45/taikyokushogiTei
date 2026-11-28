@@ -29,8 +29,11 @@ export function layoutFor(zoom: number): Layout {
 }
 
 // ── Colours (tuned for dark theme) ────────────────────────────────
-const LIGHT = '#c8b07a';
-const DARK = '#a68a5b';
+// Wooden board like the ATSA play frontend: two very close warm tones (not a
+// chessboard contrast) plus a thin black grid drawn afterwards.
+const LIGHT = '#d8b87a';
+const DARK = '#d1ae6d';
+const GRID = 'rgba(0, 0, 0, 0.65)';
 
 const BG = '#0a0a1a';
 const SEL = '#ffd700';
@@ -40,85 +43,83 @@ const LAST_MOVE = 'rgba(74,144,217,0.45)';
 const HOVER = 'rgba(255,215,0,0.20)';
 const INSPECT = '#4ad9d9';
 
-// Pieces are drawn as shogi pentagons (point at the top), NOT chess-like
-// rounded rectangles. Taikyoku Shogi uses the same wedge-shaped pieces as
-// shogi; the point also indicates which way the piece faces (owner).
-// Owner is encoded by fill colour.
-const TOKEN_BLACK_FILL = '#65171b';
-const TOKEN_BLACK_TEXT = '#ffe9b0';
-const TOKEN_WHITE_FILL = '#efe3c8';
-const TOKEN_WHITE_TEXT = '#2a140f';
-const TOKEN_BORDER = 'rgba(0, 0, 0, 0.55)';
-const ROYAL_GOLD = '#ffd700';
+// Visual style mirrors the ATSA `play` frontend used with Tomatene:
+// - one wooden pentagon per piece, identical for both players;
+// - the second player's piece (and its kanji) is rotated 180°, NOT recoloured;
+// - kanji are stacked vertically, sized by character count;
+// - promoted pieces use red ink. There is no black/white piece colour split
+//   in Taikyoku Shogi.
+const PIECE_GRADIENT_LIGHT = '#DDD190';
+const PIECE_GRADIENT_DARK = '#D3AE5F';
+const PIECE_INK = '#000000';
+const PROMOTED_INK = '#b40100';
+const PIECE_BORDER = '#000000';
 const COORD_COLOR = '#888';
 
-/** Font size that fits 1–4+ kanji (or an English abbreviation) inside a cell. */
+/** Font size for vertical kanji, matching the reference (1/2/3+ chars). */
 export function tokenFontSize(symbol: string, cell: number): number {
   const len = [...symbol].length;
-  const ratio = len <= 1 ? 0.66 : len === 2 ? 0.44 : len === 3 ? 0.31 : 0.25;
-  return Math.max(7, Math.min(cell * ratio, cell * 0.8));
+  const ratio = len <= 1 ? 0.52 : len === 2 ? 0.38 : len === 3 ? 0.26 : 0.2;
+  return Math.max(6, Math.min(cell * ratio, cell * 0.6));
 }
 
-/** Draw a coloured piece token with a centred, auto-sized symbol. */
+/** Draw one wooden shogi pentagon with vertically stacked kanji. */
 export function drawToken(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   cell: number,
   color: number,
-  royal: boolean,
+  promoted: boolean,
   symbol: string,
 ): void {
-  const pad = Math.max(1, Math.round(cell * 0.09));
+  const pad = Math.max(1, Math.round(cell * 0.04));
   const size = cell - pad * 2;
   const left = x + pad;
   const top = y + pad;
   const cx = left + size / 2;
+  const cy = top + size / 2;
+  const faceDown = color === 1;
 
-  // Shogi pentagon: apex at the top centre, shoulders near the top,
-  // flat bottom edge. Black's pieces point up, White's point down.
-  const pentagon = (y0: number, inset: number, faceDown: boolean) => {
-    const w = size - inset * 2;
-    const h = size;
-    const l = left + inset;
-    ctx.beginPath();
-    if (faceDown) {
-      ctx.moveTo(l, y0);
-      ctx.lineTo(l + w, y0);
-      ctx.lineTo(l + w, y0 + h * 0.76);
-      ctx.lineTo(l + w / 2, y0 + h);
-      ctx.lineTo(l, y0 + h * 0.76);
-    } else {
-      ctx.moveTo(l + w / 2, y0);
-      ctx.lineTo(l + w, y0 + h * 0.24);
-      ctx.lineTo(l + w, y0 + h);
-      ctx.lineTo(l, y0 + h);
-      ctx.lineTo(l, y0 + h * 0.24);
-    }
-    ctx.closePath();
-  };
-
-  pentagon(top, 0, color === 1);
-  ctx.fillStyle = color === 0 ? TOKEN_BLACK_FILL : TOKEN_WHITE_FILL;
+  // Same path as the ATSA piece SVG; gote is the same path rotated 180°.
+  ctx.beginPath();
+  if (faceDown) {
+    ctx.moveTo(left + size * 0.14, top);
+    ctx.lineTo(left + size * 0.86, top);
+    ctx.lineTo(left + size, top + size * 0.785);
+    ctx.lineTo(cx, top + size);
+    ctx.lineTo(left, top + size * 0.785);
+  } else {
+    ctx.moveTo(cx, top);
+    ctx.lineTo(left + size, top + size * 0.215);
+    ctx.lineTo(left + size * 0.86, top + size);
+    ctx.lineTo(left + size * 0.14, top + size);
+    ctx.lineTo(left, top + size * 0.215);
+  }
+  ctx.closePath();
+  const gradient = ctx.createLinearGradient(left, top, left + size, top + size);
+  gradient.addColorStop(0, faceDown ? PIECE_GRADIENT_DARK : PIECE_GRADIENT_LIGHT);
+  gradient.addColorStop(1, faceDown ? PIECE_GRADIENT_LIGHT : PIECE_GRADIENT_DARK);
+  ctx.fillStyle = gradient;
   ctx.fill();
-  ctx.strokeStyle = TOKEN_BORDER;
-  ctx.lineWidth = Math.max(1, cell * 0.035);
+  ctx.strokeStyle = PIECE_BORDER;
+  ctx.lineWidth = Math.max(0.7, cell * 0.025);
   ctx.stroke();
 
-  if (royal) {
-    pentagon(top, Math.max(1, cell * 0.06), color === 1);
-    ctx.strokeStyle = ROYAL_GOLD;
-    ctx.lineWidth = Math.max(1.5, cell * 0.06);
-    ctx.stroke();
-  }
-
+  // Vertical text. Gote text is rotated with the piece, as in the reference.
+  const chars = [...symbol];
   const font = tokenFontSize(symbol, cell);
-  ctx.font = `600 ${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
+  const line = font * 0.92;
+  ctx.font = `${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = color === 0 ? TOKEN_BLACK_TEXT : TOKEN_WHITE_TEXT;
-  // Text sits below the apex so it is never clipped by the sloping top.
-  ctx.fillText(symbol, cx, top + size * 0.58, size * 0.86);
+  ctx.fillStyle = promoted ? PROMOTED_INK : PIECE_INK;
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (faceDown) ctx.rotate(Math.PI);
+  const startY = -((chars.length - 1) * line) / 2 + size * 0.04;
+  chars.forEach((ch, i) => ctx.fillText(ch, 0, startY + i * line, size * 0.8));
+  ctx.restore();
 }
 
 // ── Drawing primitives ────────────────────────────────────────────
@@ -235,11 +236,27 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
         ctx.fillRect(x, y, cell, cell);
       }
 
-      // Piece token: coloured chip + centred kanji/abbreviation.
-      const symbol = useKanji ? pieceKanji(piece.piece) : piece.piece;
-      drawToken(ctx, x, y, cell, piece.color, piece.is_royal, symbol);
+      // Piece: wooden pentagon + vertical kanji. Promoted forms carry a '+'
+      // prefix in the API abbreviation; they use red ink like the reference.
+      const abbrev = piece.piece;
+      const promoted = abbrev.startsWith('+');
+      const symbol = useKanji ? pieceKanji(promoted ? abbrev.slice(1) : abbrev) : abbrev;
+      drawToken(ctx, x, y, cell, piece.color, promoted, symbol);
     }
   }
+
+  // ── Thin grid lines over the board (after pieces, like the reference) ──
+  ctx.strokeStyle = GRID;
+  ctx.lineWidth = Math.max(0.6, cell * 0.022);
+  ctx.beginPath();
+  for (let i = 0; i <= BOARD_SIZE; i++) {
+    const p = coord + i * cell;
+    ctx.moveTo(p, coord);
+    ctx.lineTo(p, coord + boardPx);
+    ctx.moveTo(coord, p);
+    ctx.lineTo(coord + boardPx, p);
+  }
+  ctx.stroke();
 
   // ── Coordinates ────────────────────────────────────────────
   ctx.fillStyle = COORD_COLOR;
