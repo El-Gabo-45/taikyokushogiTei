@@ -12,7 +12,7 @@
 
 import './styles/index.css';
 
-import { GameState, type Mode } from './game/state';
+import { GameState, type ControllerKind, type Mode } from './game/state';
 import {
   analyze as runAnalysis,
   fetchConfig,
@@ -40,8 +40,9 @@ const ctx = canvas.getContext('2d');
 if (!ctx) throw new Error('2D canvas context is not available in this browser');
 
 const state = new GameState();
+const overlay = document.getElementById('board-overlay') as HTMLCanvasElement | null;
 // Constructed for side effects: binds events & subscribes to state.
-new Controller(canvas, ctx, state);
+new Controller(canvas, ctx, state, overlay);
 
 // Update DOM panels whenever the game state changes.
 state.subscribe(() => updatePanels(state));
@@ -51,6 +52,8 @@ function applyTheme(): void {
   const theme = state.settings.theme;
   if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', theme);
+  // Parchment is a page-wide theme; the board palette is applied by the
+  // renderer through RenderOptions.theme.
 }
 state.subscribe(applyTheme);
 applyTheme();
@@ -111,6 +114,10 @@ function syncControlsFromSettings(): void {
   $('btn-coords').setAttribute('aria-pressed', String(state.settings.showCoords));
   $('btn-theme').textContent = `Theme: ${state.settings.theme}`;
   $('btn-eval-side').textContent = `Eval: ${state.settings.evalSide}`;
+  select('black-controller').value = state.settings.controllers[0];
+  select('white-controller').value = state.settings.controllers[1];
+  $<HTMLInputElement>('black-depth').value = String(state.settings.controllerDepth[0]);
+  $<HTMLInputElement>('white-depth').value = String(state.settings.controllerDepth[1]);
 }
 
 $('btn-new').addEventListener('click', () => {
@@ -147,6 +154,20 @@ $('btn-theme').addEventListener('click', () => {
 $('btn-eval-side').addEventListener('click', () => {
   state.toggleEvalSide();
   syncControlsFromSettings();
+});
+
+// ── Players panel (per-side controllers) ────────────────────────────
+select('black-controller').addEventListener('change', (event) => {
+  state.setController(0, (event.target as HTMLSelectElement).value as ControllerKind);
+});
+select('white-controller').addEventListener('change', (event) => {
+  state.setController(1, (event.target as HTMLSelectElement).value as ControllerKind);
+});
+$<HTMLInputElement>('black-depth').addEventListener('change', (event) => {
+  state.setControllerDepth(0, Number((event.target as HTMLInputElement).value));
+});
+$<HTMLInputElement>('white-depth').addEventListener('change', (event) => {
+  state.setControllerDepth(1, Number((event.target as HTMLInputElement).value));
 });
 
 // Native dialog: the browser makes the rest of the page inert and traps focus.

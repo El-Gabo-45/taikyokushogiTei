@@ -21,6 +21,23 @@
 
 /* Manual light theme, or automatic when the OS prefers light and the user
    has not forced a theme. Only tokens change; no root font-size override. */
+/* Warm parchment scheme inspired by the ATSA play frontend. */
+html[data-theme='parchment'] {
+  color-scheme: light;
+  --bg: #efe9d8;
+  --bg-panel: #faf7ef;
+  --bg-deep: #e6dfcc;
+  --border: #c9c2b0;
+  --accent: #2f5d50;
+  --accent-2: #3578c5;
+  --text: #272822;
+  --muted: #6a6356;
+  --focus: #c47a2c;
+  --button-bg: #e6dfcc;
+  --button-fg: #272822;
+  --accent-fg: #ffffff;
+}
+
 html[data-theme='light'] {
   color-scheme: light;
   --bg: #f4f5f8;

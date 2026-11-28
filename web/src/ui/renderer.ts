@@ -29,10 +29,12 @@ export function layoutFor(zoom: number): Layout {
 }
 
 // ── Colours (tuned for dark theme) ────────────────────────────────
-// Wooden board like the ATSA play frontend: two very close warm tones (not a
-// chessboard contrast) plus a thin black grid drawn afterwards.
-const LIGHT = '#d8b87a';
-const DARK = '#d1ae6d';
+// Board palettes. `parchment` mirrors the warm, light ATSA web frontend.
+const BOARD_PALETTES = {
+  dark: { light: '#d8b87a', dark: '#d1ae6d' },
+  light: { light: '#d8b87a', dark: '#d1ae6d' },
+  parchment: { light: '#efe9d8', dark: '#d2c7a8' },
+};
 const GRID = 'rgba(0, 0, 0, 0.65)';
 
 const BG = '#0a0a1a';
@@ -141,6 +143,8 @@ export interface RenderOptions {
   showCoords?: boolean;
   /** Keyboard cursor square, highlighted with a ring. */
   cursor?: Square | null;
+  /** Active theme, used to choose the board palette. */
+  theme?: string;
 }
 
 export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void {
@@ -157,8 +161,11 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
     showLegal = true,
     showCoords = true,
     cursor = null,
+    theme = 'auto',
   } = opts;
 
+  const palette =
+    theme === 'parchment' ? BOARD_PALETTES.parchment : BOARD_PALETTES.dark;
   const layout = layoutFor(opts.zoom);
   const { cell, coord, boardPx, width } = layout;
   const W = width;
@@ -193,7 +200,7 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
     for (let vc = 0; vc < BOARD_SIZE; vc++) {
       const x = cellX(vc);
       const y = cellY(vr);
-      ctx.fillStyle = (vr + vc) % 2 === 0 ? LIGHT : DARK;
+      ctx.fillStyle = (vr + vc) % 2 === 0 ? palette.light : palette.dark;
       ctx.fillRect(x, y, cell, cell);
 
       if (
@@ -294,6 +301,8 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
   ctx.textBaseline = 'middle';
 
   for (let i = 0; i < BOARD_SIZE; i++) {
+    // Label every sixth file/rank (plus the last one) to avoid 36 cramped ticks.
+    if ((i + 1) % 6 !== 0 && i !== BOARD_SIZE - 1) continue;
     const label = String(flip ? i + 1 : BOARD_SIZE - i);
     const x = cellX(i) + cell / 2;
     const y = cellY(i) + cell / 2;
@@ -325,4 +334,75 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
       : 'GAME OVER';
     ctx.fillText(label, W / 2, coord + boardPx / 2);
   }
+}
+
+// ── Annotation overlay ────────────────────────────────────────────
+// Drawn on a second canvas so analysis arrows can change without repainting
+// the board and its 804 pieces.
+
+export interface OverlayArrow {
+  from: Square;
+  to: Square;
+  /** Intermediate square for two-step (lion) moves. */
+  via?: Square | null;
+  best?: boolean;
+}
+
+export interface OverlayOptions {
+  arrows: OverlayArrow[];
+  flip: boolean;
+  zoom: number;
+}
+
+export function renderOverlay(ctx: CanvasRenderingContext2D, opts: OverlayOptions): void {
+  const layout = layoutFor(opts.zoom);
+  const { cell, coord, width } = layout;
+  ctx.clearRect(0, 0, width, width);
+  const center = (sq: Square) => {
+    const [vr, vc] = toViewSquare(sq, opts.flip);
+    return { x: coord + vc * cell + cell / 2, y: coord + vr * cell + cell / 2 };
+  };
+
+  const segment = (from: Square, to: Square, arrow: OverlayArrow, index: number) => {
+    const a = center(from);
+    const b = center(to);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 1) return;
+    const ux = dx / length;
+    const uy = dy / length;
+    const head = Math.max(5, cell * (arrow.best ? 0.42 : 0.32));
+    const lineWidth = Math.max(2, cell * (arrow.best ? 0.18 : 0.12));
+
+    ctx.save();
+    ctx.globalAlpha = arrow.best ? 0.95 : Math.max(0.45, 0.8 - index * 0.12);
+    ctx.strokeStyle = arrow.best ? '#18a36b' : '#3578c5';
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.x + ux * 4, a.y + uy * 4);
+    ctx.lineTo(b.x - ux * head * 0.7, b.y - uy * head * 0.7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(b.x, b.y);
+    ctx.lineTo(b.x - ux * head + -uy * head * 0.55, b.y - uy * head + ux * head * 0.55);
+    ctx.lineTo(b.x - ux * head - -uy * head * 0.55, b.y - uy * head - ux * head * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, lineWidth, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  opts.arrows.forEach((arrow, index) => {
+    if (arrow.via) {
+      segment(arrow.from, arrow.via, arrow, index);
+      segment(arrow.via, arrow.to, arrow, index);
+    } else {
+      segment(arrow.from, arrow.to, arrow, index);
+    }
+  });
 }

@@ -21,6 +21,23 @@
 
 /* Manual light theme, or automatic when the OS prefers light and the user
    has not forced a theme. Only tokens change; no root font-size override. */
+/* Warm parchment scheme inspired by the ATSA play frontend. */
+html[data-theme='parchment'] {
+  color-scheme: light;
+  --bg: #efe9d8;
+  --bg-panel: #faf7ef;
+  --bg-deep: #e6dfcc;
+  --border: #c9c2b0;
+  --accent: #2f5d50;
+  --accent-2: #3578c5;
+  --text: #272822;
+  --muted: #6a6356;
+  --focus: #c47a2c;
+  --button-bg: #e6dfcc;
+  --button-fg: #272822;
+  --accent-fg: #ffffff;
+}
+
 html[data-theme='light'] {
   color-scheme: light;
   --bg: #f4f5f8;
@@ -272,8 +289,20 @@ header.header h1 small {
   min-width: 0;
 }
 
-.board-wrap canvas {
+.board-stack {
+  position: relative;
+  width: fit-content;
+}
+
+.board-stack canvas {
   display: block;
+}
+
+/* Annotation layer sits exactly over the base board and never eats clicks. */
+#board-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 aside.sidebar {
@@ -473,6 +502,24 @@ aside.sidebar {
   flex: 0 0 72px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.25);
+}
+
+/* Per-side controllers grouped as a native form group. */
+.players-panel legend {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-2);
+  padding: 0 4px;
+}
+.players-panel select,
+.players-panel input {
+  font: inherit;
+  font-size: max(1rem, 0.8em);
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
 }
 
 /* Engine tools: native <details> disclosure with compact control rows. */

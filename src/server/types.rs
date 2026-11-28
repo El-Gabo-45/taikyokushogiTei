@@ -232,6 +232,8 @@ pub struct SearchResponse {
     pub nodes: u64,
     pub time_ms: u64,
     pub depth: u32,
+    /// Approximate transposition-table occupancy in per mille.
+    pub hashfull: u16,
     /// Position the search ran on, for cross-checking.
     pub tsfen: String,
 }

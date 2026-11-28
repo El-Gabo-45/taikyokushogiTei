@@ -6,8 +6,8 @@
     <!-- Opt into OS-level text scaling so accessibility font settings apply. -->
     <meta name="text-scale" content="scale" />
     <title>Taikyoku Shogi — Engine Web GUI</title>
-    <script type="module" crossorigin src="/assets/index-D2IcLorM.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-B3h2cwH8.css">
+    <script type="module" crossorigin src="/assets/index-Bt5srLXJ.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-C7_DYHT6.css">
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -75,7 +75,13 @@
 
       <main class="main" id="content">
         <div class="board-wrap">
-          <canvas id="board-canvas" tabindex="0" aria-label="Taikyoku Shogi board. Click a square, or focus the board and use arrow keys to move the cursor, then Enter or Space to select a piece or play a move."></canvas>
+          <div class="board-stack">
+            <canvas id="board-canvas" tabindex="0" aria-label="Taikyoku Shogi board. Click a square, or focus the board and use arrow keys to move the cursor, then Enter or Space to select a piece or play a move."></canvas>
+            <!-- Annotations live on their own layer so analysis updates never
+                 repaint the 804 pieces underneath. Non-interactive: clicks stay
+                 on the base canvas. -->
+            <canvas id="board-overlay" aria-hidden="true"></canvas>
+          </div>
           <div id="eval-bar" class="eval-bar" role="img" aria-label="Material balance">
             <div class="eval-bar-white" id="eval-bar-white"></div>
             <div class="eval-bar-black" id="eval-bar-black"></div>
@@ -157,6 +163,31 @@
               <kbd>F</kbd> flip · <kbd>Space</kbd> AI move · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>D</kbd> dev tools
             </div>
           </section>
+
+          <fieldset class="panel players-panel">
+            <legend>Players</legend>
+            <div class="engine-tool-row">
+              <label for="black-controller">Black</label>
+              <select id="black-controller" name="black-controller">
+                <option value="human">Human</option>
+                <option value="ai">AI</option>
+                <option value="random">Random</option>
+              </select>
+              <label for="black-depth">Depth</label>
+              <input id="black-depth" type="number" min="0" max="8" value="2" />
+            </div>
+            <div class="engine-tool-row">
+              <label for="white-controller">White</label>
+              <select id="white-controller" name="white-controller">
+                <option value="human">Human</option>
+                <option value="ai">AI</option>
+                <option value="random">Random</option>
+              </select>
+              <label for="white-depth">Depth</label>
+              <input id="white-depth" type="number" min="0" max="8" value="2" />
+            </div>
+            <p class="hint">Two computer players need the Auto toggle to start a game.</p>
+          </fieldset>
 
           <!-- Engine tools: native disclosure, no JS needed to expand/collapse -->
           <details class="panel engine-tools" id="engine-tools">

@@ -22,6 +22,8 @@ import * as api from '../api/client';
 import { clampZoom, DEFAULT_ZOOM, opponent } from './view';
 
 export type Mode = 'human_vs_random' | 'human_vs_ai' | 'random_vs_random' | 'ai_vs_ai';
+/** Per-side driver used when the Players panel overrides the quick modes. */
+export type ControllerKind = 'human' | 'ai' | 'random';
 
 export type Listener = () => void;
 
@@ -45,9 +47,15 @@ export interface Settings {
   /** Show file/rank coordinates around the board. */
   showCoords: boolean;
   /** Colour scheme preference. */
-  theme: 'auto' | 'dark' | 'light';
+  theme: 'auto' | 'dark' | 'light' | 'parchment';
   /** Which side of the board the vertical evaluation bar sits on. */
   evalSide: 'right' | 'left';
+  /** Optional per-side drivers (Black, White). */
+  controllers: [ControllerKind, ControllerKind];
+  /** Search depth used by each side's AI controller. */
+  controllerDepth: [number, number];
+  /** True once the user has touched the Players panel. */
+  useControllers: boolean;
 }
 
 /** Preferences persisted between sessions. */
@@ -61,6 +69,9 @@ type Prefs = Pick<
   | 'showCoords'
   | 'theme'
   | 'evalSide'
+  | 'controllers'
+  | 'controllerDepth'
+  | 'useControllers'
 >;
 
 const PREFS_KEY = 'taikyokushogi.prefs.v1';
@@ -100,7 +111,13 @@ export class GameState {
     showCoords: true,
     theme: 'auto',
     evalSide: 'right',
+    controllers: ['human', 'ai'],
+    controllerDepth: [2, 2],
+    useControllers: false,
   };
+
+  /** Arrows shown on the annotation overlay (analysis best move / candidates). */
+  analysisArrows: import('../ui/renderer').OverlayArrow[] = [];
 
   /** Keyboard cursor on the board (board coordinates, not view coordinates). */
   cursor: Square = [24, 18];
@@ -145,11 +162,29 @@ export class GameState {
       if (typeof saved.showEvalBar === 'boolean') this.settings.showEvalBar = saved.showEvalBar;
       if (typeof saved.showLegal === 'boolean') this.settings.showLegal = saved.showLegal;
       if (typeof saved.showCoords === 'boolean') this.settings.showCoords = saved.showCoords;
-      if (saved.theme === 'auto' || saved.theme === 'dark' || saved.theme === 'light') {
+      if (
+        saved.theme === 'auto' ||
+        saved.theme === 'dark' ||
+        saved.theme === 'light' ||
+        saved.theme === 'parchment'
+      ) {
         this.settings.theme = saved.theme;
       }
       if (saved.evalSide === 'left' || saved.evalSide === 'right') {
         this.settings.evalSide = saved.evalSide;
+      }
+      if (
+        Array.isArray(saved.controllers) &&
+        saved.controllers.every((c) => c === 'human' || c === 'ai' || c === 'random')
+      ) {
+        this.settings.controllers = [saved.controllers[0], saved.controllers[1]];
+        this.settings.useControllers = true;
+      }
+      if (Array.isArray(saved.controllerDepth) && saved.controllerDepth.length === 2) {
+        this.settings.controllerDepth = [
+          Math.max(0, Math.min(8, Number(saved.controllerDepth[0]) || 0)),
+          Math.max(0, Math.min(8, Number(saved.controllerDepth[1]) || 0)),
+        ];
       }
     } catch {
       // Corrupted prefs are ignored; defaults keep the app usable.
@@ -167,6 +202,9 @@ export class GameState {
       showCoords: this.settings.showCoords,
       theme: this.settings.theme,
       evalSide: this.settings.evalSide,
+      controllers: [...this.settings.controllers],
+      controllerDepth: [...this.settings.controllerDepth],
+      useControllers: this.settings.useControllers,
     };
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -327,11 +365,27 @@ export class GameState {
     this.notify();
   }
 
-  /** Cycle auto -> dark -> light -> auto. */
+  /** Cycle auto -> dark -> light -> parchment -> auto. */
   cycleTheme(): void {
-    const order = ['auto', 'dark', 'light'] as const;
+    const order = ['auto', 'dark', 'light', 'parchment'] as const;
     const index = order.indexOf(this.settings.theme);
     this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? 'auto';
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Set one side's driver from the Players panel. */
+  setController(color: 0 | 1, kind: ControllerKind): void {
+    this.settings.controllers[color] = kind;
+    this.settings.useControllers = true;
+    this.savePrefs();
+    this.notify();
+    this.kickAutoLoop();
+  }
+
+  /** Set one side's AI search depth from the Players panel. */
+  setControllerDepth(color: 0 | 1, depth: number): void {
+    this.settings.controllerDepth[color] = Math.max(0, Math.min(8, depth || 0));
     this.savePrefs();
     this.notify();
   }
@@ -499,6 +553,7 @@ export class GameState {
         this.recordSearch(this.lastSearch);
         const [fr, fc] = resp.best_move.from ?? [0, 0];
         const [tr, tc] = resp.best_move.to;
+        this.analysisArrows = [{ from: [fr, fc], to: [tr, tc], best: true }];
         this.setMessage(
           `Analysis d${resp.depth}: best ${fr},${fc}→${tr},${tc} (${resp.score})`,
           'info',
@@ -558,6 +613,10 @@ export class GameState {
 
   /** Effective depth: random modes always use depth 0. */
   private depthForMode(): number {
+    if (this.settings.useControllers) {
+      const side = this.board?.side_to_move ?? 0;
+      return this.settings.controllerDepth[side];
+    }
     if (this.settings.mode === 'human_vs_random' || this.settings.mode === 'random_vs_random') {
       return 0;
     }
@@ -566,12 +625,51 @@ export class GameState {
 
   private shouldAutoPlay(): boolean {
     if (!this.board || this.board.game_over || this.aiPending) return false;
-    const { mode, humanColor } = this.settings;
+    const { mode, humanColor, useControllers, controllers } = this.settings;
     const side = this.board.side_to_move;
+    if (useControllers) {
+      const [black, white] = controllers;
+      const kind = side === 0 ? black : white;
+      if (kind === 'human') return false;
+      if (black !== 'human' && white !== 'human') return this.settings.autoPlay;
+      return true;
+    }
     // Computer-vs-computer games only run while the Auto toggle is on.
     if (mode === 'ai_vs_ai' || mode === 'random_vs_random') return this.settings.autoPlay;
     if (mode === 'human_vs_random' || mode === 'human_vs_ai') return side !== humanColor;
     return false;
+  }
+
+  /** Pick one legal move at random and apply it (Random controller). */
+  private async playRandomOnce(): Promise<boolean> {
+    if (!this.board || this.board.game_over || this.aiPending) return false;
+    this.aiPending = true;
+    this.busy = true;
+    this.notify();
+    try {
+      const legal = await api.fetchLegalMoves();
+      if (!legal.moves.length) return false;
+      const move = legal.moves[Math.floor(Math.random() * legal.moves.length)];
+      if (!move) return false;
+      const from = move.from ?? [0, 0];
+      await this.play(
+        from[0],
+        from[1],
+        move.to[0],
+        move.to[1],
+        move.promotion,
+        move.mid_sq ?? null,
+      );
+      this.setMessage(`Random: ${from[0]},${from[1]}→${move.to[0]},${move.to[1]}`, 'info');
+      return true;
+    } catch (err) {
+      this.setMessage(errorText(err), 'error');
+      return false;
+    } finally {
+      this.aiPending = false;
+      this.busy = false;
+      this.notify();
+    }
   }
 
   private async aiMoveOnce(depth?: number, timeLimit?: number): Promise<boolean> {
@@ -617,7 +715,12 @@ export class GameState {
     try {
       while (this.shouldAutoPlay()) {
         await sleep(AI_DELAY_MS);
-        const applied = await this.aiMoveOnce();
+        const side = this.board?.side_to_move ?? 0;
+        const kind = this.settings.useControllers
+          ? this.settings.controllers[side]
+          : 'ai';
+        const applied =
+          kind === 'random' ? await this.playRandomOnce() : await this.aiMoveOnce();
         if (!applied) break;
       }
     } finally {

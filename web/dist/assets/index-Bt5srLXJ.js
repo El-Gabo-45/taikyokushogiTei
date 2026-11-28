@@ -5514,12 +5514,12 @@ var moveListSchema = checked(object({
 	moves: array(moveDataSchema),
 	from: square
 }));
-object({
+var legalMovesSchema = checked(object({
 	moves: array(moveDataSchema),
 	count: number(),
 	side_to_move: pieceColor,
 	game_over: boolean()
-});
+}));
 var lastMoveSchema = checked(object({
 	from: square,
 	to: square
@@ -5775,6 +5775,10 @@ function fetchState() {
 function fetchMoves(r, c) {
 	return get(`/api/moves?r=${r}&c=${c}`, moveListSchema);
 }
+/** Every legal move of the side to move. */
+function fetchLegalMoves() {
+	return get("/api/legal-moves", legalMovesSchema);
+}
 /** Start a new game. */
 function newGame() {
 	return post("/api/new-game", newGameSchema);
@@ -5923,8 +5927,13 @@ var GameState = class {
 		showLegal: true,
 		showCoords: true,
 		theme: "auto",
-		evalSide: "right"
+		evalSide: "right",
+		controllers: ["human", "ai"],
+		controllerDepth: [2, 2],
+		useControllers: false
 	};
+	/** Arrows shown on the annotation overlay (analysis best move / candidates). */
+	analysisArrows = [];
 	/** Keyboard cursor on the board (board coordinates, not view coordinates). */
 	cursor = [24, 18];
 	constructor() {
@@ -5960,8 +5969,13 @@ var GameState = class {
 			if (typeof saved.showEvalBar === "boolean") this.settings.showEvalBar = saved.showEvalBar;
 			if (typeof saved.showLegal === "boolean") this.settings.showLegal = saved.showLegal;
 			if (typeof saved.showCoords === "boolean") this.settings.showCoords = saved.showCoords;
-			if (saved.theme === "auto" || saved.theme === "dark" || saved.theme === "light") this.settings.theme = saved.theme;
+			if (saved.theme === "auto" || saved.theme === "dark" || saved.theme === "light" || saved.theme === "parchment") this.settings.theme = saved.theme;
 			if (saved.evalSide === "left" || saved.evalSide === "right") this.settings.evalSide = saved.evalSide;
+			if (Array.isArray(saved.controllers) && saved.controllers.every((c) => c === "human" || c === "ai" || c === "random")) {
+				this.settings.controllers = [saved.controllers[0], saved.controllers[1]];
+				this.settings.useControllers = true;
+			}
+			if (Array.isArray(saved.controllerDepth) && saved.controllerDepth.length === 2) this.settings.controllerDepth = [Math.max(0, Math.min(8, Number(saved.controllerDepth[0]) || 0)), Math.max(0, Math.min(8, Number(saved.controllerDepth[1]) || 0))];
 		} catch {}
 	}
 	savePrefs() {
@@ -5974,7 +5988,10 @@ var GameState = class {
 			showLegal: this.settings.showLegal,
 			showCoords: this.settings.showCoords,
 			theme: this.settings.theme,
-			evalSide: this.settings.evalSide
+			evalSide: this.settings.evalSide,
+			controllers: [...this.settings.controllers],
+			controllerDepth: [...this.settings.controllerDepth],
+			useControllers: this.settings.useControllers
 		};
 		try {
 			localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -6109,15 +6126,30 @@ var GameState = class {
 		this.savePrefs();
 		this.notify();
 	}
-	/** Cycle auto -> dark -> light -> auto. */
+	/** Cycle auto -> dark -> light -> parchment -> auto. */
 	cycleTheme() {
 		const order = [
 			"auto",
 			"dark",
-			"light"
+			"light",
+			"parchment"
 		];
 		const index = order.indexOf(this.settings.theme);
 		this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? "auto";
+		this.savePrefs();
+		this.notify();
+	}
+	/** Set one side's driver from the Players panel. */
+	setController(color, kind) {
+		this.settings.controllers[color] = kind;
+		this.settings.useControllers = true;
+		this.savePrefs();
+		this.notify();
+		this.kickAutoLoop();
+	}
+	/** Set one side's AI search depth from the Players panel. */
+	setControllerDepth(color, depth) {
+		this.settings.controllerDepth[color] = Math.max(0, Math.min(8, depth || 0));
 		this.savePrefs();
 		this.notify();
 	}
@@ -6259,6 +6291,11 @@ var GameState = class {
 				this.recordSearch(this.lastSearch);
 				const [fr, fc] = resp.best_move.from ?? [0, 0];
 				const [tr, tc] = resp.best_move.to;
+				this.analysisArrows = [{
+					from: [fr, fc],
+					to: [tr, tc],
+					best: true
+				}];
 				this.setMessage(`Analysis d${resp.depth}: best ${fr},${fc}→${tr},${tc} (${resp.score})`, "info");
 			} else this.setMessage("Analysis returned no move (time limit?)", "error");
 		} catch (err) {
@@ -6306,16 +6343,50 @@ var GameState = class {
 	}
 	/** Effective depth: random modes always use depth 0. */
 	depthForMode() {
+		if (this.settings.useControllers) {
+			const side = this.board?.side_to_move ?? 0;
+			return this.settings.controllerDepth[side];
+		}
 		if (this.settings.mode === "human_vs_random" || this.settings.mode === "random_vs_random") return 0;
 		return this.settings.aiDepth;
 	}
 	shouldAutoPlay() {
 		if (!this.board || this.board.game_over || this.aiPending) return false;
-		const { mode, humanColor } = this.settings;
+		const { mode, humanColor, useControllers, controllers } = this.settings;
 		const side = this.board.side_to_move;
+		if (useControllers) {
+			const [black, white] = controllers;
+			if ((side === 0 ? black : white) === "human") return false;
+			if (black !== "human" && white !== "human") return this.settings.autoPlay;
+			return true;
+		}
 		if (mode === "ai_vs_ai" || mode === "random_vs_random") return this.settings.autoPlay;
 		if (mode === "human_vs_random" || mode === "human_vs_ai") return side !== humanColor;
 		return false;
+	}
+	/** Pick one legal move at random and apply it (Random controller). */
+	async playRandomOnce() {
+		if (!this.board || this.board.game_over || this.aiPending) return false;
+		this.aiPending = true;
+		this.busy = true;
+		this.notify();
+		try {
+			const legal = await fetchLegalMoves();
+			if (!legal.moves.length) return false;
+			const move = legal.moves[Math.floor(Math.random() * legal.moves.length)];
+			if (!move) return false;
+			const from = move.from ?? [0, 0];
+			await this.play(from[0], from[1], move.to[0], move.to[1], move.promotion, move.mid_sq ?? null);
+			this.setMessage(`Random: ${from[0]},${from[1]}→${move.to[0]},${move.to[1]}`, "info");
+			return true;
+		} catch (err) {
+			this.setMessage(errorText(err), "error");
+			return false;
+		} finally {
+			this.aiPending = false;
+			this.busy = false;
+			this.notify();
+		}
 	}
 	async aiMoveOnce(depth, timeLimit) {
 		if (!this.board || this.board.game_over || this.aiPending) return false;
@@ -6356,7 +6427,8 @@ var GameState = class {
 		try {
 			while (this.shouldAutoPlay()) {
 				await sleep(AI_DELAY_MS);
-				if (!await this.aiMoveOnce()) break;
+				const side = this.board?.side_to_move ?? 0;
+				if (!((this.settings.useControllers ? this.settings.controllers[side] : "ai") === "random" ? await this.playRandomOnce() : await this.aiMoveOnce())) break;
 			}
 		} finally {
 			this.autoLoopActive = false;
@@ -6738,8 +6810,20 @@ function layoutFor(zoom) {
 		width: coord * 2 + boardPx
 	};
 }
-var LIGHT = "#d8b87a";
-var DARK = "#d1ae6d";
+var BOARD_PALETTES = {
+	dark: {
+		light: "#d8b87a",
+		dark: "#d1ae6d"
+	},
+	light: {
+		light: "#d8b87a",
+		dark: "#d1ae6d"
+	},
+	parchment: {
+		light: "#efe9d8",
+		dark: "#d2c7a8"
+	}
+};
 var GRID = "rgba(0, 0, 0, 0.65)";
 var BG = "#0a0a1a";
 var SEL = "#ffd700";
@@ -6806,7 +6890,8 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol) {
 	ctx.restore();
 }
 function render(ctx, opts) {
-	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip, showLegal = true, showCoords = true, cursor = null } = opts;
+	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip, showLegal = true, showCoords = true, cursor = null, theme = "auto" } = opts;
+	const palette = theme === "parchment" ? BOARD_PALETTES.parchment : BOARD_PALETTES.dark;
 	const { cell, coord, boardPx, width } = layoutFor(opts.zoom);
 	const W = width;
 	const H = width;
@@ -6831,7 +6916,7 @@ function render(ctx, opts) {
 	for (let vr = 0; vr < 36; vr++) for (let vc = 0; vc < 36; vc++) {
 		const x = cellX(vc);
 		const y = cellY(vr);
-		ctx.fillStyle = (vr + vc) % 2 === 0 ? LIGHT : DARK;
+		ctx.fillStyle = (vr + vc) % 2 === 0 ? palette.light : palette.dark;
 		ctx.fillRect(x, y, cell, cell);
 		if (lastFromView && lastFromView[0] === vr && lastFromView[1] === vc || lastToView && lastToView[0] === vr && lastToView[1] === vc) {
 			ctx.fillStyle = LAST_MOVE;
@@ -6901,6 +6986,7 @@ function render(ctx, opts) {
 		ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
 		ctx.textBaseline = "middle";
 		for (let i = 0; i < 36; i++) {
+			if ((i + 1) % 6 !== 0 && i !== 35) continue;
 			const label = String(flip ? i + 1 : 36 - i);
 			const x = cellX(i) + cell / 2;
 			const y = cellY(i) + cell / 2;
@@ -6926,6 +7012,55 @@ function render(ctx, opts) {
 		const label = state.game_result ? state.game_result.replace("_", " ").toUpperCase() : "GAME OVER";
 		ctx.fillText(label, W / 2, coord + boardPx / 2);
 	}
+}
+function renderOverlay(ctx, opts) {
+	const { cell, coord, width } = layoutFor(opts.zoom);
+	ctx.clearRect(0, 0, width, width);
+	const center = (sq) => {
+		const [vr, vc] = toViewSquare(sq, opts.flip);
+		return {
+			x: coord + vc * cell + cell / 2,
+			y: coord + vr * cell + cell / 2
+		};
+	};
+	const segment = (from, to, arrow, index) => {
+		const a = center(from);
+		const b = center(to);
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const length = Math.hypot(dx, dy);
+		if (length < 1) return;
+		const ux = dx / length;
+		const uy = dy / length;
+		const head = Math.max(5, cell * (arrow.best ? .42 : .32));
+		const lineWidth = Math.max(2, cell * (arrow.best ? .18 : .12));
+		ctx.save();
+		ctx.globalAlpha = arrow.best ? .95 : Math.max(.45, .8 - index * .12);
+		ctx.strokeStyle = arrow.best ? "#18a36b" : "#3578c5";
+		ctx.fillStyle = ctx.strokeStyle;
+		ctx.lineWidth = lineWidth;
+		ctx.lineCap = "round";
+		ctx.beginPath();
+		ctx.moveTo(a.x + ux * 4, a.y + uy * 4);
+		ctx.lineTo(b.x - ux * head * .7, b.y - uy * head * .7);
+		ctx.stroke();
+		ctx.beginPath();
+		ctx.moveTo(b.x, b.y);
+		ctx.lineTo(b.x - ux * head + -uy * head * .55, b.y - uy * head + ux * head * .55);
+		ctx.lineTo(b.x - ux * head - -uy * head * .55, b.y - uy * head - ux * head * .55);
+		ctx.closePath();
+		ctx.fill();
+		ctx.beginPath();
+		ctx.arc(a.x, a.y, lineWidth, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.restore();
+	};
+	opts.arrows.forEach((arrow, index) => {
+		if (arrow.via) {
+			segment(arrow.from, arrow.via, arrow, index);
+			segment(arrow.via, arrow.to, arrow, index);
+		} else segment(arrow.from, arrow.to, arrow, index);
+	});
 }
 // src/ui/modal.ts
 function openChoiceModal(title, description, options) {
@@ -6975,12 +7110,16 @@ function openChoiceModal(title, description, options) {
 var Controller = class {
 	canvas;
 	ctx;
+	overlay;
+	overlayCtx;
 	state;
 	hoverSq = null;
 	rafId = 0;
-	constructor(canvas, ctx, state) {
+	constructor(canvas, ctx, state, overlay = null) {
 		this.canvas = canvas;
 		this.ctx = ctx;
+		this.overlay = overlay;
+		this.overlayCtx = overlay?.getContext("2d") ?? null;
 		this.state = state;
 		this.bindEvents();
 		state.subscribe(() => this.scheduleDraw());
@@ -7155,7 +7294,21 @@ var Controller = class {
 			zoom: this.state.settings.zoom,
 			showLegal: this.state.settings.showLegal,
 			showCoords: this.state.settings.showCoords,
-			cursor: this.state.cursor
+			cursor: this.state.cursor,
+			theme: this.state.settings.theme
+		});
+		if (!this.overlay || !this.overlayCtx) return;
+		if (this.overlay.width !== backing || this.overlay.height !== backing) {
+			this.overlay.width = backing;
+			this.overlay.height = backing;
+		}
+		if (this.overlay.style.width !== `${width}px`) this.overlay.style.width = `${width}px`;
+		if (this.overlay.style.height !== `${width}px`) this.overlay.style.height = `${width}px`;
+		this.overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		renderOverlay(this.overlayCtx, {
+			arrows: this.state.analysisArrows,
+			flip: this.state.settings.flip,
+			zoom: this.state.settings.zoom
 		});
 	}
 };
@@ -7383,7 +7536,7 @@ var canvas = document.getElementById("board-canvas");
 var ctx = canvas.getContext("2d");
 if (!ctx) throw new Error("2D canvas context is not available in this browser");
 var state = new GameState();
-new Controller(canvas, ctx, state);
+new Controller(canvas, ctx, state, document.getElementById("board-overlay"));
 state.subscribe(() => updatePanels(state));
 /** Apply the user's colour-scheme preference without overriding root font size. */
 function applyTheme() {
@@ -7438,6 +7591,10 @@ function syncControlsFromSettings() {
 	$("btn-coords").setAttribute("aria-pressed", String(state.settings.showCoords));
 	$("btn-theme").textContent = `Theme: ${state.settings.theme}`;
 	$("btn-eval-side").textContent = `Eval: ${state.settings.evalSide}`;
+	select("black-controller").value = state.settings.controllers[0];
+	select("white-controller").value = state.settings.controllers[1];
+	$("black-depth").value = String(state.settings.controllerDepth[0]);
+	$("white-depth").value = String(state.settings.controllerDepth[1]);
 }
 $("btn-new").addEventListener("click", () => {
 	readSettingsFromControls();
@@ -7470,6 +7627,18 @@ $("btn-theme").addEventListener("click", () => {
 $("btn-eval-side").addEventListener("click", () => {
 	state.toggleEvalSide();
 	syncControlsFromSettings();
+});
+select("black-controller").addEventListener("change", (event) => {
+	state.setController(0, event.target.value);
+});
+select("white-controller").addEventListener("change", (event) => {
+	state.setController(1, event.target.value);
+});
+$("black-depth").addEventListener("change", (event) => {
+	state.setControllerDepth(0, Number(event.target.value));
+});
+$("white-depth").addEventListener("change", (event) => {
+	state.setControllerDepth(1, Number(event.target.value));
 });
 var helpDialog = $("help-dialog");
 $("btn-help").addEventListener("click", () => helpDialog.showModal());

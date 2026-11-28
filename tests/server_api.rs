@@ -722,6 +722,7 @@ async fn search_endpoint_analyzes_without_mutating() {
     assert!(body["best_move"]["from"].is_array());
     assert!(body["best_move"]["to"].is_array());
     assert!(body["nodes"].as_u64().unwrap() >= 1);
+    assert!(body["hashfull"].as_u64().is_some());
     assert_eq!(body["tsfen"], before["tsfen"]);
 
     let after = get(&app, "/api/state").await.1;

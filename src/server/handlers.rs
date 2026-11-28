@@ -948,6 +948,7 @@ pub async fn post_search(
         nodes: outcome.nodes,
         time_ms: outcome.time_ms,
         depth,
+        hashfull: outcome.hashfull,
         tsfen: tsfen_of_snapshot,
     }))
 }

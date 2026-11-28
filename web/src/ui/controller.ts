@@ -9,19 +9,28 @@
 import type { GameState } from '../game/state';
 import type { MoveData, Square } from '../types/board';
 import { fromViewSquare } from '../game/view';
-import { layoutFor, render } from './renderer';
+import { layoutFor, render, renderOverlay } from './renderer';
 import { openChoiceModal } from './modal';
 
 export class Controller {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly overlay: HTMLCanvasElement | null;
+  private readonly overlayCtx: CanvasRenderingContext2D | null;
   private readonly state: GameState;
   private hoverSq: Square | null = null;
   private rafId = 0;
 
-  constructor(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, state: GameState) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    overlay: HTMLCanvasElement | null = null,
+  ) {
     this.canvas = canvas;
     this.ctx = ctx;
+    this.overlay = overlay;
+    this.overlayCtx = overlay?.getContext('2d') ?? null;
     this.state = state;
 
     this.bindEvents();
@@ -251,6 +260,21 @@ export class Controller {
       showLegal: this.state.settings.showLegal,
       showCoords: this.state.settings.showCoords,
       cursor: this.state.cursor,
+      theme: this.state.settings.theme,
+    });
+
+    if (!this.overlay || !this.overlayCtx) return;
+    if (this.overlay.width !== backing || this.overlay.height !== backing) {
+      this.overlay.width = backing;
+      this.overlay.height = backing;
+    }
+    if (this.overlay.style.width !== `${width}px`) this.overlay.style.width = `${width}px`;
+    if (this.overlay.style.height !== `${width}px`) this.overlay.style.height = `${width}px`;
+    this.overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderOverlay(this.overlayCtx, {
+      arrows: this.state.analysisArrows,
+      flip: this.state.settings.flip,
+      zoom: this.state.settings.zoom,
     });
   }
 }

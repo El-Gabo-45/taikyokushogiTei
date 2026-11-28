@@ -492,6 +492,8 @@ describe('GameState display preferences and keyboard cursor', () => {
     state.cycleTheme();
     expect(state.settings.theme).toBe('light');
     state.cycleTheme();
+    expect(state.settings.theme).toBe('parchment');
+    state.cycleTheme();
     expect(state.settings.theme).toBe('auto');
   });
 
@@ -503,6 +505,17 @@ describe('GameState display preferences and keyboard cursor', () => {
     state.toggleCoords();
     expect(state.settings.showLegal).toBe(false);
     expect(state.settings.showCoords).toBe(false);
+  });
+
+  it('tracks per-side controllers and depths', () => {
+    const state = freshState();
+    expect(state.settings.useControllers).toBe(false);
+    state.setController(0, 'ai');
+    state.setController(1, 'random');
+    state.setControllerDepth(1, 4);
+    expect(state.settings.controllers).toEqual(['ai', 'random']);
+    expect(state.settings.useControllers).toBe(true);
+    expect(state.settings.controllerDepth[1]).toBe(4);
   });
 
   it('moves the evaluation bar between right and left', () => {

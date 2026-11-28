@@ -130,8 +130,20 @@ header.header h1 small {
   min-width: 0;
 }
 
-.board-wrap canvas {
+.board-stack {
+  position: relative;
+  width: fit-content;
+}
+
+.board-stack canvas {
   display: block;
+}
+
+/* Annotation layer sits exactly over the base board and never eats clicks. */
+#board-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 aside.sidebar {

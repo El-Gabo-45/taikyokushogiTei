@@ -108,6 +108,15 @@ cd web && npm install && npm run build && cd ..
   right, flipping with the board. Toggle it with the **Eval bar** button
   (`showEvalBar` setting); the engine's material score is in pawn units
   (500 = one pawn) and the bar saturates at ±10,000.
+- **Layered board**: pieces are drawn on a base canvas and analysis arrows on a
+  second transparent overlay, so updating analysis never repaints the 804
+  pieces. A completed `Analyze` shows the best move as a green arrow.
+- **Per-side Players panel**: choose Human / AI / Random and a search depth for
+  Black and White independently. Two computer players need the Auto toggle.
+- **Parchment theme**: the `Theme` button now cycles auto → dark → light →
+  parchment; parchment uses the warm beige palette with a matching board.
+- **Sparse coordinates**: every sixth file/rank (plus the last) is labelled to
+  reduce clutter on the 36×36 board.
 - **Taikyoku-style pieces**: wooden shogi pentagons on a wood board with a thin
   grid. There is no black/white piece colour distinction — the second player's
   piece is the same pentagon rotated 180°, kanji are stacked vertically, and
