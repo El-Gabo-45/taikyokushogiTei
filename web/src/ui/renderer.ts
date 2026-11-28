@@ -40,8 +40,10 @@ const LAST_MOVE = 'rgba(74,144,217,0.45)';
 const HOVER = 'rgba(255,215,0,0.20)';
 const INSPECT = '#4ad9d9';
 
-// Piece tokens: coloured shogi-style chips so a piece is visible as an
-// object on the board, not just bare text. Owner is encoded by fill colour.
+// Pieces are drawn as shogi pentagons (point at the top), NOT chess-like
+// rounded rectangles. Taikyoku Shogi uses the same wedge-shaped pieces as
+// shogi; the point also indicates which way the piece faces (owner).
+// Owner is encoded by fill colour.
 const TOKEN_BLACK_FILL = '#65171b';
 const TOKEN_BLACK_TEXT = '#ffe9b0';
 const TOKEN_WHITE_FILL = '#efe3c8';
@@ -67,25 +69,46 @@ export function drawToken(
   royal: boolean,
   symbol: string,
 ): void {
-  const pad = Math.max(1, Math.round(cell * 0.07));
+  const pad = Math.max(1, Math.round(cell * 0.09));
   const size = cell - pad * 2;
   const left = x + pad;
   const top = y + pad;
-  const radius = Math.max(2, size * 0.14);
+  const cx = left + size / 2;
 
-  ctx.beginPath();
-  ctx.roundRect(left, top, size, size, radius);
+  // Shogi pentagon: apex at the top centre, shoulders near the top,
+  // flat bottom edge. Black's pieces point up, White's point down.
+  const pentagon = (y0: number, inset: number, faceDown: boolean) => {
+    const w = size - inset * 2;
+    const h = size;
+    const l = left + inset;
+    ctx.beginPath();
+    if (faceDown) {
+      ctx.moveTo(l, y0);
+      ctx.lineTo(l + w, y0);
+      ctx.lineTo(l + w, y0 + h * 0.76);
+      ctx.lineTo(l + w / 2, y0 + h);
+      ctx.lineTo(l, y0 + h * 0.76);
+    } else {
+      ctx.moveTo(l + w / 2, y0);
+      ctx.lineTo(l + w, y0 + h * 0.24);
+      ctx.lineTo(l + w, y0 + h);
+      ctx.lineTo(l, y0 + h);
+      ctx.lineTo(l, y0 + h * 0.24);
+    }
+    ctx.closePath();
+  };
+
+  pentagon(top, 0, color === 1);
   ctx.fillStyle = color === 0 ? TOKEN_BLACK_FILL : TOKEN_WHITE_FILL;
   ctx.fill();
   ctx.strokeStyle = TOKEN_BORDER;
-  ctx.lineWidth = Math.max(1, cell * 0.03);
+  ctx.lineWidth = Math.max(1, cell * 0.035);
   ctx.stroke();
 
   if (royal) {
+    pentagon(top, Math.max(1, cell * 0.06), color === 1);
     ctx.strokeStyle = ROYAL_GOLD;
-    ctx.lineWidth = Math.max(1, cell * 0.05);
-    ctx.beginPath();
-    ctx.roundRect(left - 1, top - 1, size + 2, size + 2, radius + 1);
+    ctx.lineWidth = Math.max(1.5, cell * 0.06);
     ctx.stroke();
   }
 
@@ -94,7 +117,8 @@ export function drawToken(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color === 0 ? TOKEN_BLACK_TEXT : TOKEN_WHITE_TEXT;
-  ctx.fillText(symbol, x + cell / 2, y + cell / 2 + font * 0.03, cell - pad * 2);
+  // Text sits below the apex so it is never clipped by the sloping top.
+  ctx.fillText(symbol, cx, top + size * 0.58, size * 0.86);
 }
 
 // ── Drawing primitives ────────────────────────────────────────────

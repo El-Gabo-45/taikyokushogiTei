@@ -6664,31 +6664,48 @@ function tokenFontSize(symbol, cell) {
 }
 /** Draw a coloured piece token with a centred, auto-sized symbol. */
 function drawToken(ctx, x, y, cell, color, royal, symbol) {
-	const pad = Math.max(1, Math.round(cell * .07));
+	const pad = Math.max(1, Math.round(cell * .09));
 	const size = cell - pad * 2;
 	const left = x + pad;
 	const top = y + pad;
-	const radius = Math.max(2, size * .14);
-	ctx.beginPath();
-	ctx.roundRect(left, top, size, size, radius);
+	const cx = left + size / 2;
+	const pentagon = (y0, inset, faceDown) => {
+		const w = size - inset * 2;
+		const h = size;
+		const l = left + inset;
+		ctx.beginPath();
+		if (faceDown) {
+			ctx.moveTo(l, y0);
+			ctx.lineTo(l + w, y0);
+			ctx.lineTo(l + w, y0 + h * .76);
+			ctx.lineTo(l + w / 2, y0 + h);
+			ctx.lineTo(l, y0 + h * .76);
+		} else {
+			ctx.moveTo(l + w / 2, y0);
+			ctx.lineTo(l + w, y0 + h * .24);
+			ctx.lineTo(l + w, y0 + h);
+			ctx.lineTo(l, y0 + h);
+			ctx.lineTo(l, y0 + h * .24);
+		}
+		ctx.closePath();
+	};
+	pentagon(top, 0, color === 1);
 	ctx.fillStyle = color === 0 ? TOKEN_BLACK_FILL : TOKEN_WHITE_FILL;
 	ctx.fill();
 	ctx.strokeStyle = TOKEN_BORDER;
-	ctx.lineWidth = Math.max(1, cell * .03);
+	ctx.lineWidth = Math.max(1, cell * .035);
 	ctx.stroke();
 	if (royal) {
+		pentagon(top, Math.max(1, cell * .06), color === 1);
 		ctx.strokeStyle = ROYAL_GOLD;
-		ctx.lineWidth = Math.max(1, cell * .05);
-		ctx.beginPath();
-		ctx.roundRect(left - 1, top - 1, size + 2, size + 2, radius + 1);
+		ctx.lineWidth = Math.max(1.5, cell * .06);
 		ctx.stroke();
 	}
-	const font = tokenFontSize(symbol, cell);
-	ctx.font = `600 ${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
+	ctx.font = `600 ${tokenFontSize(symbol, cell)}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
 	ctx.textAlign = "center";
 	ctx.textBaseline = "middle";
 	ctx.fillStyle = color === 0 ? TOKEN_BLACK_TEXT : TOKEN_WHITE_TEXT;
-	ctx.fillText(symbol, x + cell / 2, y + cell / 2 + font * .03, cell - pad * 2);
+	ctx.fillText(symbol, cx, top + size * .58, size * .86);
 }
 function render(ctx, opts) {
 	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip } = opts;
