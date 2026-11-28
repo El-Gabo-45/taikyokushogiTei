@@ -160,7 +160,18 @@ export const searchResponseSchema = checked<SearchResponse>(
     time_ms: z.number(),
     hashfull: z.number(),
     depth: z.number(),
+    pv: z.array(moveDataSchema),
     tsfen: z.string(),
+  }),
+);
+
+export const navigateSchema = checked<import('../types/board').NavigateResponse>(
+  z.object({
+    ok: z.boolean(),
+    error: z.string().nullable().optional(),
+    board: boardStateSchema.nullable().optional(),
+    ply: z.number(),
+    timeline_len: z.number(),
   }),
 );
 

@@ -127,6 +127,8 @@ export function updatePanels(state: GameState): void {
 
   // ── Score chart ───────────────────────────────────────────
   drawScoreChart(board.score_history);
+  updateAnalysisPanel(state);
+  updateReviewPanel(state);
 
   // ── Toolbar state ─────────────────────────────────────────
   const autoBtn = $('btn-auto');
@@ -156,6 +158,55 @@ export function updatePanels(state: GameState): void {
   if (tsfen && document.activeElement !== tsfen) {
     tsfen.value = board.tsfen;
   }
+}
+
+function updateAnalysisPanel(state: GameState): void {
+  setText('analysis-status', state.analysisStatus);
+  setText(
+    'analysis-pv',
+    state.analysisPv.length
+      ? `PV: ${state.analysisPv
+          .map((m) => {
+            const from = m.from ?? [0, 0];
+            return `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}`;
+          })
+          .join('  ')}`
+      : 'No principal variation yet.',
+  );
+  const list = $('analysis-candidates');
+  if (list) {
+    const wanted = state.analysisPv
+      .map((m, i) => `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`)
+      .join('|');
+    if (list.dataset['signature'] !== wanted) {
+      list.dataset['signature'] = wanted;
+      list.replaceChildren(
+        ...state.analysisPv.map((m, i) => {
+          const li = document.createElement('li');
+          if (i === state.analysisPv.length - 1) li.classList.add('best');
+          li.textContent = `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`;
+          return li;
+        }),
+      );
+    }
+  }
+  setDisabled('btn-analysis-start', state.analysisActive || state.busy);
+  setDisabled('btn-analysis-stop', !state.analysisActive);
+}
+
+function updateReviewPanel(state: GameState): void {
+  const ply = state.board?.move_log.length ?? 0;
+  const total = Math.max(state.timelineLen, ply);
+  setText('review-ply', `ply ${ply}/${total}`);
+  const slider = $<HTMLInputElement>('review-slider');
+  if (slider && document.activeElement !== slider) {
+    slider.max = String(total);
+    slider.value = String(ply);
+  }
+  const goto = $<HTMLInputElement>('review-goto');
+  if (goto && document.activeElement !== goto) goto.value = String(ply);
+  setDisabled('btn-review-back', ply === 0 || state.busy);
+  setDisabled('btn-review-forward', state.busy);
 }
 
 function updateInspector(state: GameState): void {
@@ -226,6 +277,31 @@ function drawPiecePreview(piece: import('../types/board').CellData | null): void
     promoted,
     pieceKanji(promoted ? abbrev.slice(1) : abbrev),
   );
+}
+
+/** Click/drag the material chart to review the position at that ply. */
+export function bindScoreChartScrub(state: GameState): void {
+  const canvas = $<HTMLCanvasElement>('score-chart');
+  if (!canvas) return;
+  let dragging = false;
+  const plyAt = (event: PointerEvent): number => {
+    const rect = canvas.getBoundingClientRect();
+    const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+    const last = Math.max(0, (state.board?.score_history.length ?? 1) - 1);
+    return Math.round(Math.min(1, Math.max(0, ratio)) * last);
+  };
+  canvas.addEventListener('pointerdown', (event) => {
+    dragging = true;
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointerup', (event) => {
+    if (!dragging) return;
+    dragging = false;
+    void state.gotoPly(plyAt(event));
+  });
+  canvas.addEventListener('pointercancel', () => {
+    dragging = false;
+  });
 }
 
 function drawScoreChart(history: number[]): void {

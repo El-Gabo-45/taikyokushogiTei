@@ -29,7 +29,7 @@ import {
   type GameFormat,
 } from './game/export';
 import { Controller } from './ui/controller';
-import { updatePanels } from './ui/panel';
+import { bindScoreChartScrub, updatePanels } from './ui/panel';
 import { MAX_ZOOM, MIN_ZOOM } from './game/view';
 import { describeSearch, telemetrySeries } from './ui/telemetry';
 
@@ -43,6 +43,7 @@ const state = new GameState();
 const overlay = document.getElementById('board-overlay') as HTMLCanvasElement | null;
 // Constructed for side effects: binds events & subscribes to state.
 new Controller(canvas, ctx, state, overlay);
+bindScoreChartScrub(state);
 
 // Update DOM panels whenever the game state changes.
 state.subscribe(() => updatePanels(state));
@@ -168,6 +169,38 @@ $<HTMLInputElement>('black-depth').addEventListener('change', (event) => {
 });
 $<HTMLInputElement>('white-depth').addEventListener('change', (event) => {
   state.setControllerDepth(1, Number((event.target as HTMLInputElement).value));
+});
+
+// ── Analysis + review panels ───────────────────────────────────────
+$('btn-analysis-start').addEventListener('click', () => state.startAnalysis());
+$('btn-analysis-stop').addEventListener('click', () => state.stopAnalysis());
+$('btn-analysis-restart').addEventListener('click', () => {
+  state.setAnalysisSetting('depth', Number($<HTMLInputElement>('analysis-depth').value) || 4);
+  state.setAnalysisSetting('lines', Number($<HTMLInputElement>('analysis-lines').value) || 3);
+  state.setAnalysisSetting('cpuPercent', Number($<HTMLInputElement>('analysis-cpu').value) || 100);
+  state.restartAnalysis();
+});
+$<HTMLInputElement>('analysis-cpu').addEventListener('input', (event) => {
+  const value = Number((event.target as HTMLInputElement).value);
+  $('analysis-cpu-out').textContent = `${value}%`;
+  state.setAnalysisSetting('cpuPercent', value);
+});
+
+$('btn-review-back').addEventListener('click', () => {
+  state.analysisArrows = [];
+  void state.undo(1);
+});
+$('btn-review-forward').addEventListener('click', () => {
+  state.analysisArrows = [];
+  void state.forward(1);
+});
+$('btn-review-goto').addEventListener('click', () => {
+  state.analysisArrows = [];
+  void state.gotoPly(Number($<HTMLInputElement>('review-goto').value) || 0);
+});
+$<HTMLInputElement>('review-slider').addEventListener('change', (event) => {
+  state.analysisArrows = [];
+  void state.gotoPly(Number((event.target as HTMLInputElement).value));
 });
 
 // Native dialog: the browser makes the rest of the page inert and traps focus.

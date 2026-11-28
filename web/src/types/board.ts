@@ -175,7 +175,18 @@ export interface SearchResponse {
   time_ms: number;
   hashfull: number;
   depth: number;
+  /** Best move at each completed depth (lightweight PV for arrows). */
+  pv: MoveData[];
   tsfen: string;
+}
+
+/** Response shared by forward/goto navigation. */
+export interface NavigateResponse {
+  ok: boolean;
+  error?: string | null;
+  board?: BoardState | null;
+  ply: number;
+  timeline_len: number;
 }
 
 export interface UndoResponse {

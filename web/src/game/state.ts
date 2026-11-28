@@ -12,9 +12,11 @@ import type {
   CellData,
   EngineInfo,
   EvalInfo,
+  HistoryInfo,
   MoveData,
   PieceInfo,
   SaveInfo,
+  SearchResponse,
   SearchStats,
   Square,
 } from '../types/board';
@@ -118,6 +120,18 @@ export class GameState {
 
   /** Arrows shown on the annotation overlay (analysis best move / candidates). */
   analysisArrows: import('../ui/renderer').OverlayArrow[] = [];
+
+  /** Move list and score history used by the review/scrub UI. */
+  history: HistoryInfo | null = null;
+  /** Longest game seen in this session (timeline length for the slider). */
+  timelineLen = 0;
+  /** Continuous analysis job (client-side polling of /api/search). */
+  analysisActive = false;
+  analysisStatus = 'Ready';
+  analysisElapsedMs = 0;
+  analysisPv: MoveData[] = [];
+  analysisSettings = { depth: 4, timeMs: 3000, cpuPercent: 100, lines: 3 };
+  private analysisEpoch = 0;
 
   /** Keyboard cursor on the board (board coordinates, not view coordinates). */
   cursor: Square = [24, 18];
@@ -251,6 +265,16 @@ export class GameState {
     if (on) this.kickAutoLoop();
   }
 
+  /** Refresh the move log / score history used by review and the chart. */
+  async refreshHistory(): Promise<void> {
+    try {
+      this.history = await api.fetchHistory();
+      this.notify();
+    } catch {
+      this.history = null;
+    }
+  }
+
   /** Update derived eval info from a fresh board snapshot. */
   private syncEval(): void {
     if (!this.board) return;
@@ -267,6 +291,8 @@ export class GameState {
     this.board = board;
     this.inspection = null;
     this.syncEval();
+    this.timelineLen = Math.max(this.timelineLen, board.move_log.length);
+    void this.refreshHistory();
     if (board.game_over) {
       this.settings.autoPlay = false;
       const result = board.game_result ? board.game_result.replace('_', ' ') : 'game over';
@@ -313,6 +339,7 @@ export class GameState {
     this.notify();
     try {
       await api.newGame();
+      this.timelineLen = 0;
       this.selectedSq = null;
       this.legalMoves = [];
       this.lastMoveFrom = null;
@@ -438,6 +465,40 @@ export class GameState {
     }
   }
 
+  /** Redo plies that were undone. */
+  async forward(plies = 1): Promise<void> {
+    if (!this.board) return;
+    this.busy = true;
+    this.notify();
+    try {
+      const res = await api.forward(plies);
+      if (res.board) this.applyBoard(res.board);
+      this.setMessage(res.error ?? `Forward ${plies} ply/plies`, res.ok ? 'success' : 'error');
+    } catch (err) {
+      this.setMessage(errorText(err), 'error');
+    } finally {
+      this.busy = false;
+      this.notify();
+    }
+  }
+
+  /** Jump to an absolute ply (0 = starting position). */
+  async gotoPly(ply: number): Promise<void> {
+    if (!this.board) return;
+    this.busy = true;
+    this.notify();
+    try {
+      const res = await api.gotoPly(Math.max(0, Math.round(ply)));
+      if (res.board) this.applyBoard(res.board);
+      this.setMessage(res.error ?? `Jumped to ply ${res.ply}`, res.ok ? 'success' : 'error');
+    } catch (err) {
+      this.setMessage(errorText(err), 'error');
+    } finally {
+      this.busy = false;
+      this.notify();
+    }
+  }
+
   /** Select a square and fetch its legal moves. */
   async select(r: number, c: number): Promise<void> {
     if (!this.board) return;
@@ -551,9 +612,9 @@ export class GameState {
           hashfull: resp.hashfull,
         };
         this.recordSearch(this.lastSearch);
+        this.applyAnalysisResult(resp);
         const [fr, fc] = resp.best_move.from ?? [0, 0];
         const [tr, tc] = resp.best_move.to;
-        this.analysisArrows = [{ from: [fr, fc], to: [tr, tc], best: true }];
         this.setMessage(
           `Analysis d${resp.depth}: best ${fr},${fc}→${tr},${tc} (${resp.score})`,
           'info',
@@ -565,6 +626,93 @@ export class GameState {
       this.setMessage(errorText(err), 'error');
     } finally {
       this.busy = false;
+      this.notify();
+    }
+  }
+
+  /** Turn a search response into overlay arrows and a lightweight PV. */
+  private applyAnalysisResult(resp: SearchResponse): void {
+    this.analysisPv = resp.pv.slice(0, Math.max(1, this.analysisSettings.lines));
+    const moves = this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
+    this.analysisArrows = moves.map((m, index) => {
+      const from = m.from ?? [0, 0];
+      const mid = m.mid_sq;
+      return {
+        from: [from[0], from[1]] as [number, number],
+        to: [m.to[0], m.to[1]] as [number, number],
+        via: mid == null ? null : ([Math.floor(mid / 36), mid % 36] as [number, number]),
+        best: index === moves.length - 1,
+      };
+    });
+    if (resp.best_move) {
+      this.lastSearch = {
+        depth: resp.depth,
+        score: resp.score,
+        nodes: resp.nodes,
+        time_ms: resp.time_ms,
+        hashfull: resp.hashfull,
+      };
+      this.recordSearch(this.lastSearch);
+    }
+  }
+
+  /** Start a continuous analysis loop (client-side job over /api/search). */
+  startAnalysis(): void {
+    if (this.analysisActive) return;
+    this.setAutoPlay(false);
+    this.analysisActive = true;
+    this.analysisEpoch += 1;
+    this.analysisStatus = 'Starting engine…';
+    this.analysisElapsedMs = 0;
+    this.notify();
+    void this.runAnalysisLoop(this.analysisEpoch);
+  }
+
+  stopAnalysis(): void {
+    if (!this.analysisActive) return;
+    this.analysisEpoch += 1;
+    this.analysisActive = false;
+    this.analysisStatus = 'Analysis paused';
+    this.notify();
+  }
+
+  restartAnalysis(): void {
+    if (!this.analysisActive) {
+      this.startAnalysis();
+      return;
+    }
+    this.analysisEpoch += 1;
+    this.analysisStatus = 'Applying settings…';
+    this.notify();
+    void this.runAnalysisLoop(this.analysisEpoch);
+  }
+
+  setAnalysisSetting<K extends keyof GameState['analysisSettings']>(
+    key: K,
+    value: GameState['analysisSettings'][K],
+  ): void {
+    this.analysisSettings[key] = value;
+    this.notify();
+  }
+
+  private async runAnalysisLoop(epoch: number): Promise<void> {
+    const started = Date.now();
+    while (this.analysisActive && epoch === this.analysisEpoch && this.board) {
+      const { depth, timeMs, cpuPercent } = this.analysisSettings;
+      const budget = Math.max(200, Math.round((timeMs * cpuPercent) / 100));
+      this.analysisStatus = `Analyzing d${depth} · ${budget} ms`;
+      this.notify();
+      try {
+        const resp = await api.analyze(depth, budget);
+        if (!this.analysisActive || epoch !== this.analysisEpoch) return;
+        this.applyAnalysisResult(resp);
+        this.analysisElapsedMs = Date.now() - started;
+        this.analysisStatus = `Ready · d${resp.depth} · ${resp.nodes.toLocaleString()} nodes`;
+      } catch (err) {
+        if (epoch !== this.analysisEpoch) return;
+        this.analysisStatus = `Analysis failed: ${errorText(err)}`;
+        this.analysisActive = false;
+      }
       this.notify();
     }
   }

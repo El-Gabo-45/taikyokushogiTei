@@ -26,13 +26,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::{Board, Color, GameResult, Move as EngineMove};
 
 use crate::server::types::{
-    AiMoveBody, BoardResponse, ConfigResponse, EngineInfoResponse, EvalResponse, HealthResponse,
-    HistoryResponse, LastMoveData, LoadBody, LogQuery, LogsResponse, MoveBody, MoveData,
-    MoveListResponse, MoveQuery, MoveResponse, NewGameResponse, PerftResponse, PieceInfoResponse,
-    PieceListResponse, PositionResponse, SaveBody, SearchBody, SearchResponse, SearchStats,
-    StatusResponse, UndoBody, UndoResponse,
+    AiMoveBody, BoardResponse, ConfigResponse, EngineInfoResponse, EvalResponse, ForwardBody,
+    GotoBody, HealthResponse, HistoryResponse, LastMoveData, LoadBody, LogQuery, LogsResponse,
+    MoveBody, MoveData, MoveListResponse, MoveQuery, MoveResponse, NavigateResponse,
+    NewGameResponse, PerftResponse, PieceInfoResponse, PieceListResponse, PositionResponse,
+    SaveBody, SearchBody, SearchResponse, SearchStats, StatusResponse, UndoBody, UndoResponse,
 };
-use crate::server::{GameState as ServerGameState, SessionGame, apply_move_to_board, record_move};
+use crate::server::{
+    GameState as ServerGameState, SessionGame, UndoSnapshot, apply_move_to_board, record_move,
+};
 
 // ============================================================
 // Error helper — maps to HTTP status codes with a JSON body
@@ -732,6 +734,8 @@ struct SearchOutcome {
     time_ms: u64,
     hashfull: u16,
     no_moves: bool,
+    /// Best move at each completed depth.
+    pv: Vec<EngineMove>,
 }
 
 /// Run the search on the blocking pool. `depth == RANDOM_DEPTH` picks a
@@ -769,9 +773,15 @@ async fn execute_search(
                 time_ms: started.elapsed().as_millis() as u64,
                 hashfull: crate::hashfull(),
                 no_moves: mv.is_none(),
+                pv: Vec::new(),
             }
         } else {
-            let r = board.search(depth, time_limit);
+            let mut pv = Vec::new();
+            let r = board.search_with_callback(depth, time_limit, |info| {
+                if let Some(mv) = info.best_move {
+                    pv.push(mv);
+                }
+            });
             SearchOutcome {
                 best_move: r.best_move,
                 score: r.score,
@@ -779,6 +789,7 @@ async fn execute_search(
                 time_ms: r.time_ms,
                 hashfull: crate::hashfull(),
                 no_moves: r.best_move.is_none(),
+                pv,
             }
         }
     })
@@ -792,6 +803,7 @@ async fn execute_search(
             time_ms: 0,
             hashfull: 0,
             no_moves: false,
+            pv: Vec::new(),
         }
     }))
 }
@@ -949,6 +961,7 @@ pub async fn post_search(
         time_ms: outcome.time_ms,
         depth,
         hashfull: outcome.hashfull,
+        pv: outcome.pv.iter().map(|m| move_to_data(m, true)).collect(),
         tsfen: tsfen_of_snapshot,
     }))
 }
@@ -956,6 +969,47 @@ pub async fn post_search(
 // ============================================================
 // POST /api/undo — revert N plies (default 1)
 // ============================================================
+
+/// Revert one ply, remembering enough state to redo it later.
+fn undo_one(state: &mut ServerGameState) -> bool {
+    state.future.push(UndoSnapshot {
+        board: state.board.clone(),
+        move_log: state.move_log.last().cloned().unwrap_or_default(),
+        score: state.score_history.last().copied().unwrap_or_default(),
+        half_move: state.half_move,
+        game_over: state.game_over,
+    });
+    if !state.board.undo() {
+        state.future.pop();
+        return false;
+    }
+    state.move_log.pop();
+    if state.score_history.len() > 1 {
+        state.score_history.pop();
+    }
+    if state.half_move > 0 {
+        state.half_move -= 1;
+    }
+    state.version += 1;
+    state.game_over = state.board.game_result().is_some();
+    true
+}
+
+/// Restore the most recently undone ply.
+fn redo_one(state: &mut ServerGameState) -> bool {
+    let Some(snapshot) = state.future.pop() else {
+        return false;
+    };
+    state.board = snapshot.board;
+    if !snapshot.move_log.is_empty() {
+        state.move_log.push(snapshot.move_log);
+    }
+    state.score_history.push(snapshot.score);
+    state.half_move = snapshot.half_move;
+    state.game_over = snapshot.game_over;
+    state.version += 1;
+    true
+}
 
 /// # Panics
 ///
@@ -970,19 +1024,7 @@ pub async fn post_undo(
         .lock()
         .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
     let mut undone = 0u32;
-    while undone < plies {
-        if !state.board.undo() {
-            break;
-        }
-        state.move_log.pop();
-        if state.score_history.len() > 1 {
-            state.score_history.pop();
-        }
-        if state.half_move > 0 {
-            state.half_move -= 1;
-        }
-        state.version += 1;
-        state.game_over = state.board.game_result().is_some();
+    while undone < plies && undo_one(&mut state) {
         undone += 1;
     }
 
@@ -999,5 +1041,73 @@ pub async fn post_undo(
         error: None,
         board: Some(crate::server::board_to_response(&state)),
         undone_plies: undone,
+    })
+}
+
+// ============================================================
+// POST /api/forward and /api/goto — review navigation
+// ============================================================
+
+/// # Panics
+///
+/// Panics if the game mutex is poisoned.
+pub async fn post_forward(
+    SessionGame(game): SessionGame,
+    body: Option<Json<ForwardBody>>,
+) -> Json<NavigateResponse> {
+    let plies = body.and_then(|b| b.plies).unwrap_or(1).clamp(1, 100);
+    let mut state = game
+        .lock()
+        .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
+    let mut moved = 0u32;
+    while moved < plies && redo_one(&mut state) {
+        moved += 1;
+    }
+    let ply = state.move_log.len() as u32;
+    Json(NavigateResponse {
+        ok: moved > 0 || state.future.is_empty(),
+        error: if moved == 0 {
+            Some("Nothing to redo".into())
+        } else {
+            None
+        },
+        board: Some(crate::server::board_to_response(&state)),
+        ply,
+        timeline_len: ply,
+    })
+}
+
+/// # Panics
+///
+/// Panics if the game mutex is poisoned.
+pub async fn post_goto(
+    SessionGame(game): SessionGame,
+    Json(body): Json<GotoBody>,
+) -> Json<NavigateResponse> {
+    let mut state = game
+        .lock()
+        .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
+    let target = body.ply.min(state.move_log.len() as u32);
+    while state.move_log.len() as u32 > target {
+        if !undo_one(&mut state) {
+            break;
+        }
+    }
+    while (state.move_log.len() as u32) < target {
+        if !redo_one(&mut state) {
+            break;
+        }
+    }
+    let ply = state.move_log.len() as u32;
+    Json(NavigateResponse {
+        ok: ply == target,
+        error: if ply == target {
+            None
+        } else {
+            Some("Could not reach ply".into())
+        },
+        board: Some(crate::server::board_to_response(&state)),
+        ply,
+        timeline_len: ply,
     })
 }

@@ -969,6 +969,31 @@ impl Board {
         }
     }
 
+    /// [`Board::search`] with an `IterInfo` callback per completed depth.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn search_with_callback<F>(
+        &mut self,
+        depth: u32,
+        time_limit_ms: u64,
+        mut on_iter: F,
+    ) -> SearchResult
+    where
+        F: FnMut(&crate::search::IterInfo),
+    {
+        let r = crate::search::search_with_callback(
+            &mut self.inner,
+            depth,
+            time_limit_ms,
+            Some(&mut on_iter),
+        );
+        SearchResult {
+            best_move: r.best_move.map(|m| Move { inner: m }),
+            score: r.score,
+            nodes: r.nodes,
+            time_ms: r.time_ms,
+        }
+    }
+
     /// [`Board::search`] with Lazy SMP: `threads` workers (1 = plain search)
     /// share the default searcher's transposition table. See
     /// [`search::search_threads`].

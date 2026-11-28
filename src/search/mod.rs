@@ -523,6 +523,22 @@ pub fn search(board: &mut Board, depth: u32, time_limit_ms: u64) -> SearchResult
     DEFAULT_SEARCHER.with(|s| s.borrow_mut().search(board, depth, time_limit_ms))
 }
 
+/// Like [`search`], but receives each completed iteration through `on_iter`.
+/// Used by the HTTP API to expose the move chosen at every depth (a lightweight
+/// principal variation) without changing the search core.
+pub fn search_with_callback(
+    board: &mut Board,
+    depth: u32,
+    time_limit_ms: u64,
+    on_iter: IterFn<'_>,
+) -> SearchResult {
+    DEFAULT_SEARCHER.with(|s| {
+        let stop = AtomicBool::new(false);
+        s.borrow_mut()
+            .search_with_stop(board, depth, time_limit_ms, &stop, on_iter)
+    })
+}
+
 /// Resize the default (per-thread) searcher's transposition table to `mb` MiB.
 /// See [`Searcher::set_hash_mb`] for a searcher you own.
 #[must_use]

@@ -162,6 +162,49 @@
             </div>
           </section>
 
+          <section class="panel analysis-panel" id="analysis-panel">
+            <div class="analysis-head">
+              <h3>Analysis</h3>
+              <button type="button" id="btn-analysis-start">Start</button>
+              <button type="button" id="btn-analysis-stop" disabled>Stop</button>
+            </div>
+            <p class="analysis-status" id="analysis-status" aria-live="polite">Ready</p>
+            <p class="analysis-pv" id="analysis-pv">No principal variation yet.</p>
+            <ul class="analysis-candidates" id="analysis-candidates"></ul>
+            <details class="analysis-settings">
+              <summary>Analysis settings</summary>
+              <div class="engine-tool-row">
+                <label for="analysis-depth">Depth</label>
+                <input id="analysis-depth" type="number" min="1" max="8" value="4" />
+                <label for="analysis-lines">Lines</label>
+                <input id="analysis-lines" type="number" min="1" max="5" value="3" />
+              </div>
+              <div class="engine-tool-row">
+                <label for="analysis-cpu">CPU %</label>
+                <input id="analysis-cpu" type="range" min="10" max="100" step="10" value="100" />
+                <output id="analysis-cpu-out">100%</output>
+              </div>
+              <button type="button" id="btn-analysis-restart">Apply &amp; restart</button>
+            </details>
+          </section>
+
+          <section class="panel review-panel" id="review-panel">
+            <div class="analysis-head">
+              <h3>Review</h3>
+              <span class="hint" id="review-ply">ply 0/0</span>
+            </div>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-review-back">◀ Back</button>
+              <button type="button" id="btn-review-forward">Forward ▶</button>
+            </div>
+            <label for="review-slider">Jump to ply</label>
+            <input id="review-slider" type="range" min="0" max="0" value="0" />
+            <div class="engine-tool-row">
+              <input id="review-goto" type="number" min="0" value="0" />
+              <button type="button" id="btn-review-goto">Go</button>
+            </div>
+          </section>
+
           <fieldset class="panel players-panel">
             <legend>Players</legend>
             <div class="engine-tool-row">

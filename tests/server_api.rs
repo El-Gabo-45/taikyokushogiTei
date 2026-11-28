@@ -470,6 +470,32 @@ async fn human_move_updates_board_and_history() {
 }
 
 #[tokio::test]
+async fn forward_and_goto_restore_reviewed_positions() {
+    let (_, app) = game();
+    let mv = first_legal_move(&app).await;
+    let started = get(&app, "/api/state").await.1;
+
+    post(&app, "/api/move", mv.clone()).await;
+    let after_move = get(&app, "/api/state").await.1;
+    assert_eq!(after_move["move_log"].as_array().unwrap().len(), 1);
+
+    let (status, undone) = post(&app, "/api/undo", json!({"plies": 1})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(undone["undone_plies"], 1);
+    assert_eq!(undone["board"]["tsfen"], started["tsfen"]);
+
+    let (status, restored) = post(&app, "/api/forward", json!({"plies": 1})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restored["ok"], true);
+    assert_eq!(restored["board"]["tsfen"], after_move["tsfen"]);
+
+    let (status, back) = post(&app, "/api/goto", json!({"ply": 0})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(back["ok"], true);
+    assert_eq!(back["board"]["tsfen"], started["tsfen"]);
+}
+
+#[tokio::test]
 async fn illegal_move_is_rejected_without_mutating_state() {
     let (_, app) = game();
     let (_, state) = get(&app, "/api/state").await;
@@ -723,6 +749,7 @@ async fn search_endpoint_analyzes_without_mutating() {
     assert!(body["best_move"]["to"].is_array());
     assert!(body["nodes"].as_u64().unwrap() >= 1);
     assert!(body["hashfull"].as_u64().is_some());
+    assert!(body["pv"].is_array());
     assert_eq!(body["tsfen"], before["tsfen"]);
 
     let after = get(&app, "/api/state").await.1;

@@ -234,6 +234,8 @@ pub struct SearchResponse {
     pub depth: u32,
     /// Approximate transposition-table occupancy in per mille.
     pub hashfull: u16,
+    /// Best move chosen at each completed depth (lightweight PV for arrows).
+    pub pv: Vec<MoveData>,
     /// Position the search ran on, for cross-checking.
     pub tsfen: String,
 }
@@ -311,6 +313,18 @@ pub struct UndoBody {
     pub plies: Option<u32>,
 }
 
+/// Body for `POST /api/forward` (redo undone plies).
+#[derive(Debug, Deserialize)]
+pub struct ForwardBody {
+    pub plies: Option<u32>,
+}
+
+/// Body for `POST /api/goto` (absolute ply from the start).
+#[derive(Debug, Deserialize)]
+pub struct GotoBody {
+    pub ply: u32,
+}
+
 #[derive(Deserialize)]
 pub struct LoadBody {
     pub tsfen: String,
@@ -334,6 +348,16 @@ pub struct UndoResponse {
     pub error: Option<String>,
     pub board: Option<BoardResponse>,
     pub undone_plies: u32,
+}
+
+/// Shared response for forward/goto navigation.
+#[derive(Serialize)]
+pub struct NavigateResponse {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub board: Option<BoardResponse>,
+    pub ply: u32,
+    pub timeline_len: u32,
 }
 
 #[derive(Serialize, Clone)]

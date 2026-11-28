@@ -460,7 +460,19 @@ fn mint_session_id() -> String {
 }
 
 /// Authoritative game state behind the API mutex.
+/// State captured before an undo so `forward` can restore it exactly.
+#[derive(Clone)]
+pub struct UndoSnapshot {
+    pub board: Board,
+    pub move_log: String,
+    pub score: i32,
+    pub half_move: u32,
+    pub game_over: bool,
+}
+
 pub struct GameState {
+    /// Undone states, oldest first; a new move clears them.
+    pub future: Vec<UndoSnapshot>,
     /// Incremented on every state change (new, reset, load, move, undo).
     /// Lets the server detect stale positions when an AI search finishes
     /// after another request modified the board.
@@ -487,6 +499,7 @@ impl GameState {
         let score = board.material_score();
         GameState {
             version: 0,
+            future: Vec::new(),
             board,
             move_log: Vec::new(),
             score_history: vec![score],
@@ -650,6 +663,7 @@ pub fn apply_move_to_board(
             && mid_match
         {
             state.board.apply(m);
+            state.future.clear();
             record_move(state, &side, &piece, fr, fc, tr, tc, promotion);
             if state.board.game_result().is_some() {
                 state.game_over = true;
@@ -706,6 +720,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/ai-move", post(handlers::post_ai_move))
         .route("/api/search", post(handlers::post_search))
         .route("/api/undo", post(handlers::post_undo))
+        .route("/api/forward", post(handlers::post_forward))
+        .route("/api/goto", post(handlers::post_goto))
         // ── Engine information ──
         .route("/api/health", get(handlers::get_health))
         .route("/api/engine-info", get(handlers::get_engine_info))

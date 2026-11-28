@@ -128,6 +128,14 @@ cd web && npm install && npm run build && cd ..
 - **Vertical evaluation bar** beside the board (right by default; switch with
   `Eval: right/left`). White fills from the top, Black from the bottom, with a
   visible zero marker. It flips with the board orientation.
+- **Analysis panel**: Start / Stop / Apply & restart a continuous analysis job
+  (client-side polling of `/api/search`) with depth, number of candidate lines
+  and a CPU/time budget. The best move is a green arrow on the board overlay;
+  earlier iterations appear as candidate lines in the panel and as lighter
+  arrows. The panel shows the lightweight PV from `/api/search`.
+- **Review panel**: Back / Forward / slider / "Go" to jump to any ply. New
+  server endpoints `POST /api/forward` and `POST /api/goto` restore exact board
+  snapshots, and clicking/dragging the Material Balance chart scrubs to a ply.
 - **Engine tools** disclosure (native `<details>`): run bounded **perft**
   (`GET /api/perft?depth=N`, max 4), analyze at a chosen depth, refresh the
   static evaluation, and reload config/GPU/logs — all without leaving the page.

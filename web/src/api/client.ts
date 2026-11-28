@@ -17,6 +17,7 @@ import type {
   LegalMovesResponse,
   MoveData,
   MoveResponse,
+  NavigateResponse,
   PerftInfo,
   PieceInfo,
   PieceListResponse,
@@ -39,6 +40,7 @@ import {
   logsResponseSchema,
   moveListSchema,
   moveResponseSchema,
+  navigateSchema,
   newGameSchema,
   perftInfoSchema,
   pieceInfoSchema,
@@ -219,6 +221,16 @@ export function analyze(depth = 2, timeLimit = 10_000): Promise<SearchResponse> 
 /** Undo the last `plies` moves (default 1). */
 export function undo(plies = 1): Promise<UndoResponse> {
   return post('/api/undo', undoResponseSchema, { plies });
+}
+
+/** Redo previously undone plies during review. */
+export function forward(plies = 1): Promise<NavigateResponse> {
+  return post('/api/forward', navigateSchema, { plies });
+}
+
+/** Jump to an absolute ply from the start of the game. */
+export function gotoPly(ply: number): Promise<NavigateResponse> {
+  return post('/api/goto', navigateSchema, { ply });
 }
 
 // ── Position / persistence ────────────────────────────────────────

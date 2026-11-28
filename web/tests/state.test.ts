@@ -301,6 +301,8 @@ describe('GameState.analyze', () => {
       score: -12,
       nodes: 999,
       time_ms: 10,
+      hashfull: 0,
+      pv: [{ from: [1, 1], to: [2, 2], promotion: false, is_igui: false, captured: null }],
       depth: 2,
       tsfen: 'same b 1',
     });
@@ -311,7 +313,7 @@ describe('GameState.analyze', () => {
     await state.analyze(2);
 
     expect(state.board).toBe(board);
-    expect(state.lastSearch).toEqual({ depth: 2, score: -12, nodes: 999, time_ms: 10 });
+    expect(state.lastSearch).toEqual({ depth: 2, score: -12, nodes: 999, time_ms: 10, hashfull: 0 });
     expect(state.message?.text).toContain('Analysis');
   });
 
@@ -321,6 +323,8 @@ describe('GameState.analyze', () => {
       score: 0,
       nodes: 0,
       time_ms: 1,
+      hashfull: 0,
+      pv: [],
       depth: 2,
       tsfen: 'x',
     });

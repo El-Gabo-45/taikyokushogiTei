@@ -5556,7 +5556,15 @@ var searchResponseSchema = checked(object({
 	time_ms: number(),
 	hashfull: number(),
 	depth: number(),
+	pv: array(moveDataSchema),
 	tsfen: string()
+}));
+var navigateSchema = checked(object({
+	ok: boolean(),
+	error: string().nullable().optional(),
+	board: boardStateSchema.nullable().optional(),
+	ply: number(),
+	timeline_len: number()
 }));
 object({
 	tsfen: string(),
@@ -5630,12 +5638,12 @@ object({
 	tsfen: string(),
 	version: number()
 });
-object({
+var historyInfoSchema = checked(object({
 	move_log: array(string()),
 	half_move: number(),
 	game_over: boolean(),
 	score_history: array(number())
-});
+}));
 object({
 	ok: boolean(),
 	name: string(),
@@ -5771,6 +5779,10 @@ var post = (path, schema, body) => request(path, schema, body === void 0 ? { met
 function fetchState() {
 	return get("/api/state", boardStateSchema);
 }
+/** Move log + score history. */
+function fetchHistory() {
+	return get("/api/history", historyInfoSchema);
+}
 /** Legal moves for the piece on `(r, c)`. */
 function fetchMoves(r, c) {
 	return get(`/api/moves?r=${r}&c=${c}`, moveListSchema);
@@ -5809,6 +5821,14 @@ function analyze(depth = 2, timeLimit = 1e4) {
 /** Undo the last `plies` moves (default 1). */
 function undo(plies = 1) {
 	return post("/api/undo", undoResponseSchema, { plies });
+}
+/** Redo previously undone plies during review. */
+function forward(plies = 1) {
+	return post("/api/forward", navigateSchema, { plies });
+}
+/** Jump to an absolute ply from the start of the game. */
+function gotoPly(ply) {
+	return post("/api/goto", navigateSchema, { ply });
 }
 function saveGame() {
 	return get("/api/save", saveInfoSchema);
@@ -5934,6 +5954,22 @@ var GameState = class {
 	};
 	/** Arrows shown on the annotation overlay (analysis best move / candidates). */
 	analysisArrows = [];
+	/** Move list and score history used by the review/scrub UI. */
+	history = null;
+	/** Longest game seen in this session (timeline length for the slider). */
+	timelineLen = 0;
+	/** Continuous analysis job (client-side polling of /api/search). */
+	analysisActive = false;
+	analysisStatus = "Ready";
+	analysisElapsedMs = 0;
+	analysisPv = [];
+	analysisSettings = {
+		depth: 4,
+		timeMs: 3e3,
+		cpuPercent: 100,
+		lines: 3
+	};
+	analysisEpoch = 0;
 	/** Keyboard cursor on the board (board coordinates, not view coordinates). */
 	cursor = [24, 18];
 	constructor() {
@@ -6028,6 +6064,15 @@ var GameState = class {
 		this.notify();
 		if (on) this.kickAutoLoop();
 	}
+	/** Refresh the move log / score history used by review and the chart. */
+	async refreshHistory() {
+		try {
+			this.history = await fetchHistory();
+			this.notify();
+		} catch {
+			this.history = null;
+		}
+	}
 	/** Update derived eval info from a fresh board snapshot. */
 	syncEval() {
 		if (!this.board) return;
@@ -6043,6 +6088,8 @@ var GameState = class {
 		this.board = board;
 		this.inspection = null;
 		this.syncEval();
+		this.timelineLen = Math.max(this.timelineLen, board.move_log.length);
+		this.refreshHistory();
 		if (board.game_over) {
 			this.settings.autoPlay = false;
 			const result = board.game_result ? board.game_result.replace("_", " ") : "game over";
@@ -6080,6 +6127,7 @@ var GameState = class {
 		this.notify();
 		try {
 			await newGame();
+			this.timelineLen = 0;
 			this.selectedSq = null;
 			this.legalMoves = [];
 			this.lastMoveFrom = null;
@@ -6192,6 +6240,38 @@ var GameState = class {
 			this.notify();
 		}
 	}
+	/** Redo plies that were undone. */
+	async forward(plies = 1) {
+		if (!this.board) return;
+		this.busy = true;
+		this.notify();
+		try {
+			const res = await forward(plies);
+			if (res.board) this.applyBoard(res.board);
+			this.setMessage(res.error ?? `Forward ${plies} ply/plies`, res.ok ? "success" : "error");
+		} catch (err) {
+			this.setMessage(errorText(err), "error");
+		} finally {
+			this.busy = false;
+			this.notify();
+		}
+	}
+	/** Jump to an absolute ply (0 = starting position). */
+	async gotoPly(ply) {
+		if (!this.board) return;
+		this.busy = true;
+		this.notify();
+		try {
+			const res = await gotoPly(Math.max(0, Math.round(ply)));
+			if (res.board) this.applyBoard(res.board);
+			this.setMessage(res.error ?? `Jumped to ply ${res.ply}`, res.ok ? "success" : "error");
+		} catch (err) {
+			this.setMessage(errorText(err), "error");
+		} finally {
+			this.busy = false;
+			this.notify();
+		}
+	}
 	/** Select a square and fetch its legal moves. */
 	async select(r, c) {
 		if (!this.board) return;
@@ -6289,19 +6369,93 @@ var GameState = class {
 					hashfull: resp.hashfull
 				};
 				this.recordSearch(this.lastSearch);
+				this.applyAnalysisResult(resp);
 				const [fr, fc] = resp.best_move.from ?? [0, 0];
 				const [tr, tc] = resp.best_move.to;
-				this.analysisArrows = [{
-					from: [fr, fc],
-					to: [tr, tc],
-					best: true
-				}];
 				this.setMessage(`Analysis d${resp.depth}: best ${fr},${fc}→${tr},${tc} (${resp.score})`, "info");
 			} else this.setMessage("Analysis returned no move (time limit?)", "error");
 		} catch (err) {
 			this.setMessage(errorText(err), "error");
 		} finally {
 			this.busy = false;
+			this.notify();
+		}
+	}
+	/** Turn a search response into overlay arrows and a lightweight PV. */
+	applyAnalysisResult(resp) {
+		this.analysisPv = resp.pv.slice(0, Math.max(1, this.analysisSettings.lines));
+		const moves = this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
+		this.analysisArrows = moves.map((m, index) => {
+			const from = m.from ?? [0, 0];
+			const mid = m.mid_sq;
+			return {
+				from: [from[0], from[1]],
+				to: [m.to[0], m.to[1]],
+				via: mid == null ? null : [Math.floor(mid / 36), mid % 36],
+				best: index === moves.length - 1
+			};
+		});
+		if (resp.best_move) {
+			this.lastSearch = {
+				depth: resp.depth,
+				score: resp.score,
+				nodes: resp.nodes,
+				time_ms: resp.time_ms,
+				hashfull: resp.hashfull
+			};
+			this.recordSearch(this.lastSearch);
+		}
+	}
+	/** Start a continuous analysis loop (client-side job over /api/search). */
+	startAnalysis() {
+		if (this.analysisActive) return;
+		this.setAutoPlay(false);
+		this.analysisActive = true;
+		this.analysisEpoch += 1;
+		this.analysisStatus = "Starting engine…";
+		this.analysisElapsedMs = 0;
+		this.notify();
+		this.runAnalysisLoop(this.analysisEpoch);
+	}
+	stopAnalysis() {
+		if (!this.analysisActive) return;
+		this.analysisEpoch += 1;
+		this.analysisActive = false;
+		this.analysisStatus = "Analysis paused";
+		this.notify();
+	}
+	restartAnalysis() {
+		if (!this.analysisActive) {
+			this.startAnalysis();
+			return;
+		}
+		this.analysisEpoch += 1;
+		this.analysisStatus = "Applying settings…";
+		this.notify();
+		this.runAnalysisLoop(this.analysisEpoch);
+	}
+	setAnalysisSetting(key, value) {
+		this.analysisSettings[key] = value;
+		this.notify();
+	}
+	async runAnalysisLoop(epoch) {
+		const started = Date.now();
+		while (this.analysisActive && epoch === this.analysisEpoch && this.board) {
+			const { depth, timeMs, cpuPercent } = this.analysisSettings;
+			const budget = Math.max(200, Math.round(timeMs * cpuPercent / 100));
+			this.analysisStatus = `Analyzing d${depth} · ${budget} ms`;
+			this.notify();
+			try {
+				const resp = await analyze(depth, budget);
+				if (!this.analysisActive || epoch !== this.analysisEpoch) return;
+				this.applyAnalysisResult(resp);
+				this.analysisElapsedMs = Date.now() - started;
+				this.analysisStatus = `Ready · d${resp.depth} · ${resp.nodes.toLocaleString()} nodes`;
+			} catch (err) {
+				if (epoch !== this.analysisEpoch) return;
+				this.analysisStatus = `Analysis failed: ${errorText(err)}`;
+				this.analysisActive = false;
+			}
 			this.notify();
 		}
 	}
@@ -7398,6 +7552,8 @@ function updatePanels(state) {
 		}
 	}
 	drawScoreChart(board.score_history);
+	updateAnalysisPanel(state);
+	updateReviewPanel(state);
 	const autoBtn = $$1("btn-auto");
 	if (autoBtn) {
 		autoBtn.setAttribute("aria-pressed", String(state.settings.autoPlay));
@@ -7420,6 +7576,42 @@ function updatePanels(state) {
 	setDisabled("btn-load", state.busy);
 	const tsfen = $$1("tsfen-box");
 	if (tsfen && document.activeElement !== tsfen) tsfen.value = board.tsfen;
+}
+function updateAnalysisPanel(state) {
+	setText("analysis-status", state.analysisStatus);
+	setText("analysis-pv", state.analysisPv.length ? `PV: ${state.analysisPv.map((m) => {
+		const from = m.from ?? [0, 0];
+		return `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}`;
+	}).join("  ")}` : "No principal variation yet.");
+	const list = $$1("analysis-candidates");
+	if (list) {
+		const wanted = state.analysisPv.map((m, i) => `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`).join("|");
+		if (list.dataset["signature"] !== wanted) {
+			list.dataset["signature"] = wanted;
+			list.replaceChildren(...state.analysisPv.map((m, i) => {
+				const li = document.createElement("li");
+				if (i === state.analysisPv.length - 1) li.classList.add("best");
+				li.textContent = `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`;
+				return li;
+			}));
+		}
+	}
+	setDisabled("btn-analysis-start", state.analysisActive || state.busy);
+	setDisabled("btn-analysis-stop", !state.analysisActive);
+}
+function updateReviewPanel(state) {
+	const ply = state.board?.move_log.length ?? 0;
+	const total = Math.max(state.timelineLen, ply);
+	setText("review-ply", `ply ${ply}/${total}`);
+	const slider = $$1("review-slider");
+	if (slider && document.activeElement !== slider) {
+		slider.max = String(total);
+		slider.value = String(ply);
+	}
+	const goto = $$1("review-goto");
+	if (goto && document.activeElement !== goto) goto.value = String(ply);
+	setDisabled("btn-review-back", ply === 0 || state.busy);
+	setDisabled("btn-review-forward", state.busy);
 }
 function updateInspector(state) {
 	const inspection = state.inspection;
@@ -7475,6 +7667,30 @@ function drawPiecePreview(piece) {
 	const abbrev = piece.piece;
 	const promoted = abbrev.startsWith("+");
 	drawToken(ctx, 4, 4, canvas.width - 8, piece.color, promoted, pieceKanji(promoted ? abbrev.slice(1) : abbrev));
+}
+/** Click/drag the material chart to review the position at that ply. */
+function bindScoreChartScrub(state) {
+	const canvas = $$1("score-chart");
+	if (!canvas) return;
+	let dragging = false;
+	const plyAt = (event) => {
+		const rect = canvas.getBoundingClientRect();
+		const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+		const last = Math.max(0, (state.board?.score_history.length ?? 1) - 1);
+		return Math.round(Math.min(1, Math.max(0, ratio)) * last);
+	};
+	canvas.addEventListener("pointerdown", (event) => {
+		dragging = true;
+		canvas.setPointerCapture(event.pointerId);
+	});
+	canvas.addEventListener("pointerup", (event) => {
+		if (!dragging) return;
+		dragging = false;
+		state.gotoPly(plyAt(event));
+	});
+	canvas.addEventListener("pointercancel", () => {
+		dragging = false;
+	});
 }
 function drawScoreChart(history) {
 	const canvas = $$1("score-chart");
@@ -7537,6 +7753,7 @@ var ctx = canvas.getContext("2d");
 if (!ctx) throw new Error("2D canvas context is not available in this browser");
 var state = new GameState();
 new Controller(canvas, ctx, state, document.getElementById("board-overlay"));
+bindScoreChartScrub(state);
 state.subscribe(() => updatePanels(state));
 /** Apply the user's colour-scheme preference without overriding root font size. */
 function applyTheme() {
@@ -7639,6 +7856,35 @@ $("black-depth").addEventListener("change", (event) => {
 });
 $("white-depth").addEventListener("change", (event) => {
 	state.setControllerDepth(1, Number(event.target.value));
+});
+$("btn-analysis-start").addEventListener("click", () => state.startAnalysis());
+$("btn-analysis-stop").addEventListener("click", () => state.stopAnalysis());
+$("btn-analysis-restart").addEventListener("click", () => {
+	state.setAnalysisSetting("depth", Number($("analysis-depth").value) || 4);
+	state.setAnalysisSetting("lines", Number($("analysis-lines").value) || 3);
+	state.setAnalysisSetting("cpuPercent", Number($("analysis-cpu").value) || 100);
+	state.restartAnalysis();
+});
+$("analysis-cpu").addEventListener("input", (event) => {
+	const value = Number(event.target.value);
+	$("analysis-cpu-out").textContent = `${value}%`;
+	state.setAnalysisSetting("cpuPercent", value);
+});
+$("btn-review-back").addEventListener("click", () => {
+	state.analysisArrows = [];
+	state.undo(1);
+});
+$("btn-review-forward").addEventListener("click", () => {
+	state.analysisArrows = [];
+	state.forward(1);
+});
+$("btn-review-goto").addEventListener("click", () => {
+	state.analysisArrows = [];
+	state.gotoPly(Number($("review-goto").value) || 0);
+});
+$("review-slider").addEventListener("change", (event) => {
+	state.analysisArrows = [];
+	state.gotoPly(Number(event.target.value));
 });
 var helpDialog = $("help-dialog");
 $("btn-help").addEventListener("click", () => helpDialog.showModal());
