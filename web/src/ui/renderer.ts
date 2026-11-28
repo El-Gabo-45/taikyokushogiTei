@@ -40,12 +40,62 @@ const LAST_MOVE = 'rgba(74,144,217,0.45)';
 const HOVER = 'rgba(255,215,0,0.20)';
 const INSPECT = '#4ad9d9';
 
-const BLACK_PIECE = '#1a0505';
-const WHITE_PIECE = '#f5f5ff';
-const ROYAL_BLACK = '#c8a030';
-const ROYAL_WHITE = '#3050c8';
-const UNDERLINE = '#ccccff';
+// Piece tokens: coloured shogi-style chips so a piece is visible as an
+// object on the board, not just bare text. Owner is encoded by fill colour.
+const TOKEN_BLACK_FILL = '#65171b';
+const TOKEN_BLACK_TEXT = '#ffe9b0';
+const TOKEN_WHITE_FILL = '#efe3c8';
+const TOKEN_WHITE_TEXT = '#2a140f';
+const TOKEN_BORDER = 'rgba(0, 0, 0, 0.55)';
+const ROYAL_GOLD = '#ffd700';
 const COORD_COLOR = '#888';
+
+/** Font size that fits 1–4+ kanji (or an English abbreviation) inside a cell. */
+export function tokenFontSize(symbol: string, cell: number): number {
+  const len = [...symbol].length;
+  const ratio = len <= 1 ? 0.66 : len === 2 ? 0.44 : len === 3 ? 0.31 : 0.25;
+  return Math.max(7, Math.min(cell * ratio, cell * 0.8));
+}
+
+/** Draw a coloured piece token with a centred, auto-sized symbol. */
+export function drawToken(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cell: number,
+  color: number,
+  royal: boolean,
+  symbol: string,
+): void {
+  const pad = Math.max(1, Math.round(cell * 0.07));
+  const size = cell - pad * 2;
+  const left = x + pad;
+  const top = y + pad;
+  const radius = Math.max(2, size * 0.14);
+
+  ctx.beginPath();
+  ctx.roundRect(left, top, size, size, radius);
+  ctx.fillStyle = color === 0 ? TOKEN_BLACK_FILL : TOKEN_WHITE_FILL;
+  ctx.fill();
+  ctx.strokeStyle = TOKEN_BORDER;
+  ctx.lineWidth = Math.max(1, cell * 0.03);
+  ctx.stroke();
+
+  if (royal) {
+    ctx.strokeStyle = ROYAL_GOLD;
+    ctx.lineWidth = Math.max(1, cell * 0.05);
+    ctx.beginPath();
+    ctx.roundRect(left - 1, top - 1, size + 2, size + 2, radius + 1);
+    ctx.stroke();
+  }
+
+  const font = tokenFontSize(symbol, cell);
+  ctx.font = `600 ${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color === 0 ? TOKEN_BLACK_TEXT : TOKEN_WHITE_TEXT;
+  ctx.fillText(symbol, x + cell / 2, y + cell / 2 + font * 0.03, cell - pad * 2);
+}
 
 // ── Drawing primitives ────────────────────────────────────────────
 
@@ -133,7 +183,6 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
   }
 
   // ── Pieces ─────────────────────────────────────────────────
-  const symbolFont = Math.max(7, Math.round(cell * 0.34));
   for (let br = 0; br < BOARD_SIZE; br++) {
     for (let bc = 0; bc < BOARD_SIZE; bc++) {
       const piece: CellData | null = state.board[br]?.[bc] ?? null;
@@ -162,29 +211,9 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
         ctx.fillRect(x, y, cell, cell);
       }
 
-      // Royal glow
-      if (piece.is_royal) {
-        ctx.fillStyle = piece.color === 0 ? ROYAL_BLACK : ROYAL_WHITE;
-        ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
-      }
-
-      // Piece symbol: kanji or English abbreviation
+      // Piece token: coloured chip + centred kanji/abbreviation.
       const symbol = useKanji ? pieceKanji(piece.piece) : piece.piece;
-      ctx.font = `bold ${symbolFont}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = piece.color === 0 ? BLACK_PIECE : WHITE_PIECE;
-      ctx.fillText(symbol, x + cell / 2, y + cell / 2);
-
-      // White underline
-      if (piece.color === 1) {
-        ctx.strokeStyle = UNDERLINE;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(x + 5, y + cell - 4);
-        ctx.lineTo(x + cell - 5, y + cell - 4);
-        ctx.stroke();
-      }
+      drawToken(ctx, x, y, cell, piece.color, piece.is_royal, symbol);
     }
   }
 

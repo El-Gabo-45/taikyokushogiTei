@@ -7,6 +7,9 @@ description = "Taikyoku Shogi engine — the largest known shogi variant (36x36 
 license = "GPL-3.0-or-later"
 repository = "https://github.com/El-Gabo-45/taikyokushogiTei"
 readme = "README.md"
+# `cargo run` starts the web server out of the box. Without this key Cargo
+# refuses to choose among the seven binaries (the original startup failure).
+default-run = "taikyokushogi-server"
 keywords = ["shogi", "taikyoku", "board-game", "chess-variant", "game-engine"]
 categories = ["games", "game-engines"]
 exclude = [
@@ -43,7 +46,8 @@ name = "taikyokushogi-atsi"
 path = "src/atsi_main.rs"
 
 [features]
-default = ["cpu"]
+# `server` is on by default so `cargo run` works without extra flags.
+default = ["cpu", "server"]
 cpu = []
 server = ["dep:axum", "dep:tokio", "dep:tower-http", "dep:async-trait"]
 python = ["dep:pyo3"]

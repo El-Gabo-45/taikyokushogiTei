@@ -6650,12 +6650,46 @@ var LEGAL_CAPT = "rgba(217,83,79,0.55)";
 var LAST_MOVE = "rgba(74,144,217,0.45)";
 var HOVER = "rgba(255,215,0,0.20)";
 var INSPECT = "#4ad9d9";
-var BLACK_PIECE = "#1a0505";
-var WHITE_PIECE = "#f5f5ff";
-var ROYAL_BLACK = "#c8a030";
-var ROYAL_WHITE = "#3050c8";
-var UNDERLINE = "#ccccff";
+var TOKEN_BLACK_FILL = "#65171b";
+var TOKEN_BLACK_TEXT = "#ffe9b0";
+var TOKEN_WHITE_FILL = "#efe3c8";
+var TOKEN_WHITE_TEXT = "#2a140f";
+var TOKEN_BORDER = "rgba(0, 0, 0, 0.55)";
+var ROYAL_GOLD = "#ffd700";
 var COORD_COLOR = "#888";
+/** Font size that fits 1–4+ kanji (or an English abbreviation) inside a cell. */
+function tokenFontSize(symbol, cell) {
+	const len = [...symbol].length;
+	return Math.max(7, Math.min(cell * (len <= 1 ? .66 : len === 2 ? .44 : len === 3 ? .31 : .25), cell * .8));
+}
+/** Draw a coloured piece token with a centred, auto-sized symbol. */
+function drawToken(ctx, x, y, cell, color, royal, symbol) {
+	const pad = Math.max(1, Math.round(cell * .07));
+	const size = cell - pad * 2;
+	const left = x + pad;
+	const top = y + pad;
+	const radius = Math.max(2, size * .14);
+	ctx.beginPath();
+	ctx.roundRect(left, top, size, size, radius);
+	ctx.fillStyle = color === 0 ? TOKEN_BLACK_FILL : TOKEN_WHITE_FILL;
+	ctx.fill();
+	ctx.strokeStyle = TOKEN_BORDER;
+	ctx.lineWidth = Math.max(1, cell * .03);
+	ctx.stroke();
+	if (royal) {
+		ctx.strokeStyle = ROYAL_GOLD;
+		ctx.lineWidth = Math.max(1, cell * .05);
+		ctx.beginPath();
+		ctx.roundRect(left - 1, top - 1, size + 2, size + 2, radius + 1);
+		ctx.stroke();
+	}
+	const font = tokenFontSize(symbol, cell);
+	ctx.font = `600 ${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
+	ctx.textAlign = "center";
+	ctx.textBaseline = "middle";
+	ctx.fillStyle = color === 0 ? TOKEN_BLACK_TEXT : TOKEN_WHITE_TEXT;
+	ctx.fillText(symbol, x + cell / 2, y + cell / 2 + font * .03, cell - pad * 2);
+}
 function render(ctx, opts) {
 	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip } = opts;
 	const { cell, coord, boardPx, width } = layoutFor(opts.zoom);
@@ -6704,7 +6738,6 @@ function render(ctx, opts) {
 			ctx.fill();
 		}
 	}
-	const symbolFont = Math.max(7, Math.round(cell * .34));
 	for (let br = 0; br < 36; br++) for (let bc = 0; bc < 36; bc++) {
 		const piece = state.board[br]?.[bc] ?? null;
 		if (!piece) continue;
@@ -6724,24 +6757,8 @@ function render(ctx, opts) {
 			ctx.fillStyle = HOVER;
 			ctx.fillRect(x, y, cell, cell);
 		}
-		if (piece.is_royal) {
-			ctx.fillStyle = piece.color === 0 ? ROYAL_BLACK : ROYAL_WHITE;
-			ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
-		}
 		const symbol = useKanji ? pieceKanji(piece.piece) : piece.piece;
-		ctx.font = `bold ${symbolFont}px sans-serif`;
-		ctx.textAlign = "center";
-		ctx.textBaseline = "middle";
-		ctx.fillStyle = piece.color === 0 ? BLACK_PIECE : WHITE_PIECE;
-		ctx.fillText(symbol, x + cell / 2, y + cell / 2);
-		if (piece.color === 1) {
-			ctx.strokeStyle = UNDERLINE;
-			ctx.lineWidth = 1;
-			ctx.beginPath();
-			ctx.moveTo(x + 5, y + cell - 4);
-			ctx.lineTo(x + cell - 5, y + cell - 4);
-			ctx.stroke();
-		}
+		drawToken(ctx, x, y, cell, piece.color, piece.is_royal, symbol);
 	}
 	ctx.fillStyle = COORD_COLOR;
 	ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
@@ -7085,9 +7102,11 @@ function updateInspector(state) {
 		setText("inspect-betza", "");
 		setText("inspect-tags", "");
 		if (hint) hint.textContent = "Hover/click any piece to inspect its movement data.";
+		drawPiecePreview(null);
 		return;
 	}
 	const { piece, info, square } = inspection;
+	drawPiecePreview(piece);
 	setText("inspect-title", `(${square[0]}, ${square[1]}) · ${sideName(piece.color)}`);
 	setText("inspect-name", info?.name ?? piece.name);
 	setText("inspect-abbrev", `[${piece.piece}]`);
@@ -7106,6 +7125,23 @@ function updateInspector(state) {
 	}
 	setText("inspect-tags", tags.join(" · "));
 	if (hint) hint.textContent = info ? "" : "Loading movement data…";
+}
+/** Enlarged token of the inspected piece, using the same renderer as the board. */
+function drawPiecePreview(piece) {
+	const canvas = $$1("inspect-piece");
+	if (!canvas) return;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return;
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	if (!piece) {
+		ctx.fillStyle = "#888";
+		ctx.font = "11px sans-serif";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+		ctx.fillText("—", canvas.width / 2, canvas.height / 2);
+		return;
+	}
+	drawToken(ctx, 4, 4, canvas.width - 8, piece.color, piece.is_royal, pieceKanji(piece.piece));
 }
 function drawScoreChart(history) {
 	const canvas = $$1("score-chart");

@@ -5,7 +5,8 @@ The server (REST API + static web frontend, port 8000) lives behind the
 
 ```bash
 # Start the HTTP server: REST API + static web frontend
-cargo run --release --features server --bin taikyokushogi-server
+./scripts/serve.sh              # rebuilds web/dist and starts the server
+# equivalent: cargo run --release   (server is the default binary)
 # Then open http://localhost:8000 in your browser
 ```
 

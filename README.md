@@ -100,6 +100,18 @@ only after modifying `web/src/`:
 cd web && npm install && npm run build && cd ..
 ```
 
+**Start the server** with the helper script (it rebuilds the frontend first),
+or simply `cargo run` — the server is now the default binary and the `server`
+feature is enabled by default:
+
+```bash
+./scripts/serve.sh          # rebuild web/dist, then run the server
+# or: cargo run --release   # opens http://127.0.0.1:8000
+```
+
+Previously `cargo run` failed with *"could not determine which binary to run"*
+because the crate has several binaries. That is fixed via `default-run`.
+
 ## Rules in brief
 
 - Capture **all** of the opponent's royal pieces (King + Crown Prince). Unlike standard shogi there is **no check or checkmate** — you may move your King into danger.

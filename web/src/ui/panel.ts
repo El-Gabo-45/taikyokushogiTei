@@ -6,6 +6,8 @@
  */
 
 import type { GameState } from '../game/state';
+import { pieceKanji } from '../data/kanji';
+import { drawToken } from './renderer';
 import {
   chartPoints,
   describeResult,
@@ -167,10 +169,12 @@ function updateInspector(state: GameState): void {
     setText('inspect-betza', '');
     setText('inspect-tags', '');
     if (hint) hint.textContent = 'Hover/click any piece to inspect its movement data.';
+    drawPiecePreview(null);
     return;
   }
 
   const { piece, info, square } = inspection;
+  drawPiecePreview(piece);
   setText('inspect-title', `(${square[0]}, ${square[1]}) · ${sideName(piece.color)}`);
   setText('inspect-name', info?.name ?? piece.name);
   setText('inspect-abbrev', `[${piece.piece}]`);
@@ -193,6 +197,24 @@ function updateInspector(state: GameState): void {
   }
   setText('inspect-tags', tags.join(' · '));
   if (hint) hint.textContent = info ? '' : 'Loading movement data…';
+}
+
+/** Enlarged token of the inspected piece, using the same renderer as the board. */
+function drawPiecePreview(piece: import('../types/board').CellData | null): void {
+  const canvas = $<HTMLCanvasElement>('inspect-piece');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!piece) {
+    ctx.fillStyle = '#888';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('—', canvas.width / 2, canvas.height / 2);
+    return;
+  }
+  drawToken(ctx, 4, 4, canvas.width - 8, piece.color, piece.is_royal, pieceKanji(piece.piece));
 }
 
 function drawScoreChart(history: number[]): void {

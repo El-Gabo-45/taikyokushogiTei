@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Taikyoku Shogi — Engine Web GUI</title>
-    <script type="module" crossorigin src="/assets/index-DNpG3c6D.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DtParrnV.css">
+    <script type="module" crossorigin src="/assets/index-CmmQJ42B.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DXJ7739f.css">
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -105,6 +105,10 @@
 
           <section class="panel" aria-label="Piece inspector">
             <h3>Piece Inspector <span id="inspect-title" style="color:var(--muted);text-transform:none;letter-spacing:0">—</span></h3>
+            <div class="inspect-preview">
+              <canvas id="inspect-piece" width="72" height="72" aria-label="Selected piece" role="img"></canvas>
+              <span class="hint">Selected piece, enlarged</span>
+            </div>
             <div class="info-row"><span class="label">Name</span><span class="value" id="inspect-name">Click a piece</span></div>
             <div class="info-row"><span class="label">Abbrev</span><span class="value" id="inspect-abbrev">—</span></div>
             <div class="info-row"><span class="label">Value</span><span class="value" id="inspect-value">—</span></div>
