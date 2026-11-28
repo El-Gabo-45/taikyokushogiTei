@@ -116,6 +116,12 @@ cd web && npm install && npm run build && cd ..
 - **Display options**: flip board, zoom slider, kanji/English glyphs, legal-move
   markers, coordinates and evaluation bar toggles, plus an auto/dark/light
   theme cycle. Preferences persist in `localStorage`.
+- **Vertical evaluation bar** beside the board (right by default; switch with
+  `Eval: right/left`). White fills from the top, Black from the bottom, with a
+  visible zero marker. It flips with the board orientation.
+- **Engine tools** disclosure (native `<details>`): run bounded **perft**
+  (`GET /api/perft?depth=N`, max 4), analyze at a chosen depth, refresh the
+  static evaluation, and reload config/GPU/logs — all without leaving the page.
 - **Keyboard board navigation**: focus the canvas, use arrow keys to move a
   visible cyan cursor (blocked at the board edge so native scrolling still
   works), then Enter/Space to select a piece or play a move. The Help button

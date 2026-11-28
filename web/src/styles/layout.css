@@ -120,6 +120,8 @@ header.header h1 small {
 }
 
 .board-wrap {
+  display: flex;
+  align-items: stretch;
   flex: 0 1 auto;
   overflow: auto;
   border: 2px solid var(--border);
@@ -142,15 +144,23 @@ aside.sidebar {
   padding-right: 2px;
 }
 
-/* Optional evaluation bar (Chess.com style): Black share on the left,
-   White on the right; flips with the board orientation. */
+/* Evaluation bar: a vertical balance meter beside the board (Chess.com style).
+   White fills from the top, Black from the bottom; the marker sits at zero. */
 .eval-bar {
   position: relative;
   display: flex;
-  width: 100%;
-  height: 16px;
-  border-top: 1px solid var(--border);
+  flex-direction: column;
+  flex: 0 0 20px;
+  inline-size: 20px;
+  border-inline-start: 1px solid var(--border);
+  background: var(--bg-panel);
   overflow: hidden;
+}
+
+.eval-bar.side-left {
+  order: -1;
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--border);
 }
 
 .eval-bar[hidden] {
@@ -158,29 +168,34 @@ aside.sidebar {
 }
 
 .eval-bar.flipped {
-  flex-direction: row-reverse;
+  flex-direction: column-reverse;
+}
+
+.eval-bar-black,
+.eval-bar-white {
+  inline-size: 100%;
+  transition: block-size 180ms ease;
 }
 
 .eval-bar-black {
-  height: 100%;
   background: #1b1b1f;
-  transition: width 180ms ease;
+  border-block-start: 2px solid var(--focus);
 }
 
 .eval-bar-white {
-  height: 100%;
   background: #f0f0f5;
-  transition: width 180ms ease;
 }
 
 .eval-bar-label {
   position: absolute;
-  left: 50%;
-  top: 50%;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
   transform: translate(-50%, -50%);
   font-size: 9px;
   font-weight: 700;
-  color: var(--muted);
-  mix-blend-mode: difference;
+  color: var(--text);
+  background: var(--bg-panel);
+  padding: 1px 2px;
+  border-radius: 3px;
   pointer-events: none;
 }

@@ -13,7 +13,14 @@
 import './styles/index.css';
 
 import { GameState, type Mode } from './game/state';
-import { fetchConfig, fetchGpu, fetchLogs } from './api/client';
+import {
+  analyze as runAnalysis,
+  fetchConfig,
+  fetchEval,
+  fetchGpu,
+  fetchLogs,
+  fetchPerft,
+} from './api/client';
 import {
   buildGameFile,
   buildPgn,
@@ -103,6 +110,7 @@ function syncControlsFromSettings(): void {
   $('btn-legal').setAttribute('aria-pressed', String(state.settings.showLegal));
   $('btn-coords').setAttribute('aria-pressed', String(state.settings.showCoords));
   $('btn-theme').textContent = `Theme: ${state.settings.theme}`;
+  $('btn-eval-side').textContent = `Eval: ${state.settings.evalSide}`;
 }
 
 $('btn-new').addEventListener('click', () => {
@@ -134,6 +142,10 @@ $('btn-coords').addEventListener('click', () => {
 });
 $('btn-theme').addEventListener('click', () => {
   state.cycleTheme();
+  syncControlsFromSettings();
+});
+$('btn-eval-side').addEventListener('click', () => {
+  state.toggleEvalSide();
   syncControlsFromSettings();
 });
 
@@ -325,6 +337,54 @@ async function refreshDiagnostics(): Promise<void> {
     if (el) el.textContent = `Diagnostics unavailable: ${message}`;
   }
 }
+
+// ── Engine tools (native <details> disclosure) ─────────────────────
+
+function toolOutput(text: string): void {
+  const el = document.getElementById('engine-tool-output');
+  if (el) el.textContent = text;
+}
+
+$('btn-perft').addEventListener('click', async () => {
+  const depth = Number($<HTMLInputElement>('perft-depth').value) || 2;
+  toolOutput('Running perft…');
+  try {
+    const result = await fetchPerft(depth);
+    toolOutput(
+      `perft(${result.depth}) = ${result.nodes.toLocaleString()} nodes in ${result.time_ms} ms`,
+    );
+  } catch (err) {
+    toolOutput(`Perft failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+});
+
+$('btn-analyze-depth').addEventListener('click', async () => {
+  const depth = Number($<HTMLInputElement>('analyze-depth').value) || 2;
+  toolOutput('Analyzing…');
+  try {
+    const result = await runAnalysis(depth);
+    toolOutput(
+      `d${result.depth}: score ${result.score} · ${result.nodes.toLocaleString()} nodes · ${result.time_ms} ms`,
+    );
+    void state.init();
+  } catch (err) {
+    toolOutput(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+});
+
+$('btn-refresh-eval').addEventListener('click', async () => {
+  try {
+    const info = await fetchEval();
+    toolOutput(`Eval ${info.eval_score} · material ${info.material_score} · ${info.black_pieces}/${info.white_pieces} pieces`);
+  } catch (err) {
+    toolOutput(`Eval failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+});
+
+$('btn-refresh-diag').addEventListener('click', () => {
+  toolOutput('Refreshing config, GPU and logs…');
+  void refreshDiagnostics().then(() => toolOutput('Diagnostics refreshed.'));
+});
 
 /** Map each dev button to the make/Cargo target it runs. */
 const devTargets: Record<string, string> = {

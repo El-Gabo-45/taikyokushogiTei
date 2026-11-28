@@ -28,7 +28,7 @@ use crate::{Board, Color, GameResult, Move as EngineMove};
 use crate::server::types::{
     AiMoveBody, BoardResponse, ConfigResponse, EngineInfoResponse, EvalResponse, HealthResponse,
     HistoryResponse, LastMoveData, LoadBody, LogQuery, LogsResponse, MoveBody, MoveData,
-    MoveListResponse, MoveQuery, MoveResponse, NewGameResponse, PieceInfoResponse,
+    MoveListResponse, MoveQuery, MoveResponse, NewGameResponse, PerftResponse, PieceInfoResponse,
     PieceListResponse, PositionResponse, SaveBody, SearchBody, SearchResponse, SearchStats,
     StatusResponse, UndoBody, UndoResponse,
 };
@@ -384,6 +384,48 @@ pub async fn get_evaluate(SessionGame(game): SessionGame) -> Json<EvalResponse> 
         white_pieces: state.board.piece_count(Color::White),
         side_to_move: state.board.side_to_move() as u8,
     })
+}
+
+// ============================================================
+// GET /api/perft?depth=N — legal-move node count for verification
+// ============================================================
+
+/// Bounded perft request. Depth is capped to avoid blocking a worker for long.
+#[derive(Debug, serde::Deserialize)]
+pub struct PerftQuery {
+    pub depth: Option<u32>,
+}
+
+/// # Errors
+///
+/// Returns `400` when `depth` is zero.
+///
+/// # Panics
+///
+/// Panics if the game mutex is poisoned.
+pub async fn get_perft(
+    SessionGame(game): SessionGame,
+    Query(query): Query<PerftQuery>,
+) -> Result<Json<PerftResponse>, ApiError> {
+    let depth = query.depth.unwrap_or(2).min(4);
+    if depth == 0 {
+        return Err(ApiError::bad_request("depth must be at least 1"));
+    }
+    let (mut board, tsfen) = {
+        let state = game
+            .lock()
+            .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
+        (state.board.clone(), state.board.to_tsfen())
+    };
+    let started = std::time::Instant::now();
+    let nodes = board.perft(depth);
+    Ok(Json(PerftResponse {
+        ok: true,
+        depth,
+        nodes,
+        time_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        tsfen,
+    }))
 }
 
 // ============================================================

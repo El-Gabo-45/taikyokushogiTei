@@ -710,6 +710,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/health", get(handlers::get_health))
         .route("/api/engine-info", get(handlers::get_engine_info))
         .route("/api/evaluate", get(handlers::get_evaluate))
+        .route("/api/perft", get(handlers::get_perft))
         .route("/api/pieces", get(handlers::get_pieces))
         .route("/api/piece-info/:abbrev", get(handlers::get_piece_info))
         // ── Position / persistence ──

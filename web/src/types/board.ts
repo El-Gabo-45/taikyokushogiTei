@@ -125,6 +125,15 @@ export interface EvalInfo {
   side_to_move: PieceColor;
 }
 
+/** Legal-move count returned by `/api/perft`. */
+export interface PerftInfo {
+  ok: boolean;
+  depth: number;
+  nodes: number;
+  time_ms: number;
+  tsfen: string;
+}
+
 export interface StatusInfo {
   game_over: boolean;
   result: string | null;

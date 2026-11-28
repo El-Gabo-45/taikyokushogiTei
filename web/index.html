@@ -53,6 +53,7 @@
           <button type="button" id="btn-kanji" aria-pressed="true" aria-label="Kanji / English (K)">Kanji</button>
           <button type="button" id="btn-flip" aria-pressed="false" aria-label="Flip board (F)">Flip</button>
           <button type="button" id="btn-eval-bar" aria-pressed="true" aria-label="Toggle evaluation bar">Eval bar</button>
+          <button type="button" id="btn-eval-side" aria-label="Switch evaluation bar side">Eval: right</button>
           <button type="button" id="btn-legal" aria-pressed="true" aria-label="Show legal move markers">Legal moves</button>
           <button type="button" id="btn-coords" aria-pressed="true" aria-label="Show board coordinates">Coords</button>
           <button type="button" id="btn-theme" aria-label="Cycle colour theme: auto, dark, light">Theme</button>
@@ -74,8 +75,8 @@
         <div class="board-wrap">
           <canvas id="board-canvas" tabindex="0" aria-label="Taikyoku Shogi board. Click a square, or focus the board and use arrow keys to move the cursor, then Enter or Space to select a piece or play a move."></canvas>
           <div id="eval-bar" class="eval-bar" role="img" aria-label="Material balance">
-            <div class="eval-bar-black" id="eval-bar-black"></div>
             <div class="eval-bar-white" id="eval-bar-white"></div>
+            <div class="eval-bar-black" id="eval-bar-black"></div>
             <span class="eval-bar-label" id="eval-bar-label">0</span>
           </div>
         </div>
@@ -154,6 +155,26 @@
               <kbd>F</kbd> flip · <kbd>Space</kbd> AI move · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>D</kbd> dev tools
             </div>
           </section>
+
+          <!-- Engine tools: native disclosure, no JS needed to expand/collapse -->
+          <details class="panel engine-tools" id="engine-tools">
+            <summary>Engine tools</summary>
+            <div class="engine-tool-row">
+              <label for="perft-depth">Perft depth</label>
+              <input id="perft-depth" type="number" min="1" max="4" value="2" />
+              <button type="button" id="btn-perft">Run perft</button>
+            </div>
+            <div class="engine-tool-row">
+              <label for="analyze-depth">Analyze depth</label>
+              <input id="analyze-depth" type="number" min="1" max="8" value="2" />
+              <button type="button" id="btn-analyze-depth">Analyze</button>
+            </div>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-refresh-eval">Refresh eval</button>
+              <button type="button" id="btn-refresh-diag">Refresh diagnostics</button>
+            </div>
+            <output id="engine-tool-output" aria-live="polite">Ready.</output>
+          </details>
 
           <!-- Developer tools panel — access to the project's investigation tools -->
           <section class="panel dev-tools" aria-label="Developer tools" hidden>

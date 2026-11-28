@@ -795,6 +795,31 @@ impl Board {
         })
     }
 
+    /// Count legal move sequences to `depth` (perft), leaving the board unchanged.
+    ///
+    /// This is a pure analysis helper: it uses the normal apply/undo path, so
+    /// move generation itself is untouched. `depth == 0` returns 1.
+    #[must_use]
+    pub fn perft(&mut self, depth: u32) -> u64 {
+        fn walk(board: &mut crate::board::Board, depth: u32) -> u64 {
+            if depth == 0 {
+                return 1;
+            }
+            let moves = crate::movegen::generate_legal_moves(board);
+            if depth == 1 {
+                return moves.len() as u64;
+            }
+            let mut nodes = 0;
+            for mv in &moves {
+                board.apply_move(mv);
+                nodes += walk(board, depth - 1);
+                board.undo_move();
+            }
+            nodes
+        }
+        walk(&mut self.inner, depth)
+    }
+
     /// Generate all legal moves for the side to move.
     #[must_use]
     pub fn legal_moves(&self) -> Vec<Move> {

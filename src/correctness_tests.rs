@@ -178,6 +178,15 @@ fn perft_golden_initial() {
     assert_eq!(perft(&mut board, 2), 260_917);
 }
 
+#[test]
+fn public_perft_matches_golden_values() {
+    let mut board = Board::initial();
+    assert_eq!(board.perft(1), 512);
+    assert_eq!(board.perft(2), 260_917);
+    // The board must be unchanged after the walk.
+    assert_eq!(board.to_tsfen(), Board::initial().to_tsfen());
+}
+
 fn perft(board: &mut Board, depth: u32) -> u64 {
     if depth == 0 {
         return 1;

@@ -72,9 +72,10 @@ export function updatePanels(state: GameState): void {
       const blackPct = evalBarShare(board.material_score);
       const black = $('eval-bar-black');
       const white = $('eval-bar-white');
-      if (black) black.style.width = `${blackPct}%`;
-      if (white) white.style.width = `${100 - blackPct}%`;
+      if (black) black.style.height = `${blackPct}%`;
+      if (white) white.style.height = `${100 - blackPct}%`;
       evalBar.classList.toggle('flipped', state.settings.flip);
+      evalBar.classList.toggle('side-left', state.settings.evalSide === 'left');
       evalBar.setAttribute('aria-label', `Material balance: Black ${formatScore(board.material_score)}`);
       setText('eval-bar-label', formatScore(board.material_score));
     }

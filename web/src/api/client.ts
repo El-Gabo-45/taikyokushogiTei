@@ -17,6 +17,7 @@ import type {
   LegalMovesResponse,
   MoveData,
   MoveResponse,
+  PerftInfo,
   PieceInfo,
   PieceListResponse,
   PositionInfo,
@@ -39,6 +40,7 @@ import {
   moveListSchema,
   moveResponseSchema,
   newGameSchema,
+  perftInfoSchema,
   pieceInfoSchema,
   pieceListSchema,
   positionInfoSchema,
@@ -258,6 +260,11 @@ export function fetchEngineInfo(): Promise<EngineInfo> {
 /** Static evaluation and material balance. */
 export function fetchEval(): Promise<EvalInfo> {
   return get('/api/evaluate', evalInfoSchema);
+}
+
+/** Legal-move node count to a bounded depth (perft verification). */
+export function fetchPerft(depth = 2): Promise<PerftInfo> {
+  return get(`/api/perft?depth=${depth}`, perftInfoSchema);
 }
 
 /** Liveness probe / server discovery. */

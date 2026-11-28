@@ -505,6 +505,15 @@ describe('GameState display preferences and keyboard cursor', () => {
     expect(state.settings.showCoords).toBe(false);
   });
 
+  it('moves the evaluation bar between right and left', () => {
+    const state = freshState();
+    expect(state.settings.evalSide).toBe('right');
+    state.toggleEvalSide();
+    expect(state.settings.evalSide).toBe('left');
+    state.toggleEvalSide();
+    expect(state.settings.evalSide).toBe('right');
+  });
+
   it('moves the cursor but clamps it to the board', () => {
     const state = freshState();
     state.cursor = [0, 0];

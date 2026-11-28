@@ -131,6 +131,45 @@
   background: rgba(0, 0, 0, 0.25);
 }
 
+/* Engine tools: native <details> disclosure with compact control rows. */
+.engine-tools summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-2);
+  padding-block: 2px;
+}
+.engine-tool-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 6px;
+}
+.engine-tool-row label {
+  font-size: 10px;
+  color: var(--muted);
+}
+.engine-tool-row input {
+  inline-size: 4.5rem;
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.engine-tool-row button {
+  font-size: 10px;
+  padding: 3px 7px;
+}
+#engine-tool-output {
+  display: block;
+  margin-block-start: 6px;
+  font-size: 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 /* Isolate sidebar panels so live updates do not reflow the whole page. */
 .panel {
   content-visibility: auto;

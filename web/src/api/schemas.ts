@@ -233,6 +233,16 @@ export const evalInfoSchema = checked<EvalInfo>(
   }),
 );
 
+export const perftInfoSchema = checked<import('../types/board').PerftInfo>(
+  z.object({
+    ok: z.boolean(),
+    depth: z.number(),
+    nodes: z.number(),
+    time_ms: z.number(),
+    tsfen: z.string(),
+  }),
+);
+
 // ── Status / history / health ──────────────────────────────────────
 
 export const statusInfoSchema = checked<StatusInfo>(

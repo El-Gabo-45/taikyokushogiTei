@@ -236,6 +236,16 @@ pub struct SearchResponse {
     pub tsfen: String,
 }
 
+/// Result of `GET /api/perft?depth=N`.
+#[derive(Debug, Serialize)]
+pub struct PerftResponse {
+    pub ok: bool,
+    pub depth: u32,
+    pub nodes: u64,
+    pub time_ms: u64,
+    pub tsfen: String,
+}
+
 // ============================================================
 // observability responses
 // ============================================================

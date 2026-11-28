@@ -207,6 +207,20 @@ async fn engine_info_exposes_search_and_piece_database() {
 }
 
 #[tokio::test]
+async fn perft_endpoint_counts_initial_moves() {
+    let (_, app) = game();
+    let (status, body) = get(&app, "/api/perft?depth=1").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["depth"], 1);
+    assert_eq!(body["nodes"], 512);
+    assert!(body["time_ms"].as_u64().is_some());
+
+    let (bad_status, _) = get(&app, "/api/perft?depth=0").await;
+    assert_eq!(bad_status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn unknown_api_path_returns_json_404() {
     let (_, app) = game();
     let (status, body) = get(&app, "/api/does-not-exist").await;

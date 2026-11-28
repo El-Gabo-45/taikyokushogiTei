@@ -5605,13 +5605,20 @@ var engineInfoSchema = checked(object({
 	max_threads: number(),
 	search_techniques: array(string())
 }));
-object({
+var evalInfoSchema = checked(object({
 	eval_score: number(),
 	material_score: number(),
 	black_pieces: number(),
 	white_pieces: number(),
 	side_to_move: pieceColor
-});
+}));
+var perftInfoSchema = checked(object({
+	ok: boolean(),
+	depth: number(),
+	nodes: number(),
+	time_ms: number(),
+	tsfen: string()
+}));
 object({
 	game_over: boolean(),
 	result: string().nullable(),
@@ -5813,6 +5820,14 @@ function pieceInfo(abbrev) {
 function fetchEngineInfo() {
 	return get("/api/engine-info", engineInfoSchema);
 }
+/** Static evaluation and material balance. */
+function fetchEval() {
+	return get("/api/evaluate", evalInfoSchema);
+}
+/** Legal-move node count to a bounded depth (perft verification). */
+function fetchPerft(depth = 2) {
+	return get(`/api/perft?depth=${depth}`, perftInfoSchema);
+}
 /** Public runtime limits, so the UI never hard-codes them. */
 function fetchConfig() {
 	return get("/api/config", configSchema);
@@ -5907,7 +5922,8 @@ var GameState = class {
 		showEvalBar: true,
 		showLegal: true,
 		showCoords: true,
-		theme: "auto"
+		theme: "auto",
+		evalSide: "right"
 	};
 	/** Keyboard cursor on the board (board coordinates, not view coordinates). */
 	cursor = [24, 18];
@@ -5945,6 +5961,7 @@ var GameState = class {
 			if (typeof saved.showLegal === "boolean") this.settings.showLegal = saved.showLegal;
 			if (typeof saved.showCoords === "boolean") this.settings.showCoords = saved.showCoords;
 			if (saved.theme === "auto" || saved.theme === "dark" || saved.theme === "light") this.settings.theme = saved.theme;
+			if (saved.evalSide === "left" || saved.evalSide === "right") this.settings.evalSide = saved.evalSide;
 		} catch {}
 	}
 	savePrefs() {
@@ -5956,7 +5973,8 @@ var GameState = class {
 			showEvalBar: this.settings.showEvalBar,
 			showLegal: this.settings.showLegal,
 			showCoords: this.settings.showCoords,
-			theme: this.settings.theme
+			theme: this.settings.theme,
+			evalSide: this.settings.evalSide
 		};
 		try {
 			localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -6100,6 +6118,12 @@ var GameState = class {
 		];
 		const index = order.indexOf(this.settings.theme);
 		this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? "auto";
+		this.savePrefs();
+		this.notify();
+	}
+	/** Move the vertical evaluation bar between the right and left edges. */
+	toggleEvalSide() {
+		this.settings.evalSide = this.settings.evalSide === "right" ? "left" : "right";
 		this.savePrefs();
 		this.notify();
 	}
@@ -7171,9 +7195,10 @@ function updatePanels(state) {
 			const blackPct = evalBarShare(board.material_score);
 			const black = $$1("eval-bar-black");
 			const white = $$1("eval-bar-white");
-			if (black) black.style.width = `${blackPct}%`;
-			if (white) white.style.width = `${100 - blackPct}%`;
+			if (black) black.style.height = `${blackPct}%`;
+			if (white) white.style.height = `${100 - blackPct}%`;
 			evalBar.classList.toggle("flipped", state.settings.flip);
+			evalBar.classList.toggle("side-left", state.settings.evalSide === "left");
 			evalBar.setAttribute("aria-label", `Material balance: Black ${formatScore(board.material_score)}`);
 			setText("eval-bar-label", formatScore(board.material_score));
 		}
@@ -7405,6 +7430,7 @@ function syncControlsFromSettings() {
 	$("btn-legal").setAttribute("aria-pressed", String(state.settings.showLegal));
 	$("btn-coords").setAttribute("aria-pressed", String(state.settings.showCoords));
 	$("btn-theme").textContent = `Theme: ${state.settings.theme}`;
+	$("btn-eval-side").textContent = `Eval: ${state.settings.evalSide}`;
 }
 $("btn-new").addEventListener("click", () => {
 	readSettingsFromControls();
@@ -7432,6 +7458,10 @@ $("btn-coords").addEventListener("click", () => {
 });
 $("btn-theme").addEventListener("click", () => {
 	state.cycleTheme();
+	syncControlsFromSettings();
+});
+$("btn-eval-side").addEventListener("click", () => {
+	state.toggleEvalSide();
 	syncControlsFromSettings();
 });
 var helpDialog = $("help-dialog");
@@ -7586,6 +7616,43 @@ async function refreshDiagnostics() {
 		if (el) el.textContent = `Diagnostics unavailable: ${message}`;
 	}
 }
+function toolOutput(text) {
+	const el = document.getElementById("engine-tool-output");
+	if (el) el.textContent = text;
+}
+$("btn-perft").addEventListener("click", async () => {
+	const depth = Number($("perft-depth").value) || 2;
+	toolOutput("Running perft…");
+	try {
+		const result = await fetchPerft(depth);
+		toolOutput(`perft(${result.depth}) = ${result.nodes.toLocaleString()} nodes in ${result.time_ms} ms`);
+	} catch (err) {
+		toolOutput(`Perft failed: ${err instanceof Error ? err.message : String(err)}`);
+	}
+});
+$("btn-analyze-depth").addEventListener("click", async () => {
+	const depth = Number($("analyze-depth").value) || 2;
+	toolOutput("Analyzing…");
+	try {
+		const result = await analyze(depth);
+		toolOutput(`d${result.depth}: score ${result.score} · ${result.nodes.toLocaleString()} nodes · ${result.time_ms} ms`);
+		state.init();
+	} catch (err) {
+		toolOutput(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`);
+	}
+});
+$("btn-refresh-eval").addEventListener("click", async () => {
+	try {
+		const info = await fetchEval();
+		toolOutput(`Eval ${info.eval_score} · material ${info.material_score} · ${info.black_pieces}/${info.white_pieces} pieces`);
+	} catch (err) {
+		toolOutput(`Eval failed: ${err instanceof Error ? err.message : String(err)}`);
+	}
+});
+$("btn-refresh-diag").addEventListener("click", () => {
+	toolOutput("Refreshing config, GPU and logs…");
+	refreshDiagnostics().then(() => toolOutput("Diagnostics refreshed."));
+});
 /** Map each dev button to the make/Cargo target it runs. */
 var devTargets = {
 	"dev-nnue-pack": "make nnue-pack   (zstd-compress nets/tk.tkn + sha256)",

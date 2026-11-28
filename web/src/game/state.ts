@@ -46,12 +46,21 @@ export interface Settings {
   showCoords: boolean;
   /** Colour scheme preference. */
   theme: 'auto' | 'dark' | 'light';
+  /** Which side of the board the vertical evaluation bar sits on. */
+  evalSide: 'right' | 'left';
 }
 
 /** Preferences persisted between sessions. */
 type Prefs = Pick<
   Settings,
-  'useKanji' | 'flip' | 'zoom' | 'showEvalBar' | 'showLegal' | 'showCoords' | 'theme'
+  | 'useKanji'
+  | 'flip'
+  | 'zoom'
+  | 'showEvalBar'
+  | 'showLegal'
+  | 'showCoords'
+  | 'theme'
+  | 'evalSide'
 >;
 
 const PREFS_KEY = 'taikyokushogi.prefs.v1';
@@ -90,6 +99,7 @@ export class GameState {
     showLegal: true,
     showCoords: true,
     theme: 'auto',
+    evalSide: 'right',
   };
 
   /** Keyboard cursor on the board (board coordinates, not view coordinates). */
@@ -138,6 +148,9 @@ export class GameState {
       if (saved.theme === 'auto' || saved.theme === 'dark' || saved.theme === 'light') {
         this.settings.theme = saved.theme;
       }
+      if (saved.evalSide === 'left' || saved.evalSide === 'right') {
+        this.settings.evalSide = saved.evalSide;
+      }
     } catch {
       // Corrupted prefs are ignored; defaults keep the app usable.
     }
@@ -153,6 +166,7 @@ export class GameState {
       showLegal: this.settings.showLegal,
       showCoords: this.settings.showCoords,
       theme: this.settings.theme,
+      evalSide: this.settings.evalSide,
     };
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -318,6 +332,13 @@ export class GameState {
     const order = ['auto', 'dark', 'light'] as const;
     const index = order.indexOf(this.settings.theme);
     this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? 'auto';
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Move the vertical evaluation bar between the right and left edges. */
+  toggleEvalSide(): void {
+    this.settings.evalSide = this.settings.evalSide === 'right' ? 'left' : 'right';
     this.savePrefs();
     this.notify();
   }
