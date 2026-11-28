@@ -1,6 +1,7 @@
 /* Entry point — imports all style modules for the Taikyoku Shogi Web GUI *//* Design tokens — Taikyoku Shogi Web GUI */
 
 :root {
+  color-scheme: dark;
   --bg: #1a1a2e;
   --bg-panel: #16213e;
   --bg-deep: #0a0a1a;
@@ -13,8 +14,45 @@
   --warn: #e8b84a;
   --err: #d9534f;
   --focus: #ffd700;
+  --button-bg: #13294b;
+  --button-fg: var(--text);
+  --accent-fg: #08131d;
 }
 
+/* Manual light theme, or automatic when the OS prefers light and the user
+   has not forced a theme. Only tokens change; no root font-size override. */
+html[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f4f5f8;
+  --bg-panel: #ffffff;
+  --bg-deep: #e8eaf0;
+  --border: #c8cedb;
+  --accent: #c0223c;
+  --accent-2: #1668b0;
+  --text: #1b2030;
+  --muted: #5a6070;
+  --focus: #a86000;
+  --button-bg: #e3e7ef;
+  --button-fg: #1b2030;
+  --accent-fg: #ffffff;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) {
+    color-scheme: light;
+    --bg: #f4f5f8;
+    --bg-panel: #ffffff;
+    --bg-deep: #e8eaf0;
+    --border: #c8cedb;
+    --accent: #c0223c;
+    --accent-2: #1668b0;
+    --text: #1b2030;
+    --muted: #5a6070;
+    --focus: #a86000;
+    --button-bg: #e3e7ef;
+    --button-fg: #1b2030;
+    --accent-fg: #ffffff;
+  }
+}
 /* Reset & base — Taikyoku Shogi Web GUI */
 
 * {
@@ -66,11 +104,42 @@ body {
   z-index: 1000;
 }
 
-/* Focus indicator */
-:where(a:any-link, button):focus-visible {
+/* Focus indicator — keep the visible ring on all interactive controls. */
+:where(a:any-link, button, select, input, textarea, canvas[tabindex]):focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
+
+/* Screen-reader-only text that stays in the accessibility tree. */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Comfortable pointer targets (larger on touch devices). */
+:root { --target-size: 24px; }
+@media (pointer: coarse) {
+  :root { --target-size: 44px; }
+}
+:where(button, select, textarea, input:not([type='checkbox'], [type='radio'])) {
+  min-block-size: var(--target-size);
+}
+:where(.toolbar, nav) { flex-wrap: wrap; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, select, input) { transition: background-color 120ms ease, border-color 120ms ease; }
+}
+
+/* Avoid orphaned single words in short headings; harmless where unsupported. */
+:where(h1, h2, h3) { text-wrap: balance; }
+:where(p, li) { text-wrap: pretty; }
 /* Layout — Taikyoku Shogi Web GUI */
 
 header.header {
@@ -128,7 +197,8 @@ header.header h1 small {
 
 .toolbar button,
 .panel button {
-  background: #13294b;
+  background: var(--button-bg);
+  color: var(--button-fg);
 }
 
 .toolbar button:hover,
@@ -141,12 +211,15 @@ header.header h1 small {
 .panel button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: not-allowed;
-  background: #13294b;
+  background: var(--button-bg);
 }
 
-.toolbar button[aria-pressed='true'] {
+.toolbar button[aria-pressed='true'],
+.toolbar button:hover,
+.panel button:hover {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 /* Zoom */
@@ -385,6 +458,12 @@ aside.sidebar {
   flex: 0 0 72px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.25);
+}
+
+/* Isolate sidebar panels so live updates do not reflow the whole page. */
+.panel {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
 }
 
 /* Piece tags & hints */

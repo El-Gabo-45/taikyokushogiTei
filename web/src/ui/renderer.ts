@@ -135,10 +135,29 @@ export interface RenderOptions {
   useKanji: boolean;
   flip: boolean;
   zoom: number;
+  /** Show legal-move markers (user preference). */
+  showLegal?: boolean;
+  /** Show coordinates around the board (user preference). */
+  showCoords?: boolean;
+  /** Keyboard cursor square, highlighted with a ring. */
+  cursor?: Square | null;
 }
 
 export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void {
-  const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip } = opts;
+  const {
+    state,
+    selectedSq,
+    inspectSq,
+    legalMoves,
+    hoverSq,
+    lastFrom,
+    lastTo,
+    useKanji,
+    flip,
+    showLegal = true,
+    showCoords = true,
+    cursor = null,
+  } = opts;
 
   const layout = layoutFor(opts.zoom);
   const { cell, coord, boardPx, width } = layout;
@@ -188,7 +207,7 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
   }
 
   // ── Legal-move indicators (accept both board- and view-space moves) ──
-  for (const m of legalMoves) {
+  if (showLegal) for (const m of legalMoves) {
     const [tr, tc] = m.to;
     // Internal callers pass board coordinates; render via toViewSquare.
     const [vr, vc] = toViewSquare([tr, tc], flip);
@@ -258,7 +277,18 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
   }
   ctx.stroke();
 
+  // ── Keyboard cursor ───────────────────────────────────────
+  if (cursor) {
+    const [vr, vc] = toViewSquare(cursor, flip);
+    const cx = cellX(vc);
+    const cy = cellY(vr);
+    ctx.strokeStyle = '#4ad9d9';
+    ctx.lineWidth = Math.max(2, cell * 0.12);
+    ctx.strokeRect(cx + 1, cy + 1, cell - 2, cell - 2);
+  }
+
   // ── Coordinates ────────────────────────────────────────────
+  if (showCoords) {
   ctx.fillStyle = COORD_COLOR;
   ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
   ctx.textBaseline = 'middle';
@@ -279,6 +309,7 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
     ctx.textBaseline = 'top';
     ctx.fillText(label, x, coord + boardPx + 4);
     ctx.textBaseline = 'middle';
+  }
   }
 
   // ── Game-over overlay ──────────────────────────────────────

@@ -483,6 +483,38 @@ describe('GameState view settings', () => {
   });
 });
 
+describe('GameState display preferences and keyboard cursor', () => {
+  it('cycles the colour theme', () => {
+    const state = freshState();
+    expect(state.settings.theme).toBe('auto');
+    state.cycleTheme();
+    expect(state.settings.theme).toBe('dark');
+    state.cycleTheme();
+    expect(state.settings.theme).toBe('light');
+    state.cycleTheme();
+    expect(state.settings.theme).toBe('auto');
+  });
+
+  it('toggles legal markers and coordinates', () => {
+    const state = freshState();
+    expect(state.settings.showLegal).toBe(true);
+    expect(state.settings.showCoords).toBe(true);
+    state.toggleLegal();
+    state.toggleCoords();
+    expect(state.settings.showLegal).toBe(false);
+    expect(state.settings.showCoords).toBe(false);
+  });
+
+  it('moves the cursor but clamps it to the board', () => {
+    const state = freshState();
+    state.cursor = [0, 0];
+    expect(state.moveCursor(-1, -1)).toEqual([0, 0]);
+    state.cursor = [35, 35];
+    expect(state.moveCursor(1, 1)).toEqual([35, 35]);
+    expect(state.moveCursor(-1, 0)).toEqual([34, 35]);
+  });
+});
+
 describe('GameState auto-play', () => {
   it('does not auto-run ai_vs_ai until Auto is enabled', async () => {
     vi.useFakeTimers();

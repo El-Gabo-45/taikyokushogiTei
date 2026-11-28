@@ -49,8 +49,39 @@ body {
   z-index: 1000;
 }
 
-/* Focus indicator */
-:where(a:any-link, button):focus-visible {
+/* Focus indicator — keep the visible ring on all interactive controls. */
+:where(a:any-link, button, select, input, textarea, canvas[tabindex]):focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
+
+/* Screen-reader-only text that stays in the accessibility tree. */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Comfortable pointer targets (larger on touch devices). */
+:root { --target-size: 24px; }
+@media (pointer: coarse) {
+  :root { --target-size: 44px; }
+}
+:where(button, select, textarea, input:not([type='checkbox'], [type='radio'])) {
+  min-block-size: var(--target-size);
+}
+:where(.toolbar, nav) { flex-wrap: wrap; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, select, input) { transition: background-color 120ms ease, border-color 120ms ease; }
+}
+
+/* Avoid orphaned single words in short headings; harmless where unsupported. */
+:where(h1, h2, h3) { text-wrap: balance; }
+:where(p, li) { text-wrap: pretty; }

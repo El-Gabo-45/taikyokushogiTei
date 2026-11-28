@@ -39,6 +39,36 @@ new Controller(canvas, ctx, state);
 // Update DOM panels whenever the game state changes.
 state.subscribe(() => updatePanels(state));
 
+/** Apply the user's colour-scheme preference without overriding root font size. */
+function applyTheme(): void {
+  const theme = state.settings.theme;
+  if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', theme);
+}
+state.subscribe(applyTheme);
+applyTheme();
+
+/** One polite live region announces board changes to assistive technology. */
+let lastAnnouncement = '';
+state.subscribe(() => {
+  const parts: string[] = [];
+  if (state.message) parts.push(state.message.text);
+  if (state.board) {
+    parts.push(
+      `Move ${state.board.move_number}, ${state.board.side_to_move === 0 ? 'Black' : 'White'} to move.`,
+    );
+    if (state.selectedSq) {
+      parts.push(`Selected row ${state.selectedSq[0] + 1}, column ${state.selectedSq[1] + 1}.`);
+    }
+  }
+  parts.push(`Cursor row ${state.cursor[0] + 1}, column ${state.cursor[1] + 1}.`);
+  const text = parts.join(' ');
+  if (text !== lastAnnouncement) {
+    lastAnnouncement = text;
+    $('a11y-status').textContent = text;
+  }
+});
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
 const select = (id: string): HTMLSelectElement => $<HTMLSelectElement>(id);
@@ -70,6 +100,9 @@ function syncControlsFromSettings(): void {
   zoom.value = String(Math.round(state.settings.zoom * 100));
   $('zoom-label').textContent = `${Math.round(state.settings.zoom * 100)}%`;
   $('btn-eval-bar').setAttribute('aria-pressed', String(state.settings.showEvalBar));
+  $('btn-legal').setAttribute('aria-pressed', String(state.settings.showLegal));
+  $('btn-coords').setAttribute('aria-pressed', String(state.settings.showCoords));
+  $('btn-theme').textContent = `Theme: ${state.settings.theme}`;
 }
 
 $('btn-new').addEventListener('click', () => {
@@ -91,6 +124,23 @@ $('btn-eval-bar').addEventListener('click', () => {
   state.toggleEvalBar();
   syncControlsFromSettings();
 });
+$('btn-legal').addEventListener('click', () => {
+  state.toggleLegal();
+  syncControlsFromSettings();
+});
+$('btn-coords').addEventListener('click', () => {
+  state.toggleCoords();
+  syncControlsFromSettings();
+});
+$('btn-theme').addEventListener('click', () => {
+  state.cycleTheme();
+  syncControlsFromSettings();
+});
+
+// Native dialog: the browser makes the rest of the page inert and traps focus.
+const helpDialog = $<HTMLDialogElement>('help-dialog');
+$('btn-help').addEventListener('click', () => helpDialog.showModal());
+$('help-close').addEventListener('click', () => helpDialog.close());
 $('btn-analyze').addEventListener('click', () => void state.analyze());
 $('btn-ai-move').addEventListener('click', () => void state.aiMove());
 
@@ -379,6 +429,9 @@ document.addEventListener('keydown', (event) => {
       break;
     case 'd':
       toggleDevTools();
+      break;
+    case '?':
+      helpDialog.showModal();
       break;
     default:
       break;

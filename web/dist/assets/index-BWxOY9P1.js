@@ -5887,6 +5887,7 @@ function chartPoints(values, width, height, padding = 3) {
 	}));
 }
 // src/game/state.ts
+var PREFS_KEY = "taikyokushogi.prefs.v1";
 var AI_DELAY_MS = 120;
 var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var GameState = class {
@@ -5903,8 +5904,16 @@ var GameState = class {
 		flip: false,
 		zoom: 1,
 		autoPlay: false,
-		showEvalBar: true
+		showEvalBar: true,
+		showLegal: true,
+		showCoords: true,
+		theme: "auto"
 	};
+	/** Keyboard cursor on the board (board coordinates, not view coordinates). */
+	cursor = [24, 18];
+	constructor() {
+		this.loadPrefs();
+	}
 	/** Engine metadata, fetched once at startup. */
 	engineInfo = null;
 	/** Latest static evaluation (embedded in every board snapshot). */
@@ -5923,6 +5932,36 @@ var GameState = class {
 	pieceCache = /* @__PURE__ */ new Map();
 	aiPending = false;
 	autoLoopActive = false;
+	loadPrefs() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			const raw = localStorage.getItem(PREFS_KEY);
+			if (!raw) return;
+			const saved = JSON.parse(raw);
+			if (typeof saved.useKanji === "boolean") this.settings.useKanji = saved.useKanji;
+			if (typeof saved.flip === "boolean") this.settings.flip = saved.flip;
+			if (typeof saved.zoom === "number") this.settings.zoom = clampZoom(saved.zoom);
+			if (typeof saved.showEvalBar === "boolean") this.settings.showEvalBar = saved.showEvalBar;
+			if (typeof saved.showLegal === "boolean") this.settings.showLegal = saved.showLegal;
+			if (typeof saved.showCoords === "boolean") this.settings.showCoords = saved.showCoords;
+			if (saved.theme === "auto" || saved.theme === "dark" || saved.theme === "light") this.settings.theme = saved.theme;
+		} catch {}
+	}
+	savePrefs() {
+		if (typeof localStorage === "undefined") return;
+		const prefs = {
+			useKanji: this.settings.useKanji,
+			flip: this.settings.flip,
+			zoom: this.settings.zoom,
+			showEvalBar: this.settings.showEvalBar,
+			showLegal: this.settings.showLegal,
+			showCoords: this.settings.showCoords,
+			theme: this.settings.theme
+		};
+		try {
+			localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+		} catch {}
+	}
 	subscribe(fn) {
 		this.listeners.add(fn);
 		return () => {
@@ -6025,21 +6064,55 @@ var GameState = class {
 	/** Toggle piece symbol mode between kanji and English abbreviations. */
 	toggleKanji() {
 		this.settings.useKanji = !this.settings.useKanji;
+		this.savePrefs();
 		this.notify();
 	}
 	/** Rotate the board 180°. */
 	toggleFlip() {
 		this.settings.flip = !this.settings.flip;
+		this.savePrefs();
 		this.notify();
 	}
 	/** Show/hide the evaluation bar under the board. */
 	toggleEvalBar() {
 		this.settings.showEvalBar = !this.settings.showEvalBar;
+		this.savePrefs();
+		this.notify();
+	}
+	/** Show/hide legal-move markers. */
+	toggleLegal() {
+		this.settings.showLegal = !this.settings.showLegal;
+		this.savePrefs();
+		this.notify();
+	}
+	/** Show/hide board coordinates. */
+	toggleCoords() {
+		this.settings.showCoords = !this.settings.showCoords;
+		this.savePrefs();
+		this.notify();
+	}
+	/** Cycle auto -> dark -> light -> auto. */
+	cycleTheme() {
+		const order = [
+			"auto",
+			"dark",
+			"light"
+		];
+		const index = order.indexOf(this.settings.theme);
+		this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? "auto";
+		this.savePrefs();
 		this.notify();
 	}
 	setZoom(zoom) {
 		this.settings.zoom = clampZoom(zoom);
+		this.savePrefs();
 		this.notify();
+	}
+	/** Move the keyboard cursor by a board-space delta; clamped at the edges. */
+	moveCursor(dRow, dCol) {
+		this.cursor = [Math.max(0, Math.min(35, this.cursor[0] + dRow)), Math.max(0, Math.min(35, this.cursor[1] + dCol))];
+		this.notify();
+		return this.cursor;
 	}
 	/** Undo the last `plies` moves. */
 	async undo(plies = 1) {
@@ -6709,7 +6782,7 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol) {
 	ctx.restore();
 }
 function render(ctx, opts) {
-	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip } = opts;
+	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip, showLegal = true, showCoords = true, cursor = null } = opts;
 	const { cell, coord, boardPx, width } = layoutFor(opts.zoom);
 	const W = width;
 	const H = width;
@@ -6741,7 +6814,7 @@ function render(ctx, opts) {
 			ctx.fillRect(x, y, cell, cell);
 		}
 	}
-	for (const m of legalMoves) {
+	if (showLegal) for (const m of legalMoves) {
 		const [tr, tc] = m.to;
 		const [vr, vc] = toViewSquare([tr, tc], flip);
 		const x = cellX(vc);
@@ -6791,23 +6864,33 @@ function render(ctx, opts) {
 		ctx.lineTo(coord + boardPx, p);
 	}
 	ctx.stroke();
-	ctx.fillStyle = COORD_COLOR;
-	ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
-	ctx.textBaseline = "middle";
-	for (let i = 0; i < 36; i++) {
-		const label = String(flip ? i + 1 : 36 - i);
-		const x = cellX(i) + cell / 2;
-		const y = cellY(i) + cell / 2;
-		ctx.textAlign = "right";
-		ctx.fillText(label, coord - 4, y);
-		ctx.textAlign = "left";
-		ctx.fillText(label, coord + boardPx + 4, y);
-		ctx.textAlign = "center";
-		ctx.textBaseline = "bottom";
-		ctx.fillText(label, x, coord - 4);
-		ctx.textBaseline = "top";
-		ctx.fillText(label, x, coord + boardPx + 4);
+	if (cursor) {
+		const [vr, vc] = toViewSquare(cursor, flip);
+		const cx = cellX(vc);
+		const cy = cellY(vr);
+		ctx.strokeStyle = "#4ad9d9";
+		ctx.lineWidth = Math.max(2, cell * .12);
+		ctx.strokeRect(cx + 1, cy + 1, cell - 2, cell - 2);
+	}
+	if (showCoords) {
+		ctx.fillStyle = COORD_COLOR;
+		ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
 		ctx.textBaseline = "middle";
+		for (let i = 0; i < 36; i++) {
+			const label = String(flip ? i + 1 : 36 - i);
+			const x = cellX(i) + cell / 2;
+			const y = cellY(i) + cell / 2;
+			ctx.textAlign = "right";
+			ctx.fillText(label, coord - 4, y);
+			ctx.textAlign = "left";
+			ctx.fillText(label, coord + boardPx + 4, y);
+			ctx.textAlign = "center";
+			ctx.textBaseline = "bottom";
+			ctx.fillText(label, x, coord - 4);
+			ctx.textBaseline = "top";
+			ctx.fillText(label, x, coord + boardPx + 4);
+			ctx.textBaseline = "middle";
+		}
 	}
 	if (state.game_over) {
 		ctx.fillStyle = "rgba(10,10,26,0.55)";
@@ -6900,6 +6983,30 @@ var Controller = class {
 		this.canvas.addEventListener("mousemove", (e) => this.onMouseMove(e));
 		this.canvas.addEventListener("mouseleave", () => this.onMouseLeave());
 		this.canvas.addEventListener("click", (e) => void this.onClick(e));
+		this.canvas.addEventListener("keydown", (e) => this.onKeyDown(e));
+	}
+	/** Arrow keys move a visible board cursor; Enter/Space activates it. */
+	onKeyDown(e) {
+		if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+		const rawDelta = {
+			ArrowUp: [-1, 0],
+			ArrowDown: [1, 0],
+			ArrowLeft: [0, -1],
+			ArrowRight: [0, 1]
+		}[e.key];
+		if (rawDelta) {
+			const delta = this.state.settings.flip ? [-rawDelta[0], -rawDelta[1]] : rawDelta;
+			const next = this.state.cursor[0] + delta[0];
+			const col = this.state.cursor[1] + delta[1];
+			if (next < 0 || next > 35 || col < 0 || col > 35) return;
+			e.preventDefault();
+			this.state.moveCursor(delta[0], delta[1]);
+			return;
+		}
+		if (e.key === "Enter" || e.key === " ") {
+			e.preventDefault();
+			this.activateSquare(this.state.cursor);
+		}
 	}
 	onMouseMove(e) {
 		const { px, py } = this.mousePos(e);
@@ -6934,6 +7041,11 @@ var Controller = class {
 		const { px, py } = this.mousePos(e);
 		const sq = this.pixelToSquare(px, py);
 		if (!sq) return;
+		this.state.cursor = sq;
+		await this.activateSquare(sq);
+	}
+	/** Select / move / inspect at `sq` — shared by pointer and keyboard. */
+	async activateSquare(sq) {
 		const [r, c] = sq;
 		const board = this.state.board;
 		if (!board) return;
@@ -7009,7 +7121,10 @@ var Controller = class {
 			lastTo: this.state.lastMoveTo,
 			useKanji: this.state.settings.useKanji,
 			flip: this.state.settings.flip,
-			zoom: this.state.settings.zoom
+			zoom: this.state.settings.zoom,
+			showLegal: this.state.settings.showLegal,
+			showCoords: this.state.settings.showCoords,
+			cursor: this.state.cursor
 		});
 	}
 };
@@ -7238,6 +7353,30 @@ if (!ctx) throw new Error("2D canvas context is not available in this browser");
 var state = new GameState();
 new Controller(canvas, ctx, state);
 state.subscribe(() => updatePanels(state));
+/** Apply the user's colour-scheme preference without overriding root font size. */
+function applyTheme() {
+	const theme = state.settings.theme;
+	if (theme === "auto") document.documentElement.removeAttribute("data-theme");
+	else document.documentElement.setAttribute("data-theme", theme);
+}
+state.subscribe(applyTheme);
+applyTheme();
+/** One polite live region announces board changes to assistive technology. */
+var lastAnnouncement = "";
+state.subscribe(() => {
+	const parts = [];
+	if (state.message) parts.push(state.message.text);
+	if (state.board) {
+		parts.push(`Move ${state.board.move_number}, ${state.board.side_to_move === 0 ? "Black" : "White"} to move.`);
+		if (state.selectedSq) parts.push(`Selected row ${state.selectedSq[0] + 1}, column ${state.selectedSq[1] + 1}.`);
+	}
+	parts.push(`Cursor row ${state.cursor[0] + 1}, column ${state.cursor[1] + 1}.`);
+	const text = parts.join(" ");
+	if (text !== lastAnnouncement) {
+		lastAnnouncement = text;
+		$("a11y-status").textContent = text;
+	}
+});
 var $ = (id) => document.getElementById(id);
 var select = (id) => $(id);
 /** Start a browser download for generated text (TSFEN, JSON, PGN…). */
@@ -7263,6 +7402,9 @@ function syncControlsFromSettings() {
 	zoom.value = String(Math.round(state.settings.zoom * 100));
 	$("zoom-label").textContent = `${Math.round(state.settings.zoom * 100)}%`;
 	$("btn-eval-bar").setAttribute("aria-pressed", String(state.settings.showEvalBar));
+	$("btn-legal").setAttribute("aria-pressed", String(state.settings.showLegal));
+	$("btn-coords").setAttribute("aria-pressed", String(state.settings.showCoords));
+	$("btn-theme").textContent = `Theme: ${state.settings.theme}`;
 }
 $("btn-new").addEventListener("click", () => {
 	readSettingsFromControls();
@@ -7280,6 +7422,21 @@ $("btn-eval-bar").addEventListener("click", () => {
 	state.toggleEvalBar();
 	syncControlsFromSettings();
 });
+$("btn-legal").addEventListener("click", () => {
+	state.toggleLegal();
+	syncControlsFromSettings();
+});
+$("btn-coords").addEventListener("click", () => {
+	state.toggleCoords();
+	syncControlsFromSettings();
+});
+$("btn-theme").addEventListener("click", () => {
+	state.cycleTheme();
+	syncControlsFromSettings();
+});
+var helpDialog = $("help-dialog");
+$("btn-help").addEventListener("click", () => helpDialog.showModal());
+$("help-close").addEventListener("click", () => helpDialog.close());
 $("btn-analyze").addEventListener("click", () => void state.analyze());
 $("btn-ai-move").addEventListener("click", () => void state.aiMove());
 $("zoom-range").addEventListener("input", (event) => {
@@ -7519,7 +7676,10 @@ document.addEventListener("keydown", (event) => {
 			state.setZoom(Math.max(MIN_ZOOM, state.settings.zoom - .1));
 			syncControlsFromSettings();
 			break;
-		case "d": toggleDevTools();
+		case "d":
+			toggleDevTools();
+			break;
+		case "?": helpDialog.showModal();
 	}
 });
 syncControlsFromSettings();

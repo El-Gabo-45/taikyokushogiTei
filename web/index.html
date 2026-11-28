@@ -2,11 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Opt into OS-level text scaling so accessibility font settings apply. -->
+    <meta name="text-scale" content="scale" />
     <title>Taikyoku Shogi — Engine Web GUI</title>
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
+
+    <!-- Single polite live region for board/selection/status announcements. -->
+    <p id="a11y-status" class="visually-hidden" aria-live="polite" aria-atomic="true"></p>
 
     <div class="app">
       <header class="header" aria-label="Game controls">
@@ -48,6 +53,10 @@
           <button type="button" id="btn-kanji" aria-pressed="true" aria-label="Kanji / English (K)">Kanji</button>
           <button type="button" id="btn-flip" aria-pressed="false" aria-label="Flip board (F)">Flip</button>
           <button type="button" id="btn-eval-bar" aria-pressed="true" aria-label="Toggle evaluation bar">Eval bar</button>
+          <button type="button" id="btn-legal" aria-pressed="true" aria-label="Show legal move markers">Legal moves</button>
+          <button type="button" id="btn-coords" aria-pressed="true" aria-label="Show board coordinates">Coords</button>
+          <button type="button" id="btn-theme" aria-label="Cycle colour theme: auto, dark, light">Theme</button>
+          <button type="button" id="btn-help" aria-label="Open keyboard shortcuts and help">Help</button>
           <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
           <span class="zoom">
             <label for="zoom-range">Zoom</label>
@@ -63,7 +72,7 @@
 
       <main class="main" id="content">
         <div class="board-wrap">
-          <canvas id="board-canvas"></canvas>
+          <canvas id="board-canvas" tabindex="0" aria-label="Taikyoku Shogi board. Click a square, or focus the board and use arrow keys to move the cursor, then Enter or Space to select a piece or play a move."></canvas>
           <div id="eval-bar" class="eval-bar" role="img" aria-label="Material balance">
             <div class="eval-bar-black" id="eval-bar-black"></div>
             <div class="eval-bar-white" id="eval-bar-white"></div>
@@ -183,6 +192,19 @@
           </section>
         </aside>
       </main>
+
+      <!-- Native help dialog: the browser handles focus and inert background. -->
+      <dialog id="help-dialog" aria-labelledby="help-title">
+        <h2 id="help-title">Controls &amp; shortcuts</h2>
+        <p>Select one of your pieces, then a highlighted destination. Captures are permanent — there are no drops.</p>
+        <ul>
+          <li><kbd>N</kbd> new game · <kbd>U</kbd> undo · <kbd>A</kbd> auto-play</li>
+          <li><kbd>K</kbd> kanji/English · <kbd>F</kbd> flip board · <kbd>Space</kbd> ask AI</li>
+          <li><kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>D</kbd> developer tools · <kbd>?</kbd> this help</li>
+          <li>Focus the board, then use <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> to move the cursor and <kbd>Enter</kbd> to select or move.</li>
+        </ul>
+        <button type="button" id="help-close">Close</button>
+      </dialog>
 
       <!-- Native <dialog> for move disambiguation (promotion / igui) -->
       <dialog id="choice-dialog" aria-labelledby="choice-title" aria-describedby="choice-description">

@@ -131,6 +131,12 @@
   background: rgba(0, 0, 0, 0.25);
 }
 
+/* Isolate sidebar panels so live updates do not reflow the whole page. */
+.panel {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}
+
 /* Piece tags & hints */
 .piece-tags {
   font-size: 10px;

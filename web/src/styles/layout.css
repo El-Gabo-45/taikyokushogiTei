@@ -55,7 +55,8 @@ header.header h1 small {
 
 .toolbar button,
 .panel button {
-  background: #13294b;
+  background: var(--button-bg);
+  color: var(--button-fg);
 }
 
 .toolbar button:hover,
@@ -68,12 +69,15 @@ header.header h1 small {
 .panel button[aria-disabled='true'] {
   opacity: 0.45;
   cursor: not-allowed;
-  background: #13294b;
+  background: var(--button-bg);
 }
 
-.toolbar button[aria-pressed='true'] {
+.toolbar button[aria-pressed='true'],
+.toolbar button:hover,
+.panel button:hover {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 /* Zoom */

@@ -1,6 +1,7 @@
 /* Design tokens — Taikyoku Shogi Web GUI */
 
 :root {
+  color-scheme: dark;
   --bg: #1a1a2e;
   --bg-panel: #16213e;
   --bg-deep: #0a0a1a;
@@ -13,4 +14,42 @@
   --warn: #e8b84a;
   --err: #d9534f;
   --focus: #ffd700;
+  --button-bg: #13294b;
+  --button-fg: var(--text);
+  --accent-fg: #08131d;
+}
+
+/* Manual light theme, or automatic when the OS prefers light and the user
+   has not forced a theme. Only tokens change; no root font-size override. */
+html[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f4f5f8;
+  --bg-panel: #ffffff;
+  --bg-deep: #e8eaf0;
+  --border: #c8cedb;
+  --accent: #c0223c;
+  --accent-2: #1668b0;
+  --text: #1b2030;
+  --muted: #5a6070;
+  --focus: #a86000;
+  --button-bg: #e3e7ef;
+  --button-fg: #1b2030;
+  --accent-fg: #ffffff;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) {
+    color-scheme: light;
+    --bg: #f4f5f8;
+    --bg-panel: #ffffff;
+    --bg-deep: #e8eaf0;
+    --border: #c8cedb;
+    --accent: #c0223c;
+    --accent-2: #1668b0;
+    --text: #1b2030;
+    --muted: #5a6070;
+    --focus: #a86000;
+    --button-bg: #e3e7ef;
+    --button-fg: #1b2030;
+    --accent-fg: #ffffff;
+  }
 }

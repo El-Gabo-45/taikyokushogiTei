@@ -60,6 +60,36 @@ export class Controller {
     this.canvas.addEventListener('mousemove', (e) => this.onMouseMove(e));
     this.canvas.addEventListener('mouseleave', () => this.onMouseLeave());
     this.canvas.addEventListener('click', (e) => void this.onClick(e));
+    this.canvas.addEventListener('keydown', (e) => this.onKeyDown(e));
+  }
+
+  /** Arrow keys move a visible board cursor; Enter/Space activates it. */
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const deltas: Record<string, [number, number]> = {
+      ArrowUp: [-1, 0],
+      ArrowDown: [1, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1],
+    };
+    const rawDelta = deltas[e.key];
+    if (rawDelta) {
+      // Cursor is stored in board coordinates; invert deltas when the board
+      // is flipped so arrows always follow what the user sees.
+      const flip = this.state.settings.flip;
+      const delta: [number, number] = flip ? [-rawDelta[0], -rawDelta[1]] : rawDelta;
+      const next = this.state.cursor[0] + delta[0];
+      const col = this.state.cursor[1] + delta[1];
+      // At the board edge let the browser scroll natively (WCAG 1.4.10).
+      if (next < 0 || next > 35 || col < 0 || col > 35) return;
+      e.preventDefault();
+      this.state.moveCursor(delta[0], delta[1]);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      void this.activateSquare(this.state.cursor);
+    }
   }
 
   private onMouseMove(e: MouseEvent): void {
@@ -100,7 +130,12 @@ export class Controller {
     const { px, py } = this.mousePos(e);
     const sq = this.pixelToSquare(px, py);
     if (!sq) return;
+    this.state.cursor = sq;
+    await this.activateSquare(sq);
+  }
 
+  /** Select / move / inspect at `sq` — shared by pointer and keyboard. */
+  private async activateSquare(sq: Square): Promise<void> {
     const [r, c] = sq;
     const board = this.state.board;
     if (!board) return;
@@ -203,6 +238,9 @@ export class Controller {
       useKanji: this.state.settings.useKanji,
       flip: this.state.settings.flip,
       zoom: this.state.settings.zoom,
+      showLegal: this.state.settings.showLegal,
+      showCoords: this.state.settings.showCoords,
+      cursor: this.state.cursor,
     });
   }
 }

@@ -113,6 +113,17 @@ cd web && npm install && npm run build && cd ..
   piece is the same pentagon rotated 180°, kanji are stacked vertically, and
   promoted pieces use red ink (matching the ATSA `play` frontend used with
   Tomatene). Selecting a piece shows it enlarged in the Piece Inspector.
+- **Display options**: flip board, zoom slider, kanji/English glyphs, legal-move
+  markers, coordinates and evaluation bar toggles, plus an auto/dark/light
+  theme cycle. Preferences persist in `localStorage`.
+- **Keyboard board navigation**: focus the canvas, use arrow keys to move a
+  visible cyan cursor (blocked at the board edge so native scrolling still
+  works), then Enter/Space to select a piece or play a move. The Help button
+  (or `?`) opens a native `<dialog>` with all shortcuts.
+- **Accessibility**: OS text-scale opt-in, a polite live region announces turn,
+  selection and cursor changes, visible `:focus-visible` rings, 24px minimum
+  touch targets (44px on coarse pointers), reduced-motion-friendly transitions
+  and isolated sidebar panels.
 - **Flip board**, **zoom slider**, kanji/English glyphs, last-move and hover
   highlights, responsive layout, keyboard shortcuts (N/U/A/K/F/±/Space)
 - **New Game**, **Undo** (multi-ply via API), **Auto** play and **AI Move**

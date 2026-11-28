@@ -40,7 +40,21 @@ export interface Settings {
   autoPlay: boolean;
   /** Show the material/evaluation bar under the board (Chess.com style). */
   showEvalBar: boolean;
+  /** Show legal-move markers on the board. */
+  showLegal: boolean;
+  /** Show file/rank coordinates around the board. */
+  showCoords: boolean;
+  /** Colour scheme preference. */
+  theme: 'auto' | 'dark' | 'light';
 }
+
+/** Preferences persisted between sessions. */
+type Prefs = Pick<
+  Settings,
+  'useKanji' | 'flip' | 'zoom' | 'showEvalBar' | 'showLegal' | 'showCoords' | 'theme'
+>;
+
+const PREFS_KEY = 'taikyokushogi.prefs.v1';
 
 export interface Inspection {
   square: Square;
@@ -73,7 +87,17 @@ export class GameState {
     zoom: DEFAULT_ZOOM,
     autoPlay: false,
     showEvalBar: true,
+    showLegal: true,
+    showCoords: true,
+    theme: 'auto',
   };
+
+  /** Keyboard cursor on the board (board coordinates, not view coordinates). */
+  cursor: Square = [24, 18];
+
+  constructor() {
+    this.loadPrefs();
+  }
 
   /** Engine metadata, fetched once at startup. */
   engineInfo: EngineInfo | null = null;
@@ -94,6 +118,48 @@ export class GameState {
   private readonly pieceCache = new Map<string, PieceInfo>();
   private aiPending = false;
   private autoLoopActive = false;
+
+  // ----------------------------------------------------------------
+  // Preferences
+  // ----------------------------------------------------------------
+
+  private loadPrefs(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<Prefs>;
+      if (typeof saved.useKanji === 'boolean') this.settings.useKanji = saved.useKanji;
+      if (typeof saved.flip === 'boolean') this.settings.flip = saved.flip;
+      if (typeof saved.zoom === 'number') this.settings.zoom = clampZoom(saved.zoom);
+      if (typeof saved.showEvalBar === 'boolean') this.settings.showEvalBar = saved.showEvalBar;
+      if (typeof saved.showLegal === 'boolean') this.settings.showLegal = saved.showLegal;
+      if (typeof saved.showCoords === 'boolean') this.settings.showCoords = saved.showCoords;
+      if (saved.theme === 'auto' || saved.theme === 'dark' || saved.theme === 'light') {
+        this.settings.theme = saved.theme;
+      }
+    } catch {
+      // Corrupted prefs are ignored; defaults keep the app usable.
+    }
+  }
+
+  private savePrefs(): void {
+    if (typeof localStorage === 'undefined') return;
+    const prefs: Prefs = {
+      useKanji: this.settings.useKanji,
+      flip: this.settings.flip,
+      zoom: this.settings.zoom,
+      showEvalBar: this.settings.showEvalBar,
+      showLegal: this.settings.showLegal,
+      showCoords: this.settings.showCoords,
+      theme: this.settings.theme,
+    };
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      // Storage may be unavailable (private browsing); settings still work.
+    }
+  }
 
   // ----------------------------------------------------------------
   // Subscriptions
@@ -215,24 +281,61 @@ export class GameState {
   /** Toggle piece symbol mode between kanji and English abbreviations. */
   toggleKanji(): void {
     this.settings.useKanji = !this.settings.useKanji;
+    this.savePrefs();
     this.notify();
   }
 
   /** Rotate the board 180°. */
   toggleFlip(): void {
     this.settings.flip = !this.settings.flip;
+    this.savePrefs();
     this.notify();
   }
 
   /** Show/hide the evaluation bar under the board. */
   toggleEvalBar(): void {
     this.settings.showEvalBar = !this.settings.showEvalBar;
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Show/hide legal-move markers. */
+  toggleLegal(): void {
+    this.settings.showLegal = !this.settings.showLegal;
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Show/hide board coordinates. */
+  toggleCoords(): void {
+    this.settings.showCoords = !this.settings.showCoords;
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Cycle auto -> dark -> light -> auto. */
+  cycleTheme(): void {
+    const order = ['auto', 'dark', 'light'] as const;
+    const index = order.indexOf(this.settings.theme);
+    this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? 'auto';
+    this.savePrefs();
     this.notify();
   }
 
   setZoom(zoom: number): void {
     this.settings.zoom = clampZoom(zoom);
+    this.savePrefs();
     this.notify();
+  }
+
+  /** Move the keyboard cursor by a board-space delta; clamped at the edges. */
+  moveCursor(dRow: number, dCol: number): Square {
+    this.cursor = [
+      Math.max(0, Math.min(35, this.cursor[0] + dRow)),
+      Math.max(0, Math.min(35, this.cursor[1] + dCol)),
+    ];
+    this.notify();
+    return this.cursor;
   }
 
   /** Undo the last `plies` moves. */
