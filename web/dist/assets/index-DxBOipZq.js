@@ -6139,9 +6139,17 @@ var GameState = class {
 	applyBoard(board) {
 		this.board = board;
 		this.inspection = null;
+		this.analysisArrows = [];
+		this.analysisRootMoves = [];
+		this.analysisPv = [];
+		this.promotionChoice = null;
 		this.syncEval();
 		this.timelineLen = Math.max(this.timelineLen, board.move_log.length);
 		this.refreshHistory();
+		if (this.analysisActive) {
+			this.analysisEpoch += 1;
+			this.runAnalysisLoop(this.analysisEpoch);
+		}
 		if (board.game_over) {
 			this.settings.autoPlay = false;
 			const result = board.game_result ? board.game_result.replace("_", " ") : "game over";
@@ -6426,6 +6434,7 @@ var GameState = class {
 				};
 				this.recordSearch(this.lastSearch);
 				this.applyAnalysisResult(resp);
+				this.analysisStatus = `Ready · d${resp.depth} · ${resp.nodes.toLocaleString()} nodes`;
 				const [fr, fc] = resp.best_move.from ?? [0, 0];
 				const [tr, tc] = resp.best_move.to;
 				this.setMessage(`Analysis d${resp.depth}: best ${fr},${fc}→${tr},${tc} (${resp.score})`, "info");
@@ -6439,9 +6448,10 @@ var GameState = class {
 	}
 	/** Turn a search response into overlay arrows and a lightweight PV. */
 	applyAnalysisResult(resp) {
-		this.analysisPv = resp.pv.slice(0, Math.max(1, this.analysisSettings.lines));
+		const lines = Math.max(1, this.analysisSettings.lines);
+		this.analysisPv = dedupeMoves(resp.pv).slice(0, lines);
 		this.analysisRootMoves = resp.root_moves ?? [];
-		const moves = this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
+		const moves = this.analysisRootMoves.length ? this.analysisRootMoves.slice(0, lines).map((c) => c.mv) : this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
 		this.analysisArrows = moves.map((m, index) => {
 			const from = m.from ?? [0, 0];
 			const mid = m.mid_sq;
@@ -6449,7 +6459,7 @@ var GameState = class {
 				from: [from[0], from[1]],
 				to: [m.to[0], m.to[1]],
 				via: mid == null ? null : [Math.floor(mid / 36), mid % 36],
-				best: index === moves.length - 1
+				best: index === 0
 			};
 		});
 		if (resp.best_move) {
@@ -6473,6 +6483,11 @@ var GameState = class {
 		this.analysisElapsedMs = 0;
 		this.notify();
 		this.runAnalysisLoop(this.analysisEpoch);
+	}
+	/** Toolbar button: start continuous analysis, or stop it if already on. */
+	toggleAnalysis() {
+		if (this.analysisActive) this.stopAnalysis();
+		else this.startAnalysis();
 	}
 	stopAnalysis() {
 		if (!this.analysisActive) return;
@@ -6646,6 +6661,17 @@ var GameState = class {
 		}
 	}
 };
+/** Remove duplicate moves (same endpoints/promotion/mid-square) from a list. */
+function dedupeMoves(moves) {
+	const seen = /* @__PURE__ */ new Set();
+	return moves.filter((m) => {
+		const from = m.from ?? [0, 0];
+		const key = `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}:${m.promotion}:${m.mid_sq ?? ""}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
 function errorText(err) {
 	if (err instanceof Error) return err.message;
 	return String(err);
@@ -7708,7 +7734,12 @@ function updatePanels(state) {
 		flipBtn.textContent = state.settings.flip ? "Flip ↺" : "Flip";
 	}
 	setDisabled("btn-undo", board.move_log.length === 0);
-	setDisabled("btn-analyze", state.busy);
+	const analyzeBtn = $$1("btn-analyze");
+	if (analyzeBtn) {
+		analyzeBtn.setAttribute("aria-pressed", String(state.analysisActive));
+		analyzeBtn.classList.toggle("active", state.analysisActive);
+		analyzeBtn.textContent = state.analysisActive ? "Stop analysis" : "Analyze";
+	}
 	setDisabled("btn-ai-move", state.busy || board.game_over);
 	setDisabled("btn-load", state.busy);
 	const tsfen = $$1("tsfen-box");
@@ -7786,13 +7817,14 @@ function updateAnalysisPanel(state) {
 	}).join("  ")}` : "No principal variation yet.");
 	const list = $$1("analysis-candidates");
 	if (list) {
-		const wanted = state.analysisPv.map((m, i) => `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`).join("|");
+		const candidates = state.analysisRootMoves;
+		const wanted = candidates.map((c) => `${moveLabel(c.mv)}:${c.score}`).join("|");
 		if (list.dataset["signature"] !== wanted) {
 			list.dataset["signature"] = wanted;
-			list.replaceChildren(...state.analysisPv.map((m, i) => {
+			list.replaceChildren(...candidates.map((c, i) => {
 				const li = document.createElement("li");
-				if (i === state.analysisPv.length - 1) li.classList.add("best");
-				li.textContent = `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`;
+				if (i === 0) li.classList.add("best");
+				li.textContent = `${moveLabel(c.mv)} · ${c.score}`;
 				return li;
 			}));
 		}
@@ -8103,7 +8135,7 @@ $("review-slider").addEventListener("change", (event) => {
 var helpDialog = $("help-dialog");
 $("btn-help").addEventListener("click", () => helpDialog.showModal());
 $("help-close").addEventListener("click", () => helpDialog.close());
-$("btn-analyze").addEventListener("click", () => void state.analyze());
+$("btn-analyze").addEventListener("click", () => state.toggleAnalysis());
 $("btn-ai-move").addEventListener("click", () => void state.aiMove());
 $("zoom-range").addEventListener("input", (event) => {
 	const value = Number(event.target.value) / 100;

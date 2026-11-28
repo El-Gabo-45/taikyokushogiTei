@@ -317,6 +317,42 @@ describe('GameState.analyze', () => {
     expect(state.message?.text).toContain('Analysis');
   });
 
+  it('draws distinct root candidates, not repeated PV moves', async () => {
+    const same = {
+      from: [1, 1] as [number, number],
+      to: [2, 2] as [number, number],
+      promotion: false,
+      is_igui: false,
+      captured: null,
+    };
+    const other = { ...same, from: [3, 3] as [number, number], to: [4, 4] as [number, number] };
+    mocked.analyze.mockResolvedValue({
+      ok: true,
+      best_move: same,
+      score: 10,
+      nodes: 5,
+      time_ms: 2,
+      hashfull: 0,
+      pv: [same, same, same],
+      root_moves: [
+        { mv: same, score: 10 },
+        { mv: other, score: 4 },
+      ],
+      depth: 2,
+      tsfen: 'x',
+    });
+    const state = freshState();
+    state.board = makeBoard();
+
+    await state.analyze(2);
+
+    expect(state.analysisPv).toHaveLength(1);
+    expect(state.analysisArrows).toHaveLength(2);
+    expect(state.analysisArrows[0]?.best).toBe(true);
+    expect(state.analysisArrows[1]?.best).toBe(false);
+    expect(state.analysisArrows[0]?.from).not.toEqual(state.analysisArrows[1]?.from);
+  });
+
   it('handles a search that returns no move', async () => {
     mocked.analyze.mockResolvedValue({
       ok: false,
@@ -353,6 +389,22 @@ describe('GameState.undo', () => {
     expect(state.board).toBe(restored);
     expect(state.settings.autoPlay).toBe(false);
     expect(state.message?.text).toContain('Undid');
+  });
+
+  it('clears stale analysis arrows when the position changes', async () => {
+    const restored = makeBoard({ version: 3 });
+    mocked.undo.mockResolvedValue({ ok: true, board: restored, undone_plies: 1 });
+    const state = freshState();
+    state.board = makeBoard({ version: 2 });
+    state.analysisArrows = [{ from: [1, 1], to: [2, 2], best: true }];
+    state.analysisRootMoves = [
+      { mv: { from: [1, 1], to: [2, 2], promotion: false, is_igui: false, captured: null }, score: 5 },
+    ];
+
+    await state.undo(1);
+
+    expect(state.analysisArrows).toEqual([]);
+    expect(state.analysisRootMoves).toEqual([]);
   });
 
   it('shows the server error when there is nothing to undo', async () => {

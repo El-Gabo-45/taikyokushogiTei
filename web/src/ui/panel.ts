@@ -151,7 +151,12 @@ export function updatePanels(state: GameState): void {
   }
 
   setDisabled('btn-undo', board.move_log.length === 0);
-  setDisabled('btn-analyze', state.busy);
+  const analyzeBtn = $('btn-analyze');
+  if (analyzeBtn) {
+    analyzeBtn.setAttribute('aria-pressed', String(state.analysisActive));
+    analyzeBtn.classList.toggle('active', state.analysisActive);
+    analyzeBtn.textContent = state.analysisActive ? 'Stop analysis' : 'Analyze';
+  }
   setDisabled('btn-ai-move', state.busy || board.game_over);
   setDisabled('btn-load', state.busy);
 
@@ -248,16 +253,17 @@ function updateAnalysisPanel(state: GameState): void {
   );
   const list = $('analysis-candidates');
   if (list) {
-    const wanted = state.analysisPv
-      .map((m, i) => `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`)
+    const candidates = state.analysisRootMoves;
+    const wanted = candidates
+      .map((c) => `${moveLabel(c.mv)}:${c.score}`)
       .join('|');
     if (list.dataset['signature'] !== wanted) {
       list.dataset['signature'] = wanted;
       list.replaceChildren(
-        ...state.analysisPv.map((m, i) => {
+        ...candidates.map((c, i) => {
           const li = document.createElement('li');
-          if (i === state.analysisPv.length - 1) li.classList.add('best');
-          li.textContent = `${i + 1}. ${m.from?.[0] ?? 0},${m.from?.[1] ?? 0}→${m.to[0]},${m.to[1]}`;
+          if (i === 0) li.classList.add('best');
+          li.textContent = `${moveLabel(c.mv)} · ${c.score}`;
           return li;
         }),
       );

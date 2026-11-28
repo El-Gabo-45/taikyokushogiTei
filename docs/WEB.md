@@ -138,9 +138,12 @@ cd web && npm install && npm run build && cd ..
   native dialog.
 - **Analysis panel**: Start / Stop / Apply & restart a continuous analysis job
   (client-side polling of `/api/search`) with depth, number of candidate lines
-  and a CPU/time budget. The best move is a green arrow on the board overlay;
-  earlier iterations appear as candidate lines in the panel and as lighter
-  arrows. The panel shows the lightweight PV from `/api/search`.
+  and a CPU/time budget. Arrows are drawn from the distinct root candidates
+  (`root_moves`) so they never stack on the same move: the best is green, the
+  others blue. The panel shows the deduplicated PV and scored candidates.
+  Analysis runs only after the user presses the toolbar **Analyze** toggle (or
+  the panel's Start button); stopping it clears the arrows. While active, it
+  re-searches the current position after every move.
 - **Review panel**: Back / Forward / slider / "Go" to jump to any ply. New
   server endpoints `POST /api/forward` and `POST /api/goto` restore exact board
   snapshots, and clicking/dragging the Material Balance chart scrubs to a ply.

@@ -222,7 +222,7 @@ $<HTMLInputElement>('review-slider').addEventListener('change', (event) => {
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 $('btn-help').addEventListener('click', () => helpDialog.showModal());
 $('help-close').addEventListener('click', () => helpDialog.close());
-$('btn-analyze').addEventListener('click', () => void state.analyze());
+$('btn-analyze').addEventListener('click', () => state.toggleAnalysis());
 $('btn-ai-move').addEventListener('click', () => void state.aiMove());
 
 $<HTMLInputElement>('zoom-range').addEventListener('input', (event) => {

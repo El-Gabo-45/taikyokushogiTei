@@ -360,9 +360,23 @@ export class GameState {
   private applyBoard(board: BoardState): void {
     this.board = board;
     this.inspection = null;
+    // Annotations belong to the position they were searched on. Only the
+    // explicit continuous analysis job refreshes them; everything else clears
+    // stale arrows so nothing is shown without the user starting analysis.
+    this.analysisArrows = [];
+    this.analysisRootMoves = [];
+    this.analysisPv = [];
+    this.promotionChoice = null;
     this.syncEval();
     this.timelineLen = Math.max(this.timelineLen, board.move_log.length);
     void this.refreshHistory();
+
+    // Annotations are position-specific. If the user has used analysis,
+    // recompute them for the new position instead of leaving an empty board.
+    if (this.analysisActive) {
+      this.analysisEpoch += 1;
+      void this.runAnalysisLoop(this.analysisEpoch);
+    }
     if (board.game_over) {
       this.settings.autoPlay = false;
       const result = board.game_result ? board.game_result.replace('_', ' ') : 'game over';
@@ -688,6 +702,7 @@ export class GameState {
         };
         this.recordSearch(this.lastSearch);
         this.applyAnalysisResult(resp);
+        this.analysisStatus = `Ready · d${resp.depth} · ${resp.nodes.toLocaleString()} nodes`;
         const [fr, fc] = resp.best_move.from ?? [0, 0];
         const [tr, tc] = resp.best_move.to;
         this.setMessage(
@@ -707,9 +722,21 @@ export class GameState {
 
   /** Turn a search response into overlay arrows and a lightweight PV. */
   private applyAnalysisResult(resp: SearchResponse): void {
-    this.analysisPv = resp.pv.slice(0, Math.max(1, this.analysisSettings.lines));
+    const lines = Math.max(1, this.analysisSettings.lines);
+    // The PV is the best move per depth; it is often identical across depths.
+    // Deduplicate it so the text panel never repeats the same move.
+    this.analysisPv = dedupeMoves(resp.pv).slice(0, lines);
     this.analysisRootMoves = resp.root_moves ?? [];
-    const moves = this.analysisPv.length ? this.analysisPv : resp.best_move ? [resp.best_move] : [];
+
+    // Arrows use distinct root candidates (with scores), not the PV. The
+    // highest-scoring candidate is the best move and gets the green arrow.
+    const moves = this.analysisRootMoves.length
+      ? this.analysisRootMoves.slice(0, lines).map((c) => c.mv)
+      : this.analysisPv.length
+        ? this.analysisPv
+        : resp.best_move
+          ? [resp.best_move]
+          : [];
     this.analysisArrows = moves.map((m, index) => {
       const from = m.from ?? [0, 0];
       const mid = m.mid_sq;
@@ -717,7 +744,7 @@ export class GameState {
         from: [from[0], from[1]] as [number, number],
         to: [m.to[0], m.to[1]] as [number, number],
         via: mid == null ? null : ([Math.floor(mid / 36), mid % 36] as [number, number]),
-        best: index === moves.length - 1,
+        best: index === 0,
       };
     });
     if (resp.best_move) {
@@ -742,6 +769,12 @@ export class GameState {
     this.analysisElapsedMs = 0;
     this.notify();
     void this.runAnalysisLoop(this.analysisEpoch);
+  }
+
+  /** Toolbar button: start continuous analysis, or stop it if already on. */
+  toggleAnalysis(): void {
+    if (this.analysisActive) this.stopAnalysis();
+    else this.startAnalysis();
   }
 
   stopAnalysis(): void {
@@ -951,6 +984,18 @@ export class GameState {
       this.autoLoopActive = false;
     }
   }
+}
+
+/** Remove duplicate moves (same endpoints/promotion/mid-square) from a list. */
+function dedupeMoves(moves: MoveData[]): MoveData[] {
+  const seen = new Set<string>();
+  return moves.filter((m) => {
+    const from = m.from ?? [0, 0];
+    const key = `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}:${m.promotion}:${m.mid_sq ?? ''}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function errorText(err: unknown): string {
