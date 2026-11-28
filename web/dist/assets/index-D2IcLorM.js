@@ -6993,11 +6993,12 @@ var Controller = class {
 		if (vr < 0 || vr >= 36 || vc < 0 || vc >= 36) return null;
 		return fromViewSquare([vr, vc], this.state.settings.flip);
 	}
-	/** Get mouse position relative to the canvas, accounting for CSS scaling. */
+	/** Get mouse position in logical board pixels, independent of DPR/CSS scale. */
 	mousePos(e) {
 		const rect = this.canvas.getBoundingClientRect();
-		const sx = this.canvas.width / rect.width;
-		const sy = this.canvas.height / rect.height;
+		const { width } = layoutFor(this.state.settings.zoom);
+		const sx = rect.width > 0 ? width / rect.width : 1;
+		const sy = rect.height > 0 ? width / rect.height : 1;
 		return {
 			px: (e.clientX - rect.left) * sx,
 			py: (e.clientY - rect.top) * sy
@@ -7008,6 +7009,7 @@ var Controller = class {
 		this.canvas.addEventListener("mouseleave", () => this.onMouseLeave());
 		this.canvas.addEventListener("click", (e) => void this.onClick(e));
 		this.canvas.addEventListener("keydown", (e) => this.onKeyDown(e));
+		window.addEventListener("resize", () => this.scheduleDraw());
 	}
 	/** Arrow keys move a visible board cursor; Enter/Space activates it. */
 	onKeyDown(e) {
@@ -7131,10 +7133,15 @@ var Controller = class {
 		const board = this.state.board;
 		if (!board) return;
 		const { width } = layoutFor(this.state.settings.zoom);
-		if (this.canvas.width !== width || this.canvas.height !== width) {
-			this.canvas.width = width;
-			this.canvas.height = width;
+		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+		const backing = Math.round(width * dpr);
+		if (this.canvas.width !== backing || this.canvas.height !== backing) {
+			this.canvas.width = backing;
+			this.canvas.height = backing;
 		}
+		if (this.canvas.style.width !== `${width}px`) this.canvas.style.width = `${width}px`;
+		if (this.canvas.style.height !== `${width}px`) this.canvas.style.height = `${width}px`;
+		this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		render(this.ctx, {
 			state: board,
 			selectedSq: this.state.selectedSq,

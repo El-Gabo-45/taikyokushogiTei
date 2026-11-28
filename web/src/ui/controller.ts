@@ -41,11 +41,12 @@ export class Controller {
     return fromViewSquare([vr, vc], this.state.settings.flip);
   }
 
-  /** Get mouse position relative to the canvas, accounting for CSS scaling. */
+  /** Get mouse position in logical board pixels, independent of DPR/CSS scale. */
   private mousePos(e: MouseEvent): { px: number; py: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const sx = this.canvas.width / rect.width;
-    const sy = this.canvas.height / rect.height;
+    const { width } = layoutFor(this.state.settings.zoom);
+    const sx = rect.width > 0 ? width / rect.width : 1;
+    const sy = rect.height > 0 ? width / rect.height : 1;
     return {
       px: (e.clientX - rect.left) * sx,
       py: (e.clientY - rect.top) * sy,
@@ -61,6 +62,8 @@ export class Controller {
     this.canvas.addEventListener('mouseleave', () => this.onMouseLeave());
     this.canvas.addEventListener('click', (e) => void this.onClick(e));
     this.canvas.addEventListener('keydown', (e) => this.onKeyDown(e));
+    // DPR can change when the window moves to another monitor; redraw sharply.
+    window.addEventListener('resize', () => this.scheduleDraw());
   }
 
   /** Arrow keys move a visible board cursor; Enter/Space activates it. */
@@ -222,10 +225,17 @@ export class Controller {
     if (!board) return;
 
     const { width } = layoutFor(this.state.settings.zoom);
-    if (this.canvas.width !== width || this.canvas.height !== width) {
-      this.canvas.width = width;
-      this.canvas.height = width;
+    // Backing store follows the device pixel ratio so zoomed text and kanji
+    // stay crisp instead of being upscaled by the browser.
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const backing = Math.round(width * dpr);
+    if (this.canvas.width !== backing || this.canvas.height !== backing) {
+      this.canvas.width = backing;
+      this.canvas.height = backing;
     }
+    if (this.canvas.style.width !== `${width}px`) this.canvas.style.width = `${width}px`;
+    if (this.canvas.style.height !== `${width}px`) this.canvas.style.height = `${width}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     render(this.ctx, {
       state: board,
