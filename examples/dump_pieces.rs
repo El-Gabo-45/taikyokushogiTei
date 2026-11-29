@@ -9,6 +9,7 @@
 use serde::Serialize;
 
 #[derive(Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 struct Piece {
     abbrev: &'static str,
     name: &'static str,
@@ -43,5 +44,5 @@ fn main() {
         })
         .collect();
     let payload = serde_json::json!({ "count": pieces.len(), "pieces": pieces });
-    println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+    println!("{}", serde_json::to_string_pretty(&payload).expect("serialization failed"));
 }
