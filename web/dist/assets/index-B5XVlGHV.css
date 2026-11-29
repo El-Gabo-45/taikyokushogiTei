@@ -504,6 +504,31 @@ aside.sidebar {
   background: rgba(0, 0, 0, 0.25);
 }
 
+/* Project footer: discoverability links, one semantic landmark. */
+.site-footer {
+  margin-block-start: 12px;
+  padding: 8px 4px 0;
+  border-block-start: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+}
+.site-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.site-footer a {
+  color: var(--accent-2);
+  text-decoration: none;
+}
+.site-footer a:hover,
+.site-footer a:focus-visible {
+  text-decoration: underline;
+}
+
 /* Game library + search tree */
 .games-panel search { display: flex; align-items: center; gap: 6px; margin-block: 4px; }
 .games-panel input[type='search'],

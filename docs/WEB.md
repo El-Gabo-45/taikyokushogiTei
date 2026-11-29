@@ -108,6 +108,9 @@ cd web && npm install && npm run build && cd ..
   right, flipping with the board. Toggle it with the **Eval bar** button
   (`showEvalBar` setting); the engine's material score is in pawn units
   (500 = one pawn) and the bar saturates at ±10,000.
+- **Project footer**: a semantic `<footer>` with links to the GitHub repo,
+  releases, issues, README, docs and CI — the usual GitHub Pages
+  discoverability links.
 - **Backend switching**: the same UI runs against the Rust HTTP server or,
   when no server is reachable (GitHub Pages), entirely in WebAssembly. Force a
   mode with `?engine=server` / `?engine=wasm`; default is auto. See
