@@ -56,6 +56,26 @@ plain number, not `500n`.
 clock panics there), and `console_error_panic_hook` forwards Rust panics to the
 browser console.
 
+### NNUE in the browser
+
+The TKN1 network loader is part of the core and works in wasm. Pass the file
+bytes from JavaScript — there is no filesystem:
+
+```js
+const bytes = new Uint8Array(await (await fetch('net.tkn')).arrayBuffer());
+engine.load_network(bytes);   // throws with a readable message on bad files
+console.log(engine.has_network());
+engine.clear_network();       // back to the hand-crafted evaluator
+```
+
+Only **raw `.tkn`** images are supported in wasm: `.tkn.zst` needs the native
+`net-zstd` feature (bundled C library). Decompress to raw TKN1 before shipping
+the file to the browser. The demo page has a file picker to try it.
+
+If the demo stays at "Loading engine…", you opened the HTML with `file://` or
+did not run `make pages`: the WASM module must be fetched over HTTP from
+`/wasm/taikyokushogi.js`.
+
 ## GitHub Pages
 
 ```sh

@@ -68,6 +68,27 @@ impl WasmEngine {
         self.board.evaluate()
     }
 
+    /// Attach a raw TKN1 network image supplied from JavaScript (`Uint8Array`).
+    ///
+    /// Compressed `.tkn.zst` files are native-only; decompress them in JS or
+    /// serve a raw `.tkn` to the browser.
+    pub fn load_network(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        let net =
+            crate::Network::from_bytes(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        self.board.set_network(Some(std::sync::Arc::new(net)));
+        Ok(())
+    }
+
+    /// Detach the network and return to the hand-crafted evaluator.
+    pub fn clear_network(&mut self) {
+        self.board.set_network(None);
+    }
+
+    /// Whether a network is currently attached.
+    pub fn has_network(&self) -> bool {
+        self.board.network().is_some()
+    }
+
     /// Count legal move sequences to `depth` (regression/verification helper).
     pub fn perft(&mut self, depth: u32) -> u64 {
         self.board.perft(depth.min(4))
