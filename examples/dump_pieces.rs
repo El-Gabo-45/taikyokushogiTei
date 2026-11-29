@@ -44,5 +44,8 @@ fn main() {
         })
         .collect();
     let payload = serde_json::json!({ "count": pieces.len(), "pieces": pieces });
-    println!("{}", serde_json::to_string_pretty(&payload).expect("serialization failed"));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&payload).expect("serialization failed")
+    );
 }
