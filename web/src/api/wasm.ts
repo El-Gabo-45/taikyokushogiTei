@@ -6,7 +6,8 @@
  * Select it with `?engine=wasm`, or automatically when /api/health is absent.
  */
 
-import type { ApiBackend } from './client';
+import { ApiError, type ApiBackend } from './client';
+import piecesDb from '../data/pieces.json';
 import type {
   BoardState,
   EngineInfo,
@@ -50,7 +51,31 @@ interface WasmEngineApi {
   has_network(): boolean;
   load_network(bytes: Uint8Array): void;
   clear_network(): void;
+  engineVersion(): string;
+  hashMb(): number;
 }
+
+/** Same 301-type database as GET /api/pieces, generated from the Rust core. */
+const PIECES = piecesDb as unknown as PieceListResponse;
+
+/** Mirrors the server's engine-info list so the Engine panel matches. */
+const TECHNIQUES = [
+  'razoring',
+  'reverse_futility',
+  'futility',
+  'null_move_pruning',
+  'static_eval_prune',
+  'transposition_table',
+  'killer_moves',
+  'history_heuristic',
+  'counter_moves',
+  'internal_iterative_deepening',
+  'late_move_reductions',
+  'late_move_pruning',
+  'capture_beam',
+  'hash_move_extension',
+  'quiescence',
+];
 
 interface WasmModule {
   default: () => Promise<void>;
@@ -84,8 +109,6 @@ interface NavigateJson {
   timeline_len: number;
 }
 
-const VERSION = 'wasm';
-
 function parse<T>(text: string): T {
   return JSON.parse(text) as T;
 }
@@ -101,28 +124,8 @@ export async function createWasmBackend(): Promise<ApiBackend> {
   const legal = (): MoveData[] =>
     parse<LegalMovesResponse>(engine.legal_moves_json()).moves;
 
-  function pieceInfoFromState(abbrev: string): PieceInfo | null {
-    const board = state();
-    for (const row of board.board) {
-      for (const cell of row) {
-        if (cell?.piece !== abbrev) continue;
-        return {
-          abbrev,
-          name: cell.name,
-          value: cell.value,
-          promotes_to: null,
-          slide_directions: 0,
-          jump_destinations: 0,
-          has_hook: false,
-          area_steps: 0,
-          has_range_capture: false,
-          has_igui: false,
-          is_royal: cell.is_royal,
-          betza: null,
-        };
-      }
-    }
-    return null;
+  function pieceInfo(abbrev: string): PieceInfo | undefined {
+    return PIECES.pieces.find((p) => p.abbrev === abbrev);
   }
 
   function applyMove(
@@ -131,7 +134,16 @@ export async function createWasmBackend(): Promise<ApiBackend> {
     promotion: boolean,
     mid_sq?: number | null,
   ): MoveResponse {
-    const applied = parse<ApplyJson>(engine.apply_coord(from[0], from[1], to[0], to[1], promotion, mid_sq ?? null));
+    let applied: ApplyJson;
+    try {
+      applied = parse<ApplyJson>(
+        engine.apply_coord(from[0], from[1], to[0], to[1], promotion, mid_sq ?? null),
+      );
+    } catch {
+      // wasm-bindgen throws debug strings ("Illegal", "Ambiguous"…). The HTTP
+      // API returns a plain "Illegal move" for the same failed click.
+      return { ok: false, error: 'Illegal move', board: state(), last_move: null, search: null };
+    }
     return {
       ok: applied.ok,
       error: applied.error ?? null,
@@ -202,19 +214,23 @@ export async function createWasmBackend(): Promise<ApiBackend> {
     sendAiMove: async (depth = 2, timeLimit = 30_000) => {
       const result = parse<SearchJson>(engine.search(depth, timeLimit));
       if (!result.best_move) {
-        return { ok: false, error: 'No legal move', board: state(), search: null };
+        return { ok: false, error: 'No legal moves', board: state(), search: null };
       }
       const m = result.best_move;
       const applied = applyMove(m.from ?? [0, 0], m.to, m.promotion, m.mid_sq ?? null);
       return {
         ...applied,
-        search: {
-          depth: result.depth,
-          score: result.score,
-          nodes: result.nodes,
-          time_ms: result.time_ms,
-          hashfull: result.hashfull,
-        },
+        // Server failures carry `search: null`; only successful moves report
+        // telemetry, so the Engine panel behaves the same in both modes.
+        search: applied.ok
+          ? {
+              depth: result.depth,
+              score: result.score,
+              nodes: result.nodes,
+              time_ms: result.time_ms,
+              hashfull: result.hashfull,
+            }
+          : null,
       };
     },
 
@@ -235,17 +251,29 @@ export async function createWasmBackend(): Promise<ApiBackend> {
     },
 
     undo: async (plies = 1): Promise<UndoResponse> => {
+      const before = state().move_log.length;
       const r = parse<NavigateJson>(engine.undo_json(plies));
       return {
         ok: r.ok,
         error: r.error ?? null,
         board: r.board,
-        undone_plies: r.ok ? plies : 0,
+        // Report how many plies were really undone, like the server does.
+        undone_plies: r.ok ? Math.max(0, before - r.board.move_log.length) : 0,
       };
     },
 
-    forward: async (plies = 1): Promise<NavigateResponse> =>
-      parse<NavigateJson>(engine.forward_json(plies)),
+    forward: async (plies = 1): Promise<NavigateResponse> => {
+      const before = state().move_log.length;
+      const r = parse<NavigateJson>(engine.forward_json(plies));
+      const moved = r.board.move_log.length > before;
+      return {
+        ...r,
+        // The server reports `ok` when the timeline is exhausted, but still
+        // sets the "Nothing to redo" message; mirror both fields.
+        ok: r.ok && (moved || r.timeline_len <= r.board.move_log.length),
+        error: moved ? r.error : (r.error ?? 'Nothing to redo'),
+      };
+    },
 
     gotoPly: async (ply): Promise<NavigateResponse> =>
       parse<NavigateJson>(engine.goto_json(ply)),
@@ -261,6 +289,7 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 
     setPosition: async (tsfen): Promise<BoardState> => {
       engine.set_position(tsfen);
+      if (nnueBytes) engine.load_network(nnueBytes);
       return state();
     },
 
@@ -276,48 +305,37 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 
     loadGame: async (tsfen): Promise<BoardState> => {
       engine.set_position(tsfen);
+      if (nnueBytes) engine.load_network(nnueBytes);
       return state();
     },
 
     pieceInfo: async (abbrev): Promise<PieceInfo> => {
-      const info = pieceInfoFromState(abbrev);
-      if (!info) throw new Error(`Unknown piece: ${abbrev}`);
+      const info = pieceInfo(abbrev);
+      if (!info) throw new ApiError(`Unknown piece: ${abbrev}`, 404);
       return info;
     },
 
-    fetchPieces: async (): Promise<PieceListResponse> => {
-      const s = state();
-      const seen = new Map<string, PieceInfo>();
-      for (const row of s.board) {
-        for (const cell of row) {
-          if (cell && !seen.has(cell.piece)) {
-            const info = pieceInfoFromState(cell.piece);
-            if (info) seen.set(cell.piece, info);
-          }
-        }
-      }
-      return { count: seen.size, pieces: [...seen.values()] };
-    },
+    fetchPieces: async (): Promise<PieceListResponse> => PIECES,
 
     fetchEngineInfo: async (): Promise<EngineInfo> => {
       const s = state();
       return {
-        name: 'TaikyokuShogi WASM',
-        version: VERSION,
+        name: 'taikyokushogi',
+        version: engine.engineVersion(),
         board_size: 36,
         num_squares: 1296,
-        piece_types: 301,
-        royal_piece_types: 2,
+        piece_types: PIECES.count,
+        royal_piece_types: PIECES.pieces.filter((p) => p.is_royal).length,
         black_pieces: s.black_pieces,
         white_pieces: s.white_pieces,
         side_to_move: s.side_to_move,
         move_number: s.move_number,
         eval_backend: engine.has_network() ? 'nnue' : 'hand-crafted',
         using_nnue: engine.has_network(),
-        hash_mb: 0,
+        hash_mb: engine.hashMb(),
         default_threads: 1,
         max_threads: 1,
-        search_techniques: ['pvs', 'quiescence', 'transposition_table', 'wasm'],
+        search_techniques: [...TECHNIQUES],
       };
     },
 
@@ -333,11 +351,13 @@ export async function createWasmBackend(): Promise<ApiBackend> {
     },
 
     fetchPerft: async (depth = 2): Promise<PerftInfo> => {
+      if (depth === 0) throw new ApiError('depth must be at least 1', 400);
+      const clamped = Math.min(4, depth);
       const started = performance.now();
-      const nodes = engine.perft(depth);
+      const nodes = engine.perft(clamped);
       return {
         ok: true,
-        depth,
+        depth: clamped,
         nodes: Number(nodes),
         time_ms: Math.round(performance.now() - started),
         tsfen: engine.tsfen(),
@@ -346,20 +366,20 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 
     health: async () => ({
       ok: true,
-      name: 'TaikyokuShogi WASM',
-      version: VERSION,
+      name: 'taikyokushogi',
+      version: engine.engineVersion(),
       board_size: 36,
-      piece_types: 301,
+      piece_types: PIECES.count,
     }),
 
     fetchConfig: async (): Promise<ServerConfig> => ({
-      version: VERSION,
+      version: engine.engineVersion(),
       board_size: 36,
       max_body_bytes: 0,
       max_concurrent_searches: 1,
       max_sessions: 0,
       sessions: false,
-      anon_policy: 'auto',
+      anon_policy: 'shared',
       log_capacity: 0,
       log_file_enabled: false,
     }),

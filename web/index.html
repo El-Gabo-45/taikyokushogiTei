@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- Opt into OS-level text scaling so accessibility font settings apply. -->
     <meta name="text-scale" content="scale" />
-    <meta name="description" content="Play Taikyoku Shogi online on a 36x36 board with 804 pieces. Explore the engine, AI opponents, move analysis and a WebAssembly build — no server required." />
+    <meta name="description" content="Taikyoku Shogi Tei is a free engine and web GUI to play Taikyoku Shogi online: the 36x36 board with 804 pieces, AI opponents, move analysis and a serverless WebAssembly build." />
     <meta name="author" content="El-Gabo-45" />
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
     <meta name="theme-color" content="#1a1a2e" />
@@ -15,37 +15,65 @@
     <!-- Social previews: machine-readable metadata, zero visual impact on the UI. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Taikyoku Shogi Engine Web GUI" />
-    <meta property="og:title" content="Taikyoku Shogi — Engine Web GUI" />
-    <meta property="og:description" content="Play the largest shogi variant online: 36x36 board, 804 pieces, AI opponents, analysis and a serverless WebAssembly build." />
+    <meta property="og:title" content="Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine" />
+    <meta property="og:description" content="Taikyoku Shogi Tei: play Taikyoku Shogi online on a 36x36 board with 804 pieces, AI opponents, analysis and a serverless WebAssembly build." />
     <meta property="og:url" content="https://el-gabo-45.github.io/taikyokushogiTei/" />
     <meta property="og:image" content="https://el-gabo-45.github.io/taikyokushogiTei/social-preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Taikyoku Shogi — Engine Web GUI" />
-    <meta name="twitter:description" content="36x36 board, 804 pieces, AI opponents, analysis and a serverless WebAssembly build." />
+    <meta name="twitter:title" content="Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine" />
+    <meta name="twitter:description" content="Play Taikyoku Shogi online: 36x36 board, 804 pieces, AI opponents, analysis and a serverless WebAssembly build." />
     <meta name="twitter:image" content="https://el-gabo-45.github.io/taikyokushogiTei/social-preview.png" />
 
-    <!-- SoftwareApplication structured data helps search engines understand the
-         project without rendering a single extra pixel. No fake ratings. -->
+    <!-- Entity + SoftwareApplication structured data: brand ("Taikyoku Shogi
+         Tei") and generic terms ("Taikyoku Shogi online", 36x36 shogi engine)
+         are machine-readable without rendering a single extra pixel.
+         No fake ratings or keyword stuffing. -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "Taikyoku Shogi Engine Web GUI",
-        "applicationCategory": "GameApplication",
-        "operatingSystem": "Any modern web browser",
-        "url": "https://el-gabo-45.github.io/taikyokushogiTei/",
-        "codeRepository": "https://github.com/El-Gabo-45/taikyokushogiTei",
-        "description": "Web interface for a Taikyoku Shogi engine: 36x36 board, 804 pieces, AI opponents and move analysis, with a WebAssembly build that needs no server.",
-        "softwareVersion": "3.1.3",
-        "author": {
-          "@type": "Person",
-          "name": "El-Gabo-45",
-          "url": "https://github.com/El-Gabo-45"
-        },
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://el-gabo-45.github.io/taikyokushogiTei/#website",
+            "url": "https://el-gabo-45.github.io/taikyokushogiTei/",
+            "name": "Taikyoku Shogi Tei",
+            "alternateName": "Taikyoku Shogi online",
+            "inLanguage": "en",
+            "publisher": { "@id": "https://github.com/El-Gabo-45#person" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://el-gabo-45.github.io/taikyokushogiTei/#app",
+            "name": "Taikyoku Shogi Tei",
+            "alternateName": ["Taikyoku Shogi Engine Web GUI", "Taikyoku Shogi online", "36x36 shogi engine"],
+            "applicationCategory": "GameApplication",
+            "genre": "Board game",
+            "operatingSystem": "Any modern web browser",
+            "url": "https://el-gabo-45.github.io/taikyokushogiTei/",
+            "codeRepository": "https://github.com/El-Gabo-45/taikyokushogiTei",
+            "sameAs": [
+              "https://github.com/El-Gabo-45/taikyokushogiTei",
+              "https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs"
+            ],
+            "description": "Free web GUI and engine to play Taikyoku Shogi online: 36x36 board, 804 pieces, AI opponents and move analysis, with a WebAssembly build that needs no server.",
+            "keywords": "Taikyoku Shogi, Taikyoku Shogi Tei, 36x36 shogi, 804 pieces, shogi engine, WebAssembly",
+            "softwareVersion": "3.1.3",
+            "isAccessibleForFree": true,
+            "isPartOf": { "@id": "https://el-gabo-45.github.io/taikyokushogiTei/#website" },
+            "author": { "@id": "https://github.com/El-Gabo-45#person" },
+            "publisher": { "@id": "https://github.com/El-Gabo-45#person" },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://github.com/El-Gabo-45#person",
+            "name": "El-Gabo-45",
+            "url": "https://github.com/El-Gabo-45"
+          }
+        ]
       }
     </script>
-    <title>Taikyoku Shogi — Engine Web GUI</title>
+    <title>Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine</title>
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -55,7 +83,7 @@
 
     <div class="app">
       <header class="header" aria-label="Game controls">
-        <h1 id="page-title">Taikyoku Shogi <small>36×36 · 804 pieces</small> <span id="engine-mode" class="hint" hidden></span></h1>
+        <h1 id="page-title">Taikyoku Shogi Tei <small>36×36 · 804 pieces</small> <span id="engine-mode" class="hint" hidden></span></h1>
         <div class="toolbar" role="toolbar" aria-label="Game controls" aria-controls="board-canvas">
           <div role="group" aria-label="Game mode">
             <label for="mode-select">Mode</label>
@@ -82,6 +110,15 @@
               <option value="1">D1</option>
               <option value="2" selected>D2</option>
               <option value="3">D3</option>
+              <option value="4">D4</option>
+              <option value="5">D5</option>
+              <option value="6">D6</option>
+              <option value="7">D7</option>
+              <option value="8">D8</option>
+              <option value="9">D9</option>
+              <option value="10">D10</option>
+              <option value="11">D11</option>
+              <option value="12">D12</option>
             </select>
           </div>
           <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
@@ -301,7 +338,7 @@
               <summary>Analysis settings</summary>
               <div class="engine-tool-row">
                 <label for="analysis-depth">Depth</label>
-                <input id="analysis-depth" type="number" min="1" max="8" value="4" />
+                <input id="analysis-depth" type="number" min="1" max="12" value="4" />
                 <label for="analysis-lines">Lines</label>
                 <input id="analysis-lines" type="number" min="1" max="5" value="3" />
               </div>
@@ -341,7 +378,7 @@
                 <option value="random">Random</option>
               </select>
               <label for="black-depth">Depth</label>
-              <input id="black-depth" type="number" min="0" max="8" value="2" />
+              <input id="black-depth" type="number" min="0" max="12" value="2" />
             </div>
             <div class="engine-tool-row">
               <label for="white-controller">White</label>
@@ -351,7 +388,7 @@
                 <option value="random">Random</option>
               </select>
               <label for="white-depth">Depth</label>
-              <input id="white-depth" type="number" min="0" max="8" value="2" />
+              <input id="white-depth" type="number" min="0" max="12" value="2" />
             </div>
             <p class="hint">Two computer players need the Auto toggle to start a game.</p>
           </fieldset>
@@ -366,7 +403,7 @@
             </div>
             <div class="engine-tool-row">
               <label for="analyze-depth">Analyze depth</label>
-              <input id="analyze-depth" type="number" min="1" max="8" value="2" />
+              <input id="analyze-depth" type="number" min="1" max="12" value="2" />
               <button type="button" id="btn-analyze-depth">Analyze</button>
             </div>
             <div class="engine-tool-row" id="wasm-net-row" hidden>
@@ -384,10 +421,11 @@
             <summary>About this project</summary>
             <div class="about-body">
               <p>
-                Taikyoku Shogi is the largest known shogi variant: a 36×36 board,
-                804 pieces and 301 piece types (209 initial, 92 promoted). Captured
-                pieces are removed permanently — no drops — and the goal is to capture
-                both royal pieces. There is no check or checkmate.
+                Taikyoku Shogi Tei is a free engine for playing Taikyoku Shogi online,
+                the largest known shogi variant: a 36×36 board, 804 pieces and 301
+                piece types (209 initial, 92 promoted). Captured pieces are removed
+                permanently — no drops — and the goal is to capture both royal pieces.
+                There is no check or checkmate.
               </p>
               <p>
                 This project implements the rules and a Rust engine with principal
@@ -447,7 +485,7 @@
       </main>
 
       <footer class="site-footer">
-        <span>Taikyoku Shogi · v3.1.2</span>
+        <span>Taikyoku Shogi Tei · v3.1.3</span>
         <span aria-hidden="true">·</span>
         <a href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
         <span aria-hidden="true">·</span>

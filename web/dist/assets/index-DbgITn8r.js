@@ -6288,7 +6288,7 @@ var GameState = class {
 				this.settings.controllers = [saved.controllers[0], saved.controllers[1]];
 				this.settings.useControllers = true;
 			}
-			if (Array.isArray(saved.controllerDepth) && saved.controllerDepth.length === 2) this.settings.controllerDepth = [Math.max(0, Math.min(8, Number(saved.controllerDepth[0]) || 0)), Math.max(0, Math.min(8, Number(saved.controllerDepth[1]) || 0))];
+			if (Array.isArray(saved.controllerDepth) && saved.controllerDepth.length === 2) this.settings.controllerDepth = [Math.max(0, Math.min(12, Number(saved.controllerDepth[0]) || 0)), Math.max(0, Math.min(12, Number(saved.controllerDepth[1]) || 0))];
 		} catch {}
 	}
 	savePrefs() {
@@ -6627,7 +6627,7 @@ var GameState = class {
 	}
 	/** Set one side's AI search depth from the Players panel. */
 	setControllerDepth(color, depth) {
-		this.settings.controllerDepth[color] = Math.max(0, Math.min(8, depth || 0));
+		this.settings.controllerDepth[color] = Math.max(0, Math.min(12, depth || 0));
 		this.savePrefs();
 		this.notify();
 	}
@@ -6877,7 +6877,8 @@ var GameState = class {
 		this.runAnalysisLoop(this.analysisEpoch);
 	}
 	setAnalysisSetting(key, value) {
-		this.analysisSettings[key] = value;
+		if (key === "depth") this.analysisSettings.depth = Math.max(1, Math.min(12, Number(value) || 1));
+		else this.analysisSettings[key] = value;
 		this.notify();
 	}
 	async runAnalysisLoop(epoch) {
@@ -9060,7 +9061,7 @@ $("btn-perft").addEventListener("click", async () => {
 	}
 });
 $("btn-analyze-depth").addEventListener("click", async () => {
-	const depth = Number($("analyze-depth").value) || 2;
+	const depth = Math.min(12, Number($("analyze-depth").value) || 2);
 	toolOutput("Analyzing…");
 	try {
 		const result = await analyze(depth);
@@ -9075,7 +9076,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-CTl1vHF_.js");
+			const { wasmLoadNetwork } = await import("./wasm-BFxgyO0P.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -9212,7 +9213,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-CTl1vHF_.js");
+			const { createWasmBackend } = await import("./wasm-BFxgyO0P.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
@@ -9235,3 +9236,4 @@ bootstrap().catch((err) => {
 	if (status) status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — neither the Rust server nor the WASM engine could start.`;
 	console.error("Failed to initialize game:", err);
 });
+export { ApiError as t };

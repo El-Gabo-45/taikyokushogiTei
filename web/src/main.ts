@@ -31,7 +31,7 @@ import {
 } from './game/export';
 import { Controller } from './ui/controller';
 import { bindScoreChartScrub, updatePanels } from './ui/panel';
-import { fitZoom, MAX_ZOOM, MIN_ZOOM } from './game/view';
+import { fitZoom, MAX_AI_DEPTH, MAX_ZOOM, MIN_ZOOM } from './game/view';
 import { themeTemplate, type Theme } from './game/themes';
 import { describeSearch, telemetrySeries } from './ui/telemetry';
 
@@ -656,7 +656,7 @@ $('btn-perft').addEventListener('click', async () => {
 });
 
 $('btn-analyze-depth').addEventListener('click', async () => {
-  const depth = Number($<HTMLInputElement>('analyze-depth').value) || 2;
+  const depth = Math.min(MAX_AI_DEPTH, Number($<HTMLInputElement>('analyze-depth').value) || 2);
   toolOutput('Analyzing…');
   try {
     const result = await runAnalysis(depth);

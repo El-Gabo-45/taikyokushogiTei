@@ -763,7 +763,7 @@ async fn search_reports_clamped_depth() {
     let (_, app) = game();
     let (status, body) = post(&app, "/api/search", json!({"depth": 999, "time_limit": 1})).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["depth"], 8);
+    assert_eq!(body["depth"], 12);
 }
 
 // ============================================================

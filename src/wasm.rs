@@ -110,6 +110,16 @@ pub struct WasmEngine {
     future: Vec<Snapshot>,
 }
 
+/// Same snake_case strings the HTTP API uses, so exports and the game-over
+/// banner read identically in both backends.
+fn result_str(result: crate::GameResult) -> &'static str {
+    match result {
+        crate::GameResult::BlackWins => "black_wins",
+        crate::GameResult::WhiteWins => "white_wins",
+        crate::GameResult::Draw => "draw",
+    }
+}
+
 fn move_json(m: &crate::Move) -> MoveJson {
     let from = m.from();
     let to = m.to();
@@ -131,7 +141,7 @@ impl WasmEngine {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WasmEngine {
         console_error_panic_hook::set_once();
-        let score = Board::initial().evaluate();
+        let score = Board::initial().material_score();
         WasmEngine {
             board: Board::initial(),
             version: 0,
@@ -163,13 +173,13 @@ impl WasmEngine {
             move_number: self.board.move_number(),
             black_pieces: self.board.piece_count(Color::Black),
             white_pieces: self.board.piece_count(Color::White),
-            game_result: self.board.game_result().map(|r| format!("{r:?}")),
+            game_result: self.board.game_result().map(|r| result_str(r).to_owned()),
             version: self.version,
             tsfen: self.board.to_tsfen(),
             eval_score: self.board.evaluate(),
             material_score: self.board.material_score(),
             no_progress_plies: self.board.no_progress_plies(),
-            mode: "wasm".to_owned(),
+            mode: "human_vs_ai".to_owned(),
             move_log: self.move_log.clone(),
             score_history: self.score_history.clone(),
             game_over: self.board.game_result().is_some(),
@@ -209,7 +219,7 @@ impl WasmEngine {
         self.board = board;
         self.version += 1;
         self.move_log.clear();
-        self.score_history = vec![self.board.evaluate()];
+        self.score_history = vec![self.board.material_score()];
         self.past.clear();
         self.future.clear();
         Ok(())
@@ -220,7 +230,7 @@ impl WasmEngine {
         self.board = Board::initial();
         self.version += 1;
         self.move_log.clear();
-        self.score_history = vec![self.board.evaluate()];
+        self.score_history = vec![self.board.material_score()];
         self.past.clear();
         self.future.clear();
     }
@@ -249,15 +259,23 @@ impl WasmEngine {
     ) -> Result<String, JsValue> {
         let snapshot = self.snapshot();
         let side_before = self.board.side_to_move() as u8;
+        let piece = self
+            .board
+            .get(fr, fc)
+            .map(|p| p.abbrev().to_owned())
+            .unwrap_or_default();
         match self.board.apply_by_coord(fr, fc, tr, tc, promotion, mid_sq) {
             Ok(()) => {
                 self.past.push(snapshot);
+                // Identical to the server's `record_move` line format.
                 self.move_log.push(format!(
-                    "{}: {} ({fr},{fc})-({tr},{tc})",
+                    "{}. {}: {} ({fr},{fc})-({tr},{tc}){}",
+                    self.move_log.len() + 1,
                     if side_before == 0 { "Black" } else { "White" },
-                    "move"
+                    piece,
+                    if promotion { "+" } else { "" }
                 ));
-                self.score_history.push(self.board.evaluate());
+                self.score_history.push(self.board.material_score());
                 self.version += 1;
                 self.future.clear();
                 let result = MoveResultJson {
@@ -388,7 +406,8 @@ impl WasmEngine {
         let net =
             crate::Network::from_bytes(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
         self.board.set_network(Some(std::sync::Arc::new(net)));
-        self.score_history.push(self.board.evaluate());
+        // The HTTP backend does not append a history point when a network is
+        // attached; keep the material chart identical in both modes.
         Ok(())
     }
 
@@ -410,27 +429,52 @@ impl WasmEngine {
     /// Search the current position; returns an `/api/search`-shaped JSON string.
     /// The board is not modified.
     pub fn search(&mut self, depth: u32, time_ms: u32) -> String {
+        // Same clamp and same reported depth as /api/search, so telemetry is
+        // identical whether the UI runs against the server or this module.
+        let depth = depth.min(12);
         let mut pv = Vec::new();
-        let result = self
-            .board
-            .search_with_callback(depth.min(8), u64::from(time_ms), |info| {
-                if let Some(m) = info.best_move {
-                    pv.push(move_json(&m));
-                }
-            });
-        let root_moves = crate::root_candidates(5)
-            .into_iter()
-            .map(|(m, score)| RootMoveJson {
-                mv: move_json(&m),
-                score,
-            })
-            .collect();
+        let (best, score, nodes, elapsed_ms, root_moves) = if depth == 0 {
+            // The server treats depth 0 as the random controller and returns
+            // empty root candidates; mirror it here instead of running a
+            // zero-depth alphabeta search.
+            // std::time::Instant is unavailable on wasm32-unknown-unknown;
+            // the random controller is instantaneous, so report 0 ms.
+            (
+                self.board.random_move(),
+                0,
+                0,
+                0,
+                Vec::new(),
+            )
+        } else {
+            let result = self
+                .board
+                .search_with_callback(depth, u64::from(time_ms), |info| {
+                    if let Some(m) = info.best_move {
+                        pv.push(move_json(&m));
+                    }
+                });
+            let roots = crate::root_candidates(5)
+                .into_iter()
+                .map(|(m, score)| RootMoveJson {
+                    mv: move_json(&m),
+                    score,
+                })
+                .collect();
+            (
+                result.best_move,
+                result.score,
+                result.nodes,
+                result.time_ms,
+                roots,
+            )
+        };
         let response = SearchJson {
-            ok: result.best_move.is_some(),
-            best_move: result.best_move.as_ref().map(move_json),
-            score: result.score,
-            nodes: result.nodes,
-            time_ms: result.time_ms,
+            ok: best.is_some(),
+            best_move: best.as_ref().map(move_json),
+            score,
+            nodes,
+            time_ms: elapsed_ms,
             depth,
             hashfull: crate::hashfull(),
             pv,
@@ -438,6 +482,20 @@ impl WasmEngine {
             tsfen: self.board.to_tsfen(),
         };
         serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_owned())
+    }
+}
+
+#[wasm_bindgen]
+impl WasmEngine {
+    /// Engine metadata that the HTTP `/api/engine-info` endpoint also exposes.
+    #[wasm_bindgen(js_name = engineVersion)]
+    pub fn engine_version(&self) -> String {
+        crate::VERSION.to_owned()
+    }
+
+    #[wasm_bindgen(js_name = hashMb)]
+    pub fn hash_mb(&self) -> usize {
+        crate::hash_mb()
     }
 }
 

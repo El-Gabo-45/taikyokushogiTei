@@ -22,7 +22,7 @@ import type {
   Square,
 } from '../types/board';
 import * as api from '../api/client';
-import { clampZoom, DEFAULT_ZOOM, opponent } from './view';
+import { clampZoom, DEFAULT_ZOOM, MAX_AI_DEPTH, opponent } from './view';
 import {
   BUILTIN_THEMES,
   isThemeId,
@@ -231,8 +231,8 @@ export class GameState {
       }
       if (Array.isArray(saved.controllerDepth) && saved.controllerDepth.length === 2) {
         this.settings.controllerDepth = [
-          Math.max(0, Math.min(8, Number(saved.controllerDepth[0]) || 0)),
-          Math.max(0, Math.min(8, Number(saved.controllerDepth[1]) || 0)),
+          Math.max(0, Math.min(MAX_AI_DEPTH, Number(saved.controllerDepth[0]) || 0)),
+          Math.max(0, Math.min(MAX_AI_DEPTH, Number(saved.controllerDepth[1]) || 0)),
         ];
       }
     } catch {
@@ -636,7 +636,7 @@ export class GameState {
 
   /** Set one side's AI search depth from the Players panel. */
   setControllerDepth(color: 0 | 1, depth: number): void {
-    this.settings.controllerDepth[color] = Math.max(0, Math.min(8, depth || 0));
+    this.settings.controllerDepth[color] = Math.max(0, Math.min(MAX_AI_DEPTH, depth || 0));
     this.savePrefs();
     this.notify();
   }
@@ -940,7 +940,11 @@ export class GameState {
     key: K,
     value: GameState['analysisSettings'][K],
   ): void {
-    this.analysisSettings[key] = value;
+    if (key === 'depth') {
+      this.analysisSettings.depth = Math.max(1, Math.min(MAX_AI_DEPTH, Number(value) || 1));
+    } else {
+      this.analysisSettings[key] = value;
+    }
     this.notify();
   }
 

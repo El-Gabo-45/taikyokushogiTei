@@ -575,6 +575,18 @@ describe('GameState display preferences and keyboard cursor', () => {
     expect(state.activeTheme.pieceStyle).toBe('classic');
   });
 
+  it('accepts depths up to 12 for both sides and analysis', () => {
+    const state = freshState();
+    state.setController(0, 'ai');
+    state.setControllerDepth(1, 12);
+    state.setControllerDepth(0, 99);
+    expect(state.settings.controllerDepth).toEqual([12, 12]);
+    state.setAnalysisSetting('depth', 12);
+    expect(state.analysisSettings.depth).toBe(12);
+    state.setAnalysisSetting('depth', 99);
+    expect(state.analysisSettings.depth).toBe(12);
+  });
+
   it('toggles drag-to-move without breaking click input', () => {
     const state = freshState();
     expect(state.settings.dragMove).toBe(true);

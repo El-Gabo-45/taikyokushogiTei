@@ -97,7 +97,7 @@ const BOARD: usize = crate::BOARD_SIZE;
 
 /// Clamp client-controlled search limits: unbounded depth/time on a 36×36
 /// board with 500+ legal moves is a trivial local `DoS`.
-const MAX_DEPTH: u32 = 8;
+const MAX_DEPTH: u32 = 12;
 const MAX_TIME_MS: u64 = 120_000;
 const DEFAULT_TIME_MS: u64 = 30_000;
 /// Random move marker (mirrors the CLI): depth 0 = pick uniformly at random.

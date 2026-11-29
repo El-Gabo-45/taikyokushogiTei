@@ -11,6 +11,9 @@ export const MIN_ZOOM = 0.3;
 export const MAX_ZOOM = 1.8;
 export const DEFAULT_ZOOM = 1;
 
+/** Maximum search depth offered by the UI and accepted by both backends. */
+export const MAX_AI_DEPTH = 12;
+
 /** Canvas size for a zoom factor. Mirrors renderer.layoutFor (kept here so
  *  the view helpers stay free of canvas/DOM imports). */
 export function layoutWidth(zoom: number): number {

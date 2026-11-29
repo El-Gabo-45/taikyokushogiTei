@@ -77,8 +77,16 @@ board to the viewport; disabling drag restores native touch panning on a zoomed
 board.
 
 The document head carries semantic metadata only — canonical URL, author,
-robots, Open Graph/Twitter cards, `SoftwareApplication` JSON-LD, `robots.txt`
-and `sitemap.xml` — so search engines and social previews get complete
-information without adding anything to the rendered UI.
+robots, Open Graph/Twitter cards, `WebSite` + `SoftwareApplication` JSON-LD
+(`alternateName`, `sameAs`, `keywords`, author/publisher), `robots.txt` and
+`sitemap.xml` — so search engines and social previews get complete information
+without adding anything to the rendered UI. The visible `<h1>` and `<title>`
+carry both the brand *Taikyoku Shogi Tei* and the generic topic.
+
+Search depths accept up to 12 everywhere (quick mode, per-side players,
+analysis and one-shot Analyze). Both backends clamp to the same limit and
+report the clamped value; the WASM backend uses the same generated piece
+database, move-log format and score-history perspective as the HTTP server.
+`make pages` rebuilds `wasm-pkg`, the frontend and `dist/wasm` together.
 
 Note: the compiled `web/dist/` is committed to the repository (see `web/.gitignore`) so the Rust server can serve it without a Node.js toolchain. If the directory is missing or stale, run `npm run build`; the CI workflow rebuilds it automatically.
