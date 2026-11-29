@@ -60,6 +60,7 @@
           <button type="button" id="btn-coords" aria-pressed="true" aria-label="Show board coordinates">Coords</button>
           <button type="button" id="btn-theme" aria-label="Cycle colour theme: auto, dark, light">Theme</button>
           <button type="button" id="btn-help" aria-label="Open keyboard shortcuts and help">Help</button>
+          <a id="repo-link" class="repo-link" href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer" aria-label="View source on GitHub">GitHub ↗</a>
           <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
           <span class="zoom">
             <label for="zoom-range">Zoom</label>
@@ -280,6 +281,34 @@
             <output id="engine-tool-output" aria-live="polite">Ready.</output>
           </details>
 
+          <details class="panel about-panel">
+            <summary>About this project</summary>
+            <div class="about-body">
+              <p>
+                Taikyoku Shogi is the largest known shogi variant: a 36×36 board,
+                804 pieces and 301 piece types (209 initial, 92 promoted). Captured
+                pieces are removed permanently — no drops — and the goal is to capture
+                both royal pieces. There is no check or checkmate.
+              </p>
+              <p>
+                This project implements the rules and a Rust engine with principal
+                variation search, quiescence, transposition tables, NNUE evaluation,
+                multi-threaded search, USI and ATSI v0 adapters, and a WebAssembly
+                build that runs the same interface with no server.
+              </p>
+              <ul>
+                <li>36×36 board · 804 pieces · 301 piece types</li>
+                <li>AI opponents, analysis panel and perft verification</li>
+                <li>NNUE training, GPU backend and WebAssembly build</li>
+              </ul>
+              <p class="hint">
+                <a href="https://github.com/El-Gabo-45/taikyokushogiTei#readme" target="_blank" rel="noopener noreferrer">README</a> ·
+                <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a> ·
+                <a href="https://github.com/El-Gabo-45/taikyokushogiTei/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+              </p>
+            </div>
+          </details>
+
           <!-- Developer tools panel — access to the project's investigation tools -->
           <section class="panel dev-tools" aria-label="Developer tools" hidden>
             <h3>
@@ -318,50 +347,12 @@
         </aside>
       </main>
 
-      <section class="about" aria-labelledby="about-title">
-        <h2 id="about-title">About this Taikyoku Shogi engine</h2>
-        <p>
-          Taikyoku Shogi is the largest known shogi variant: a <strong>36×36 board</strong>
-          with <strong>804 pieces</strong> and 301 distinct piece types (209 in the initial
-          setup, 92 promoted forms). Unlike standard shogi, captured pieces are removed
-          permanently — there are no drops — and the goal is to capture both royal pieces
-          (King and Crown Prince). There is no check or checkmate.
-        </p>
-        <p>
-          This project implements the rules, a full Rust engine with principal variation
-          search, quiescence, transposition tables, NNUE evaluation and multi-threaded
-          search, plus a browser interface. You can play against the AI, analyse positions
-          with arrows and a search tree, review moves with undo/forward, and save games in
-          your browser. The same interface runs against the HTTP server or, on GitHub Pages,
-          entirely in <strong>WebAssembly</strong> with no backend.
-        </p>
-        <ul>
-          <li>36×36 board, 804 pieces, 301 piece types</li>
-          <li>AI opponents, analysis panel and perft verification</li>
-          <li>USI and ATSI v0 protocol adapters</li>
-          <li>NNUE training, GPU backend and WebAssembly build</li>
-          <li>Open source under GPL-3.0-or-later</li>
-        </ul>
-        <p class="hint">
-          More details in the
-          <a href="https://github.com/El-Gabo-45/taikyokushogiTei#readme" target="_blank" rel="noopener noreferrer">README</a>,
-          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">documentation</a> and
-          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/releases" target="_blank" rel="noopener noreferrer">releases</a>.
-        </p>
-      </section>
-
-      <footer class="site-footer" aria-label="Project links">
-        <nav aria-label="Project">
-          <ul>
-            <li><strong>Taikyoku Shogi</strong> · v3.1.2</li>
-            <li><a href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer">Source on GitHub</a></li>
-            <li><a href="https://github.com/El-Gabo-45/taikyokushogiTei/releases" target="_blank" rel="noopener noreferrer">Releases</a></li>
-            <li><a href="https://github.com/El-Gabo-45/taikyokushogiTei/issues" target="_blank" rel="noopener noreferrer">Report an issue</a></li>
-            <li><a href="https://github.com/El-Gabo-45/taikyokushogiTei#readme" target="_blank" rel="noopener noreferrer">README</a></li>
-            <li><a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a></li>
-            <li><a href="https://github.com/El-Gabo-45/taikyokushogiTei/actions" target="_blank" rel="noopener noreferrer">CI</a></li>
-          </ul>
-        </nav>
+      <footer class="site-footer">
+        <span>Taikyoku Shogi · v3.1.2</span>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a>
       </footer>
 
       <!-- Native help dialog: the browser handles focus and inert background. -->

@@ -131,47 +131,57 @@
   background: rgba(0, 0, 0, 0.25);
 }
 
-/* Indexable, semantic description of the project (canvas content is opaque
-   to crawlers, so keep a real HTML summary on the page). */
-.about {
-  margin-block-start: 14px;
-  padding: 10px 14px;
+/* Header repo link: same shape as the toolbar buttons, no extra noise. */
+.repo-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 9px;
+  border-radius: 4px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-panel);
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text);
-}
-.about h2 { margin: 0 0 6px; font-size: 14px; }
-.about p { margin: 0 0 6px; max-inline-size: 78ch; }
-.about ul { margin: 0 0 6px; padding-inline-start: 20px; }
-.about a { color: var(--accent-2); }
-
-/* Project footer: discoverability links, one semantic landmark. */
-.site-footer {
-  margin-block-start: 12px;
-  padding: 8px 4px 0;
-  border-block-start: 1px solid var(--border);
+  background: var(--button-bg);
+  color: var(--button-fg);
   font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.repo-link:hover,
+.repo-link:focus-visible {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+
+/* About text stays in the DOM for crawlers but is collapsed by default. */
+.about-panel summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-2);
+  padding-block: 2px;
+}
+.about-body {
+  font-size: 10px;
+  line-height: 1.45;
   color: var(--muted);
 }
-.site-footer ul {
+.about-body p { margin: 5px 0 0; }
+.about-body ul { margin: 5px 0 0; padding-inline-start: 18px; }
+.about-body a { color: var(--accent-2); }
+
+/* One compact line, no extra blocks. */
+.site-footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
+  gap: 6px;
+  margin-block-start: 6px;
+  padding-block-start: 5px;
+  border-block-start: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--muted);
 }
-.site-footer a {
-  color: var(--accent-2);
-  text-decoration: none;
-}
+.site-footer a { color: var(--accent-2); text-decoration: none; }
 .site-footer a:hover,
-.site-footer a:focus-visible {
-  text-decoration: underline;
-}
+.site-footer a:focus-visible { text-decoration: underline; }
 
 /* Game library + search tree */
 .games-panel search { display: flex; align-items: center; gap: 6px; margin-block: 4px; }
