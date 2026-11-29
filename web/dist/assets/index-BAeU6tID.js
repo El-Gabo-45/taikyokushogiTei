@@ -7778,6 +7778,11 @@ var Controller = class {
 		this.canvas.addEventListener("keydown", (e) => this.onKeyDown(e));
 		window.addEventListener("resize", () => this.scheduleDraw());
 	}
+	/** Movement threshold before a press becomes a drag. Larger on touch
+	*  screens where a fingertip is less precise than a mouse pointer. */
+	dragThreshold() {
+		return window.matchMedia("(pointer: coarse)").matches ? 8 : 4;
+	}
 	onPointerDown(e) {
 		if (!this.state.settings.dragMove || e.button !== 0 || this.state.promotionChoice) return;
 		const board = this.state.board;
@@ -7799,7 +7804,7 @@ var Controller = class {
 		if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
 		const origin = this.dragOrigin;
 		if (!origin) return;
-		if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 4) {
+		if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > this.dragThreshold()) {
 			this.dragActive = true;
 			const [r, c] = this.dragFrom;
 			this.state.select(r, c);
@@ -8628,7 +8633,10 @@ function syncModeControls() {
 function fitBoard() {
 	const wrap = document.querySelector(".board-wrap");
 	const sidebar = document.querySelector(".sidebar");
-	const available = window.matchMedia("(max-width: 900px)").matches ? Math.min(window.innerWidth - 24, wrap?.clientWidth ?? Infinity) : Math.min(window.innerWidth - (sidebar?.offsetWidth ?? 310) - 40, wrap?.clientWidth ?? Infinity);
+	const narrow = window.matchMedia("(max-width: 900px)").matches;
+	const availW = narrow ? Math.min(window.innerWidth - 24, wrap?.clientWidth ?? Infinity) : Math.min(window.innerWidth - (sidebar?.offsetWidth ?? 310) - 40, wrap?.clientWidth ?? Infinity);
+	const availH = narrow ? window.innerHeight - 120 : window.innerHeight - 40;
+	const available = Math.min(availW, availH);
 	state.setZoom(fitZoom(Math.max(280, available)));
 	const zoom = $("zoom-range");
 	zoom.value = String(Math.round(state.settings.zoom * 100));
@@ -9073,7 +9081,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-CQYTq_gp.js");
+			const { wasmLoadNetwork } = await import("./wasm-DVpLYSae.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -9210,7 +9218,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-CQYTq_gp.js");
+			const { createWasmBackend } = await import("./wasm-DVpLYSae.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
@@ -9224,6 +9232,16 @@ async function bootstrap() {
 	} else setApiBackend(null);
 	syncControlsFromSettings();
 	if (window.matchMedia("(max-width: 900px)").matches) fitBoard();
+	let fitThrottle = 0;
+	const refit = () => {
+		if (!window.matchMedia("(max-width: 900px)").matches) return;
+		const now = Date.now();
+		if (now - fitThrottle < 150) return;
+		fitThrottle = now;
+		fitBoard();
+	};
+	window.addEventListener("resize", refit, { passive: true });
+	window.addEventListener("orientationchange", refit);
 	syncAppearance();
 	await state.init();
 	if (useWasm) state.announce("WebAssembly mode — no server required", "success");

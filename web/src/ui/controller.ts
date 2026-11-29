@@ -101,6 +101,12 @@ export class Controller {
   // Drag to move (pointer events: mouse, pen and touch)
   // ---------------------------------------------------------------
 
+  /** Movement threshold before a press becomes a drag. Larger on touch
+   *  screens where a fingertip is less precise than a mouse pointer. */
+  private dragThreshold(): number {
+    return window.matchMedia('(pointer: coarse)').matches ? 8 : 4;
+  }
+
   private onPointerDown(e: PointerEvent): void {
     if (!this.state.settings.dragMove || e.button !== 0 || this.state.promotionChoice) return;
     const board = this.state.board;
@@ -121,7 +127,7 @@ export class Controller {
     if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
     const origin = this.dragOrigin;
     if (!origin) return;
-    if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 4) {
+    if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > this.dragThreshold()) {
       this.dragActive = true;
       const [r, c] = this.dragFrom;
       void this.state.select(r, c);

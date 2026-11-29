@@ -13,6 +13,21 @@ No CSS or JavaScript is needed to create a theme. Import one in the sidebar's
 **Appearance → Load / share a theme** panel (paste the JSON or choose a
 `.json` file), or use **Copy template** there to get a starting point.
 
+## How to create a theme (step by step)
+
+1. Open the web GUI and go to the **Appearance** panel in the sidebar.
+2. Pick a built-in theme close to what you want with the **Theme** selector in
+   the top toolbar, or choose **Auto** to start from scratch.
+3. Open **Appearance → Colours** and change any colour using the colour pickers.
+   Each edit automatically creates a custom theme named `<built-in> (custom)`
+   with id `custom-<built-in>`, so built-ins are never overwritten.
+4. Optionally change **Board** style (Classic / Plain / Contrast) or **Pieces**
+   style (Wooden / Flat / Outline) from the dropdowns.
+5. When you are happy, click **Download JSON** or **Copy JSON** to save or
+   share your theme. The file round-trips exactly through **Load theme**.
+6. To load a theme someone sent you, paste the JSON into **Load / share a theme**
+   or choose a `.json` file, then click **Load theme**.
+
 ## Top-level fields
 
 | Field | Type | Required | Notes |

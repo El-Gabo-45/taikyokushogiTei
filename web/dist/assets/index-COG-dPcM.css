@@ -369,13 +369,11 @@ header.header h1 small {
 }
 
 /* Dragging pieces needs the gesture before the browser starts panning.
-   When drag is off, native panning still works on a zoomed-in board.
-   On touch screens we never block native scroll: the user toggles drag
-   explicitly with the Drag button. */
-@media (pointer: fine) {
-  #board-canvas[data-drag='true'] {
-    touch-action: none;
-  }
+   When drag is enabled, the canvas must consume all pointer gestures so the
+   drag works on touch screens too. When drag is off, native panning still
+   works on a zoomed-in board. */
+#board-canvas[data-drag='true'] {
+  touch-action: none;
 }
 
 /* Annotation layer sits exactly over the base board and never eats clicks. */

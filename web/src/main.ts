@@ -142,12 +142,18 @@ function fitBoard(): void {
   const wrap = document.querySelector<HTMLElement>('.board-wrap');
   const sidebar = document.querySelector<HTMLElement>('.sidebar');
   const narrow = window.matchMedia('(max-width: 900px)').matches;
-  const available = narrow
+  // On phones the virtual keyboard and browser chrome eat vertical space,
+  // so constrain by both width and height so the whole board fits on screen.
+  const availW = narrow
     ? Math.min(window.innerWidth - 24, wrap?.clientWidth ?? Infinity)
     : Math.min(
         window.innerWidth - (sidebar?.offsetWidth ?? 310) - 40,
         wrap?.clientWidth ?? Infinity,
       );
+  const availH = narrow
+    ? window.innerHeight - 120
+    : window.innerHeight - 40;
+  const available = Math.min(availW, availH);
   state.setZoom(fitZoom(Math.max(280, available)));
   const zoom = $<HTMLInputElement>('zoom-range');
   zoom.value = String(Math.round(state.settings.zoom * 100));
@@ -846,6 +852,20 @@ async function bootstrap(): Promise<void> {
   // Give phones the whole board without horizontal panning by default; the
   // zoom slider and Fit button are still available afterwards.
   if (window.matchMedia('(max-width: 900px)').matches) fitBoard();
+
+  // Re-fit when the viewport changes (phone rotation, keyboard show/hide,
+  // desktop resize) so the board always fills the available space.
+  let fitThrottle = 0;
+  const refit = () => {
+    if (!window.matchMedia('(max-width: 900px)').matches) return;
+    const now = Date.now();
+    if (now - fitThrottle < 150) return;
+    fitThrottle = now;
+    fitBoard();
+  };
+  window.addEventListener('resize', refit, { passive: true });
+  window.addEventListener('orientationchange', refit);
+
   syncAppearance();
   await state.init();
   if (useWasm) state.announce('WebAssembly mode — no server required', 'success');
