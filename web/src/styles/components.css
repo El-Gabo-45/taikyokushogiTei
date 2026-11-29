@@ -131,6 +131,23 @@
   background: rgba(0, 0, 0, 0.25);
 }
 
+/* Indexable, semantic description of the project (canvas content is opaque
+   to crawlers, so keep a real HTML summary on the page). */
+.about {
+  margin-block-start: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.about h2 { margin: 0 0 6px; font-size: 14px; }
+.about p { margin: 0 0 6px; max-inline-size: 78ch; }
+.about ul { margin: 0 0 6px; padding-inline-start: 20px; }
+.about a { color: var(--accent-2); }
+
 /* Project footer: discoverability links, one semantic landmark. */
 .site-footer {
   margin-block-start: 12px;

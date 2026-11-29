@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- Opt into OS-level text scaling so accessibility font settings apply. -->
     <meta name="text-scale" content="scale" />
+    <meta name="description" content="Play Taikyoku Shogi online on a 36x36 board with 804 pieces. Explore the engine, AI opponents, move analysis and a WebAssembly build — no server required." />
+    <link rel="canonical" href="https://el-gabo-45.github.io/taikyokushogiTei/" />
     <title>Taikyoku Shogi — Engine Web GUI</title>
-    <script type="module" crossorigin src="./assets/index-Do8GWxhF.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-B5XVlGHV.css">
+    <script type="module" crossorigin src="./assets/index-BzKSMdXh.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-cBv7SLQ6.css">
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -317,6 +319,38 @@
           </section>
         </aside>
       </main>
+
+      <section class="about" aria-labelledby="about-title">
+        <h2 id="about-title">About this Taikyoku Shogi engine</h2>
+        <p>
+          Taikyoku Shogi is the largest known shogi variant: a <strong>36×36 board</strong>
+          with <strong>804 pieces</strong> and 301 distinct piece types (209 in the initial
+          setup, 92 promoted forms). Unlike standard shogi, captured pieces are removed
+          permanently — there are no drops — and the goal is to capture both royal pieces
+          (King and Crown Prince). There is no check or checkmate.
+        </p>
+        <p>
+          This project implements the rules, a full Rust engine with principal variation
+          search, quiescence, transposition tables, NNUE evaluation and multi-threaded
+          search, plus a browser interface. You can play against the AI, analyse positions
+          with arrows and a search tree, review moves with undo/forward, and save games in
+          your browser. The same interface runs against the HTTP server or, on GitHub Pages,
+          entirely in <strong>WebAssembly</strong> with no backend.
+        </p>
+        <ul>
+          <li>36×36 board, 804 pieces, 301 piece types</li>
+          <li>AI opponents, analysis panel and perft verification</li>
+          <li>USI and ATSI v0 protocol adapters</li>
+          <li>NNUE training, GPU backend and WebAssembly build</li>
+          <li>Open source under GPL-3.0-or-later</li>
+        </ul>
+        <p class="hint">
+          More details in the
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei#readme" target="_blank" rel="noopener noreferrer">README</a>,
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">documentation</a> and
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/releases" target="_blank" rel="noopener noreferrer">releases</a>.
+        </p>
+      </section>
 
       <footer class="site-footer" aria-label="Project links">
         <nav aria-label="Project">

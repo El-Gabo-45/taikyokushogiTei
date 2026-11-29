@@ -6,6 +6,8 @@ Developed with AI assistance in some parts of the code and documentation.
 
 ![Interface](docs/screenshots/full-view.png)
 
+> **Play it now:** [https://el-gabo-45.github.io/taikyokushogiTei/](https://el-gabo-45.github.io/taikyokushogiTei/) — the full engine runs in the browser via WebAssembly, no server needed.
+
 - **36 x 36** board (1,296 squares)
 - **804 pieces** (402 per side)
 - **209 initial piece types** with distinct movement patterns
