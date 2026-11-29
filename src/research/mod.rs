@@ -33,8 +33,10 @@
 //! [`crate::MATE_SCORE`].
 
 pub mod ablate;
+#[cfg(feature = "research-db")]
 pub mod critical;
 pub mod multipv;
+#[cfg(feature = "research-db")]
 pub mod pieces;
 pub mod stability;
 pub mod tree;
@@ -205,6 +207,7 @@ pub struct ReplaySummary {
 /// # Errors
 ///
 /// Returns an error describing the failure.
+#[cfg(feature = "research-db")]
 pub fn replay_games<F>(
     db_path: &str,
     net: Option<&Arc<Network>>,
@@ -249,6 +252,7 @@ where
 /// Replay one game, calling `f` per ply. `Ok(plies)` on success, `Err`
 /// describes why the game cannot be replayed.
 /// One recorded move row, straight from the `moves` table.
+#[cfg(feature = "research-db")]
 struct DbMove {
     move_number: i64,
     from: i64,
@@ -258,6 +262,7 @@ struct DbMove {
     side: i64,
 }
 
+#[cfg(feature = "research-db")]
 fn replay_one<F>(
     conn: &rusqlite::Connection,
     game_id: u64,
@@ -331,6 +336,7 @@ where
 /// coordinates (an igui/pass-capture and a normal move to the same square),
 /// the recorded `captured` piece type disambiguates — they capture on
 /// different squares, so usually different piece types.
+#[cfg(feature = "research-db")]
 fn match_legal(board: &mut crate::Board, m: &DbMove) -> Result<crate::Move, String> {
     let legal = board.legal_moves();
     let mut matches: Vec<crate::Move> = legal
@@ -354,6 +360,7 @@ fn match_legal(board: &mut crate::Board, m: &DbMove) -> Result<crate::Move, Stri
 }
 
 /// One-line replay report shared by the database-based tools.
+#[cfg(feature = "research-db")]
 pub(crate) fn print_replay_summary(db_path: &str, summary: &ReplaySummary) {
     println!("db:       {db_path}");
     println!(
@@ -374,7 +381,7 @@ pub(crate) fn print_replay_summary(db_path: &str, summary: &ReplaySummary) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "research-db"))]
 pub(crate) mod testdb {
     //! One tiny self-play database, built once and shared by the replay-based
     //! tests of this module (selfplay games are a few seconds each).
@@ -413,7 +420,7 @@ pub(crate) mod testdb {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "research-db"))]
 // Test-only: panicking is the intended failure mode.
 #[allow(
     clippy::unwrap_used,

@@ -120,7 +120,7 @@ fn print_moments(moments: &mut [Moment], per_game: &BTreeMap<u64, u32>, top: usi
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "research-db"))]
 // Test-only: panicking is the intended failure mode.
 #[allow(
     clippy::unwrap_used,

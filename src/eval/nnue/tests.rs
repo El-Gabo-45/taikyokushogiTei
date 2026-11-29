@@ -174,6 +174,7 @@ fn file_roundtrip_is_exact() {
     assert_eq!(back.to_bytes(), bytes);
 }
 
+#[cfg(feature = "net-zstd")]
 #[test]
 fn zstd_compressed_network_loads_transparently() {
     let n = Network::random(5);
@@ -185,6 +186,7 @@ fn zstd_compressed_network_loads_transparently() {
     assert_eq!(back.to_bytes(), raw);
 }
 
+#[cfg(feature = "net-zstd")]
 #[test]
 fn zstd_compressed_network_file_loads_through_load() {
     let n = Network::random(6);
@@ -203,6 +205,7 @@ fn zstd_compressed_network_file_loads_through_load() {
     assert_eq!(back.to_bytes(), raw);
 }
 
+#[cfg(feature = "net-zstd")]
 #[test]
 fn zstd_loader_rejects_corrupt_frames() {
     let mut bad = ZSTD_MAGIC.to_vec();
@@ -213,6 +216,7 @@ fn zstd_loader_rejects_corrupt_frames() {
     ));
 }
 
+#[cfg(feature = "net-zstd")]
 #[test]
 fn zstd_loader_still_validates_tkn1() {
     let not_a_network =

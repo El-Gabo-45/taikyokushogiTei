@@ -580,8 +580,14 @@ fn main() {
         Some("stability") => {
             taikyokushogi::research::stability::run(rest).unwrap_or_else(|e| die(e));
         }
+        #[cfg(feature = "research-db")]
         Some("critical") => taikyokushogi::research::critical::run(rest).unwrap_or_else(|e| die(e)),
+        #[cfg(not(feature = "research-db"))]
+        Some("critical") => die("critical needs: cargo build --features research-db --bin nnue"),
+        #[cfg(feature = "research-db")]
         Some("pieces") => taikyokushogi::research::pieces::run(rest).unwrap_or_else(|e| die(e)),
+        #[cfg(not(feature = "research-db"))]
+        Some("pieces") => die("pieces needs: cargo build --features research-db --bin nnue"),
         Some("ablate") => taikyokushogi::research::ablate::run(rest).unwrap_or_else(|e| die(e)),
         _ => {
             eprintln!(

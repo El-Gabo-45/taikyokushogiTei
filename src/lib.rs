@@ -115,6 +115,7 @@ pub mod elo;
 #[cfg(feature = "gpu-detect")]
 pub mod gpu;
 pub mod research;
+#[cfg(feature = "research-db")]
 pub mod selfplay;
 #[cfg(feature = "server")]
 pub mod server;
@@ -124,6 +125,10 @@ mod tsfen;
 /// standard USI command set over stdin/stdout so the engine can be loaded by
 /// USI GUIs and test harnesses (bin `taikyokushogi-usi`).
 pub mod usi;
+
+/// WebAssembly bindings for the pure engine core (`wasm` feature only).
+#[cfg(feature = "wasm")]
+pub mod wasm;
 
 /// ATSI v0 front-end for `taikyoku-shogi.github.io/play` (bin
 /// `taikyokushogi-atsi`). It is a thin protocol adapter over the same board

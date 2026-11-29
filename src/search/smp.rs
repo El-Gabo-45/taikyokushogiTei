@@ -337,6 +337,9 @@ mod tests {
         // the full iterative deepening with three workers to completion.
         let mut s = Searcher::new();
         let mut b = crate::Board::initial();
+        #[cfg(target_arch = "wasm32")]
+        let started = web_time::Instant::now();
+        #[cfg(not(target_arch = "wasm32"))]
         let started = std::time::Instant::now();
         let r = b.search_with_threads(&mut s, 2, 0, 3);
         assert!(

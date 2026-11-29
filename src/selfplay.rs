@@ -770,7 +770,7 @@ pub fn run_selfplay(config: Option<SelfPlayConfig>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "research-db"))]
 // Test-only: panicking is the intended failure mode.
 #[allow(
     clippy::unwrap_used,

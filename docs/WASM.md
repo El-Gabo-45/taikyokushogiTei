@@ -1,0 +1,75 @@
+# WebAssembly build (for GitHub Pages)
+
+The engine core can be compiled to `wasm32-unknown-unknown` and run entirely in
+the browser. The native-only pieces are excluded from this build:
+
+- `server` (axum/tokio HTTP server)
+- `research-db` (SQLite-backed research tools)
+- `net-zstd` (zstd-compressed network files)
+
+## One-time setup
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack --locked
+```
+
+## Build
+
+```sh
+make wasm
+# or: bash scripts/build-wasm.sh
+```
+
+Output goes to `web/wasm-pkg/`:
+
+- `taikyokushogi.js` — ESM glue (`init()` + `WasmEngine`)
+- `taikyokushogi_bg.wasm` — ~217 KiB engine core
+- `taikyokushogi.d.ts` — TypeScript types
+
+`wasm-opt` is disabled in `Cargo.toml` because the bundled binary rejects the
+bulk-memory instructions emitted by current Rust std; browsers support them
+natively.
+
+## Use from JavaScript
+
+```js
+import init, { WasmEngine } from './wasm/taikyokushogi.js';
+
+await init();
+const engine = new WasmEngine();
+engine.reset();
+engine.set_position(engine.tsfen());
+const legal = engine.legal_move_count();
+const result = JSON.parse(engine.search(3, 2000));
+console.log(result.best_move, result.score, result.nodes);
+console.log('perft(2) =', engine.perft(2)); // 260917
+```
+
+`search()` returns a JSON string with `best_move`, `score`, `nodes`, `time_ms`
+and `depth`. It does **not** modify the position; call `set_position()` to load
+a TSFEN before searching. `perft()` returns a JS `BigInt` (wrap it in
+`Number(...)` for display). The time budget is a `u32` (milliseconds), so pass a
+plain number, not `500n`.
+
+`web-time` replaces `std::time::Instant` in the search core on wasm32 (std's
+clock panics there), and `console_error_panic_hook` forwards Rust panics to the
+browser console.
+
+## GitHub Pages
+
+```sh
+make pages
+# output: web/dist/  (current frontend + web/dist/wasm/)
+```
+
+`scripts/build-pages.sh` builds the wasm package, runs `npm run build`, then
+copies the wasm glue into `web/dist/wasm/`. A ready-to-use
+`wasm-demo.html` is included in the static output: open `/wasm-demo.html`
+locally or on Pages to see perft and a search running client-side.
+
+The workflow `.github/workflows/wasm-pages.yml` does the same on every version
+tag and on manual dispatch, then deploys `web/dist` with the official
+`actions/deploy-pages` action. Enable Pages in the repository settings with
+**Source = GitHub Actions**. Once the UI imports `./wasm/taikyokushogi.js`, the
+engine will run client-side with no API server.

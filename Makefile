@@ -179,6 +179,18 @@ strength:
 ci-local:
 	bash scripts/ci-check.sh
 
+# ── WebAssembly / GitHub Pages ──────────────────────────────────
+# Browser build excludes the native server, SQLite research tools and zstd.
+#   make wasm     -> web/wasm-pkg/
+#   make pages    -> web/dist/ (frontend + wasm), ready to deploy
+.PHONY: wasm pages
+
+wasm:
+	bash scripts/build-wasm.sh
+
+pages:
+	bash scripts/build-pages.sh
+
 # ── Release ─────────────────────────────────────────────────────
 # One-command release: CI gates -> version bump (Cargo + Cargo.lock + web in
 # lockstep) -> commit -> annotated tag vX.Y.Z -> push. The tag push is what

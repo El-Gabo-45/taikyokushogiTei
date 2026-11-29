@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Taikyoku Shogi — WASM demo</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 48rem; }
+      code { background: #eee; padding: 0.1rem 0.3rem; }
+      button { font: inherit; padding: 0.4rem 0.8rem; }
+      pre { background: #f6f6f6; padding: 1rem; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>Taikyoku Shogi in WebAssembly</h1>
+    <p>The engine runs entirely in this browser — no API server.</p>
+    <p><button id="run" disabled>Loading engine…</button></p>
+    <pre id="out">Loading…</pre>
+
+    <script type="module">
+      import init, { WasmEngine } from './wasm/taikyokushogi.js';
+
+      try {
+        await init();
+        const engine = new WasmEngine();
+        document.getElementById('run').disabled = false;
+        document.getElementById('out').textContent =
+          `Ready. perft(1)=${Number(engine.perft(1))}  perft(2)=${Number(engine.perft(2))}\n` +
+          `TSFEN length=${engine.tsfen().length}`;
+        document.getElementById('run').addEventListener('click', () => {
+          const started = performance.now();
+          const result = JSON.parse(engine.search(2, 2000));
+          document.getElementById('out').textContent =
+            `best=${result.best_move}  score=${result.score}  depth=${result.depth}\n` +
+            `nodes=${result.nodes}  engine_ms=${result.time_ms}  wall_ms=${Math.round(performance.now() - started)}`;
+        });
+      } catch (error) {
+        document.getElementById('out').textContent = `Failed to load WASM: ${error}`;
+      }
+    </script>
+  </body>
+</html>

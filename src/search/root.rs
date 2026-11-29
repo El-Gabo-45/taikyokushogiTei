@@ -43,7 +43,10 @@ use crate::eval::{MATE_SCORE, evaluate};
 use crate::movegen::generate_pseudo_legal_moves_into;
 use crate::types::Move;
 use std::sync::atomic::AtomicBool;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 /// Cached root move list plus the ordering carried over from the previous
 /// iteration. Owned by the searcher, so the buffers survive for the whole

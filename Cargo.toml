@@ -16,6 +16,11 @@ exclude = [
     "web/",
 ]
 
+# wasm-opt's bundled binary rejects the bulk-memory ops emitted by current
+# Rust std on this target; the browser supports them natively.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
 [lib]
 name = "taikyokushogi"
 crate-type = ["lib", "cdylib"]
@@ -47,10 +52,16 @@ path = "src/atsi_main.rs"
 
 [features]
 # `server` is on by default so `cargo run` works without extra flags.
-default = ["cpu", "server"]
+default = ["cpu", "server", "research-db", "net-zstd"]
 cpu = []
 server = ["dep:axum", "dep:tokio", "dep:tower-http", "dep:async-trait"]
 python = ["dep:pyo3"]
+# SQLite-backed research tools and zstd network files are native-only C deps.
+# Disable them for wasm32 builds (`--no-default-features --features wasm`).
+research-db = ["dep:rusqlite"]
+net-zstd = ["dep:zstd"]
+# In-browser engine: wasm-bindgen + the JS getrandom backend used by `rand`.
+wasm = ["dep:wasm-bindgen", "dep:getrandom", "getrandom/js", "dep:console_error_panic_hook"]
 # Adapter detection via wgpu/WebGPU. Unlike CUDA/ROCm probing this also sees
 # Vulkan (AMD/Intel), Metal (Apple), DX12 and GL adapters — i.e. GPUs that do
 # NOT expose a compute runtime like CUDA or ROCm.
@@ -72,12 +83,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 # Optional zstd-compressed network files (.tkn.zst); TKN1 itself stays raw.
-zstd = "0.14"
+zstd = { version = "0.14", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+getrandom = { version = "0.2", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["full"], optional = true }
 tower-http = { version = "0.5", features = ["cors", "fs", "limit", "compression-gzip"], optional = true }
 crossbeam = "0.8"
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.31", features = ["bundled"], optional = true }
 wgpu = { version = "22", features = ["vulkan-portability"], optional = true }
+
+# `std::time::Instant` panics on wasm32-unknown-unknown; web-time backs it
+# with the browser's performance clock and is a drop-in API replacement.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
 
 [dev-dependencies]
 # Used by tests/server_api.rs to drive the axum router in-process (no TCP).
@@ -105,6 +124,7 @@ name = "play"
 [[bin]]
 name = "selfplay"
 path = "src/selfplay_main.rs"
+required-features = ["research-db"]
 
 
 [lints.clippy]

@@ -18,7 +18,7 @@ pub mod handlers;
 pub mod log;
 pub mod types;
 
-use axum::extract::{FromRequestParts, Request, State};
+use axum::extract::{FromRequestParts, OriginalUri, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
@@ -745,6 +745,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // ServeDir handles MIME types and confines serving to `web/dist`, so
         // nested Vite assets resolve and `..` cannot escape the directory.
         .nest_service("/assets", ServeDir::new(dist_dir().join("assets")))
+        // Browser WASM package produced by `make pages` (future client-side
+        // engine); harmless when the directory does not exist.
+        .nest_service("/wasm", ServeDir::new(dist_dir().join("wasm")))
         .fallback(get(serve_frontend))
         .route("/api/ready", get(handlers::get_ready))
         .route("/api/gpu", get(handlers::get_gpu))
@@ -995,8 +998,31 @@ pub fn dist_dir() -> std::path::PathBuf {
     )
 }
 
-/// SPA fallback: serve `index.html` for unknown non-API paths.
-async fn serve_frontend() -> impl IntoResponse {
+/// Serve a real static file when present (e.g. `wasm-demo.html`), otherwise
+/// fall back to `index.html` for SPA routes.
+async fn serve_frontend(OriginalUri(uri): OriginalUri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    if !path.is_empty() && !path.contains("..") {
+        let candidate = dist_dir().join(path);
+        if candidate.is_file() {
+            if let Ok(bytes) = tokio::fs::read(&candidate).await {
+                let mime = match candidate.extension().and_then(|e| e.to_str()) {
+                    Some("html") => "text/html; charset=utf-8",
+                    Some("js") => "text/javascript; charset=utf-8",
+                    Some("css") => "text/css; charset=utf-8",
+                    Some("wasm") => "application/wasm",
+                    Some("json") => "application/json",
+                    Some("svg") => "image/svg+xml",
+                    _ => "application/octet-stream",
+                };
+                return (
+                    [(header::CONTENT_TYPE, HeaderValue::from_static(mime))],
+                    bytes,
+                )
+                    .into_response();
+            }
+        }
+    }
     let index = dist_dir().join("index.html");
     let content = tokio::fs::read_to_string(&index).await.unwrap_or_else(|_| {
         "<html><body><h1>Frontend not built</h1><p>Run: cd web && npm install && npm run build</p></body></html>"
@@ -1009,6 +1035,7 @@ async fn serve_frontend() -> impl IntoResponse {
         )],
         content,
     )
+        .into_response()
 }
 
 // ============================================================

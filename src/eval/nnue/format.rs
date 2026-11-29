@@ -256,8 +256,18 @@ impl Network {
     /// Returns an error describing the failure.
     pub fn from_bytes_with_arch(bytes: &[u8], arch: &ArchSpec) -> Result<Network, NnueError> {
         if bytes.starts_with(&ZSTD_MAGIC) {
-            let decoded = zstd::stream::decode_all(bytes).map_err(NnueError::Decompression)?;
-            return Self::from_tkn1_bytes_with_arch(&decoded, arch);
+            #[cfg(feature = "net-zstd")]
+            {
+                let decoded = zstd::stream::decode_all(bytes).map_err(NnueError::Decompression)?;
+                return Self::from_tkn1_bytes_with_arch(&decoded, arch);
+            }
+            #[cfg(not(feature = "net-zstd"))]
+            {
+                return Err(NnueError::Decompression(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "zstd networks need the `net-zstd` feature",
+                )));
+            }
         }
         Self::from_tkn1_bytes_with_arch(bytes, arch)
     }

@@ -57,7 +57,10 @@ use crate::types::Move;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 /// Callback invoked after each completed iteration.
 type IterFn<'a> = Option<&'a mut dyn FnMut(&IterInfo)>;

@@ -41,7 +41,10 @@ use crate::eval::{MATE_SCORE, evaluate};
 use crate::types::{BLACK, GameResult, Move, WHITE, cell_piece};
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 /// A (from, to) move pair tracked in quiet-move lists.
 type MovePair = (u16, u16);
