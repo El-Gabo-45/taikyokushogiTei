@@ -90,7 +90,9 @@ cd web && npm install && npm run build && cd ..
   For the two-computer modes the toolbar shows a **▶ Start game / ⏹ Stop game**
   button (selecting the mode and pressing it starts the game immediately);
   the "Play as" group is hidden while it does not apply.
-- Play as **Black or White**; pick the AI strength (Random, D1–D3)
+- Play as **Black or White**; pick the AI strength (Random, D1–D12). The same
+  maximum applies to the per-side *Players* panel, continuous analysis and the
+  one-shot **Analyze** tool in both server and WebAssembly modes.
 - **Drag to move**: press and drag one of your pieces onto a highlighted legal
   square (mouse, pen or touch). A press without movement still selects, so
   click-click and keyboard input keep working. Toggle it with the **Drag**
@@ -122,6 +124,20 @@ cd web && npm install && npm run build && cd ..
   when no server is reachable (GitHub Pages), entirely in WebAssembly. Force a
   mode with `?engine=server` / `?engine=wasm`; default is auto. See
   [docs/WASM.md](WASM.md).
+- **Backend parity**: both modes now share the same search depth limit (12),
+  the same depth reported in telemetry, depth 0 as a real random controller,
+  identical `game_result` / `mode` / move-log strings, a material-score chart
+  in Black's perspective, the same 301-type piece database in the inspector
+  (generated from the Rust core into `web/src/data/pieces.json`), the same
+  engine version/hash/techniques and the same perft/undo error messages. TSFEN
+  loads re-attach a loaded NNUE network in both modes. Rebuild the browser
+  package with `make pages` after changing `src/wasm.rs`.
+  Differences that are structural rather than UI bugs remain: the shared
+  server board (all tabs) versus one isolated board per WASM tab; server-only
+  logs/GPU/config diagnostics in the Developer Tools panel; HTTP status codes
+  and the 60 s client timeout; `no_progress_plies` and the NNUE network are
+  restored from full snapshots by the server but not by WASM after undo/redo
+  (TSFEN does not carry them).
 - **Layered board**: pieces are drawn on a base canvas and analysis arrows on a
   second transparent overlay, so updating analysis never repaints the 804
   pieces. A completed `Analyze` shows the best move as a green arrow.
@@ -138,10 +154,10 @@ cd web && npm install && npm run build && cd ..
   button re-fits it afterwards, controls use 44px touch targets on coarse
   pointers, and layout follows the dynamic viewport height and safe-area
   insets. Zoom can go down to 30% for narrow phones.
-- **Search-friendly metadata**: semantic landmarks, `lang`, canonical URL,
-  author/robots/theme-color tags, Open Graph/Twitter cards, a
-  `SoftwareApplication` JSON-LD block, `robots.txt` and `sitemap.xml`. These
-  are machine-readable only and do not change the rendered interface.
+- **Discovery metadata**: canonical URL, `robots.txt`, `sitemap.xml`, Open
+  Graph/Twitter cards and `SoftwareApplication` JSON-LD so search results and
+  social previews describe the project correctly. Off-site visibility still
+  depends on links, releases and references from other sites.
 - **Sparse coordinates**: every sixth file/rank (plus the last) is labelled to
   reduce clutter on the 36×36 board.
 - **Taikyoku-style pieces**: wooden shogi pentagons on a wood board with a thin
@@ -244,7 +260,7 @@ Errors are JSON (`{"ok": false, "error": "..."}`) with real HTTP status codes:
 - **CORS validation** — a malformed `TAIKYOKU_CORS_ORIGIN` aborts startup
   instead of silently falling back to the permissive mirror policy.
 - **Search bounds** — `depth` and `movetime` on `/api/ai-move` and `/api/search`
-  are clamped to `MAX_DEPTH`/`MAX_TIME_MS`, and searches run on
+  are clamped to `MAX_DEPTH` (12) / `MAX_TIME_MS` (120 s), and searches run on
   `spawn_blocking` so a long think never blocks the async executor.
 - **Search concurrency cap** — at most `MAX_CONCURRENT_SEARCHES` (4) searches
   run at once across all games/sessions, guarded by a shared `tokio::Semaphore`.

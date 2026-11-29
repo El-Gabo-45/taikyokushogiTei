@@ -76,12 +76,9 @@ button (and the automatic fit at startup on narrow screens) scales the 36×36
 board to the viewport; disabling drag restores native touch panning on a zoomed
 board.
 
-The document head carries semantic metadata only — canonical URL, author,
-robots, Open Graph/Twitter cards, `WebSite` + `SoftwareApplication` JSON-LD
-(`alternateName`, `sameAs`, `keywords`, author/publisher), `robots.txt` and
-`sitemap.xml` — so search engines and social previews get complete information
-without adding anything to the rendered UI. The visible `<h1>` and `<title>`
-carry both the brand *Taikyoku Shogi Tei* and the generic topic.
+The page ships canonical URL, `robots.txt`, `sitemap.xml`, Open Graph/Twitter
+cards and `SoftwareApplication` JSON-LD so search engines and social previews
+describe the project correctly.
 
 Search depths accept up to 12 everywhere (quick mode, per-side players,
 analysis and one-shot Analyze). Both backends clamp to the same limit and
