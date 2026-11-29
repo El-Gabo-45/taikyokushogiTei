@@ -160,6 +160,18 @@ grep -q "\"version\": \"$VERSION\"" web/package-lock.json \
     || die "web/package-lock.json did not pick up $VERSION"
 echo "    web/package.json + package-lock.json say $VERSION ✓"
 
+# Also bump the engine version string in non-lock files that carry it
+# (e.g. web footer + JSON-LD softwareVersion). Lockfiles are intentionally
+# excluded: their 3.x.y entries are dependency versions, not the engine
+# version, and must not be touched by a blind sed.
+ESC_CUR="$(printf '%s' "$CUR" | sed 's/[.]/\\./g')"
+for f in web/index.html web/dist/index.html; do
+    if [ -f "$f" ] && grep -qF "$CUR" "$f"; then
+        sed -i "s/${ESC_CUR}/${VERSION}/g" "$f"
+        echo "    updated $f ($CUR -> $VERSION)"
+    fi
+done
+
 # Sanity check: any other tracked file still carrying the OLD version
 # ($CUR) is a candidate for manual update. Exclude lockfiles, target/ and
 # .git which legitimately hold old values.
