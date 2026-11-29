@@ -100,18 +100,25 @@ else
     step "web checks SKIPPED (web/node_modules missing — CI covers them)"
 fi
 
-# 8) Python gates, same commands as the CI 'python-lint' job.
+# 8) Python gates. Ruff setup is lightweight; Pyright additionally needs the
+#    training dependencies from training/requirements-lock.txt.
 if [[ -d .venv/bin ]]; then
     PATH="$PWD/.venv/bin:$PATH"
     export PATH
 fi
 
-if command -v ruff >/dev/null 2>&1 && command -v pyright >/dev/null 2>&1; then
-    step "python: ruff check . && pyright"
+if command -v ruff >/dev/null 2>&1; then
+    step "python: ruff check ."
     ruff check .
+else
+    step "ruff SKIPPED (run 'make python-setup' to install Ruff)"
+fi
+
+if command -v pyright >/dev/null 2>&1 && python3 -c 'import torch' >/dev/null 2>&1; then
+    step "python: pyright"
     pyright
 else
-    step "python checks SKIPPED (run 'make python-setup' to install ruff/pyright)"
+    step "pyright SKIPPED (install training/requirements-lock.txt to enable it locally)"
 fi
 
 printf '\nALL GREEN — safe to push.\n'
