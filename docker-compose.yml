@@ -1,0 +1,9 @@
+services:
+  taikyokushogi:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - TAIKYOKU_BIND=0.0.0.0:8000
+      - TAIKYOKU_DIST=/app/web/dist
+    restart: unless-stopped

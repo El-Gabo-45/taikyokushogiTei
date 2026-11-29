@@ -74,8 +74,8 @@
       }
     </script>
     <title>Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine</title>
-    <script type="module" crossorigin src="./assets/index-DbgITn8r.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-zNUgAQTY.css">
+    <script type="module" crossorigin src="./assets/index-DQmz8m0P.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DJ0vLgG3.css">
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -139,7 +139,9 @@
           <button type="button" id="btn-coords" aria-pressed="true" title="Show board coordinates">Coords</button>
           <button type="button" id="btn-drag" aria-pressed="true" title="Toggle drag to move pieces">Drag: on</button>
           <button type="button" id="btn-fit" title="Fit the whole board on screen">Fit</button>
-          <button type="button" id="btn-theme" title="Cycle colour theme">Theme</button>
+          <select id="theme-select" title="Change theme" aria-label="Theme"></select>
+          <button type="button" id="btn-theme-load" title="Load theme from JSON file" aria-label="Load theme">Load theme</button>
+          <input id="theme-import-file" class="theme-file" type="file" accept=".json,application/json" hidden />
           <button type="button" id="btn-help" aria-label="Open keyboard shortcuts and help">Help</button>
           <a id="repo-link" class="repo-link" href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer" aria-label="View source on GitHub">GitHub ↗</a>
           <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
@@ -186,9 +188,8 @@
           <section class="panel appearance-panel" aria-label="Appearance and themes">
             <h2>Appearance <span class="hint" id="theme-name">Auto</span></h2>
             <div class="engine-tool-row">
-              <label for="theme-select">Theme</label>
-              <select id="theme-select"></select>
               <button type="button" id="btn-theme-delete" aria-label="Delete the selected custom theme">Delete</button>
+              <span class="hint">Change theme from the selector in the top toolbar.</span>
             </div>
             <div class="engine-tool-row">
               <label for="board-style-select">Board</label>

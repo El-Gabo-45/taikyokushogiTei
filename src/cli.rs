@@ -1310,51 +1310,51 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
 
 fn print_help() {
     println!(
-        "Comandos (commands):
-  help | ?                    esta ayuda (this help)
-  new | startpos              posición inicial (new game)
-  position <tsfen>            cargar posición TSFEN
-  board                       imprimir tablero
-  status                      lado, material, resultado, nº de jugadas
-  legal [<casilla>]           jugadas legales (opcionalmente desde una casilla)
-  move <jugada>               aplicar jugada (f19f20, f19-f20, f19f20+, 19,17-20,17)
-  undo                        deshacer la última jugada
-  fen                         imprimir el TSFEN actual
-  history                     lista de jugadas de la sesión
+        "Commands:
+  help | ?                    this help
+  new | startpos              initial position (new game)
+  position <tsfen>            load TSFEN position
+  board                       print board
+  status                      side, material, result, move count
+  legal [<square>]            legal moves (optionally from a square)
+  move <move>                 apply move (f19f20, f19-f20, f19f20+, 19,17-20,17)
+  undo                        undo last move
+  fen                         print current TSFEN
+  history                     session move list
   go [depth N | movetime MS | threads N]
-                              buscar y mostrar la mejor jugada (no la aplica)
-  hint                        igual que `go`
-  play <black|white|both>     el motor juega ese lado tras tus movimientos
-  stop                        el motor deja de jugar
-  eval                        evaluación estática
-  perft <N>                   conteo de nodos desde la posición actual
+                              search and show best move (does not apply it)
+  hint                        same as `go`
+  play <black|white|both>     engine plays that side after your moves
+  stop                        engine stops playing
+  eval                        static evaluation
+  perft <N>                   node count from current position
   bench                       micro-benchmark (movegen/eval/apply+undo)
-  bench search [D]            bench determinista estilo Stockfish (nodos + hash)
-  debug eval                  desglose de la evaluación clásica (y NNUE si hay red)
-  debug nnue                  desglose del forward pass NNUE (bucket, acc, PSQT, paridad)
-  debug search [D]            traza de iterative deepening (profundidad a profundidad)
-  save <archivo.json>         guardar la partida (TSFEN + jugadas, JSON)
-  load <archivo.json>         cargar una partida guardada
+  bench search [D]            deterministic Stockfish-style bench (nodes + hash)
+  debug eval                  classical eval breakdown (and NNUE if network loaded)
+  debug nnue                  NNUE forward pass breakdown (bucket, acc, PSQT, parity)
+  debug search [D]            iterative deepening trace (depth by depth)
+  save <file.json>            save game (TSFEN + moves, JSON)
+  load <file.json>            load a saved game
   selfplay [G D PLIES MS] [threadsA N] [threadsB N]
-                              partidas motor contra motor (hilos SMP por lado)
+                              engine vs engine games (SMP threads per side)
   match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N]
                               [open K] [seed S]
-                              match entre 2 configs + estimación de ELO
+                              match between 2 configs + ELO estimate
   sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N]
                               [open K] [seed S]
-                              test SPRT entre 2 configs
-  setoption depth <N>         profundidad del motor (por defecto 3)
-  setoption movetime <MS>     presupuesto de tiempo por jugada (0 = sin límite)
-  setoption threads <N>       hilos Lazy SMP (1..=64, por defecto 1)
-  setoption hash <MiB>        tamaño de la tabla de transposiciones
-  setoption net <ruta|none>   cargar una red NNUE (o volver al evaluador clásico)
-  compiler                    banner de build (versión, commit, fecha, rustc, target)
-  export_net <archivo.tkn>    guardar la red NNUE adjunta como TKN1 raw (requires --net)
-  about                       versión e info del motor
-  quit | exit                 salir
+                              SPRT test between 2 configs
+  setoption depth <N>         engine depth (default 3)
+  setoption movetime <MS>     time budget per move (0 = no limit)
+  setoption threads <N>       Lazy SMP threads (1..=64, default 1)
+  setoption hash <MiB>        transposition table size
+  setoption net <path|none>   load NNUE network (or revert to classical evaluator)
+  compiler                    build banner (version, commit, date, rustc, target)
+  export_net <file.tkn>       save attached NNUE network as TKN1 raw (requires --net)
+  about                       engine version and info
+  quit | exit                 exit
 
-Coordenadas: archivos a-z (cols 1-26) y A-J (27-36); fila+1 desde ARRIBA (fila 0 = rank 1).
-La notación coincide con el orden de filas del TSFEN. El sufijo '+' promociona."
+Coordinates: files a-z (cols 1-26) and A-J (27-36); rank+1 from top (rank 0 = row 1).
+Notation matches TSFEN row order. Suffix '+' promotes."
     );
 }
 
@@ -1500,7 +1500,7 @@ fn main() {
         return;
     }
 
-    println!("Taikyoku Shogi CLI — `help` para comandos.");
+    println!("Taikyoku Shogi CLI — `help` for commands.");
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         match line {

@@ -1,4 +1,4 @@
-import { t as ApiError } from "./index-DbgITn8r.js";
+import { t as ApiError } from "./index-DQmz8m0P.js";
 // src/api/wasm.ts
 /**
 * In-browser backend for the web UI.

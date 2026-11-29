@@ -381,6 +381,19 @@ input[type='range'] {
   flex: 1;
   min-inline-size: 0;
 }
+
+/* Theme picker in the main toolbar: keep it readable even with long names
+   like "Midnight" or "Parchment". */
+#theme-select {
+  min-inline-size: 110px;
+  font: inherit;
+  font-size: max(1rem, 0.8em);
+  padding: 2px 6px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
 .theme-details summary {
   cursor: pointer;
   font-size: 10px;

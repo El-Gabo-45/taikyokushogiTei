@@ -3,7 +3,7 @@ use crate::board::Board;
 use crate::eval::evaluate;
 use crate::types::BLACK;
 
-/// Snapshot útil para trazar una llamada de alpha-beta.
+/// Snapshot useful for tracing an alpha-beta call.
 #[derive(Debug, Clone)]
 pub struct AlphaBetaDebugFrame {
     pub depth: u32,
@@ -17,9 +17,9 @@ pub struct AlphaBetaDebugFrame {
     pub side_to_move: &'static str,
 }
 
-/// Construye un resumen corto para inspección de la rama actual.
-// Espeja el marco de la búsqueda: una struct con los escalares no reduciría
-// los valores pasados en los puntos de llamada.
+/// Builds a short summary for inspection of the current branch.
+// Mirrors the search frame: a struct with the scalars would not reduce
+// the values passed at call sites.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn debug_alphabeta_frame(
@@ -52,7 +52,7 @@ pub fn debug_alphabeta_frame(
     }
 }
 
-/// Formato legible para log o depuración interactiva.
+/// Readable format for log or interactive debugging.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn format_alphabeta_debug(
@@ -82,7 +82,7 @@ pub fn format_alphabeta_debug(
     )
 }
 
-/// Mensaje corto para reportar una poda.
+/// Short message for reporting a prune.
 #[must_use]
 pub fn debug_prune(reason: &str, depth: u32, alpha: i32, beta: i32) -> String {
     format!("prune reason={reason} depth={depth} alpha={alpha} beta={beta}")

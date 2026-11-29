@@ -15,14 +15,16 @@ body {
   font-family: 'Segoe UI', system-ui, sans-serif;
   background: var(--bg);
   color: var(--text);
-  overflow: hidden;
+  overflow: auto;
+  touch-action: manipulation;
 }
 
 .app {
   display: flex;
   flex-direction: column;
-  height: 100vh; /* fallback */
-  height: 100dvh; /* follows the mobile address bar instead of clipping content */
+  min-height: 100vh; /* fallback */
+  min-height: 100dvh; /* follows the mobile address bar instead of clipping content */
+  overflow: visible;
 }
 
 /* Skip link */

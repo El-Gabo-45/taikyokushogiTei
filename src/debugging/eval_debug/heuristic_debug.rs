@@ -15,7 +15,7 @@ use crate::eval::zones::zone_score;
 use crate::pieces;
 use crate::types::{BLACK, EMPTY_CELL, INVALID_SQ, WHITE, cell_piece};
 
-/// Resumen detallado del heuristic para inspección rápida.
+/// Detailed heuristic summary for quick inspection.
 #[derive(Debug, Clone)]
 pub struct HeuristicDebugReport {
     pub total: i32,
@@ -34,7 +34,7 @@ pub struct HeuristicDebugReport {
     pub by_piece: Vec<(String, i32)>,
 }
 
-/// Devuelve un reporte legible del valor heurístico actual.
+/// Returns a readable report of the current heuristic value.
 #[must_use]
 pub fn debug_heuristic(board: &crate::Board) -> HeuristicDebugReport {
     let b = &board.inner;
@@ -103,7 +103,7 @@ pub fn debug_heuristic(board: &crate::Board) -> HeuristicDebugReport {
     }
 }
 
-/// Convierte el reporte en una cadena formateada para impresión o logs.
+/// Converts the report into a formatted string for printing or logs.
 #[must_use]
 pub fn format_heuristic_debug(board: &crate::Board) -> String {
     let report = debug_heuristic(board);

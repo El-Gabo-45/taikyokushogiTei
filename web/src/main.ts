@@ -120,7 +120,6 @@ function syncControlsFromSettings(): void {
   $('btn-eval-bar').setAttribute('aria-pressed', String(state.settings.showEvalBar));
   $('btn-legal').setAttribute('aria-pressed', String(state.settings.showLegal));
   $('btn-coords').setAttribute('aria-pressed', String(state.settings.showCoords));
-  $('btn-theme').textContent = `Theme: ${state.activeTheme.name}`;
   $('btn-eval-side').textContent = `Eval: ${state.settings.evalSide}`;
   select('black-controller').value = state.settings.controllers[0];
   select('white-controller').value = state.settings.controllers[1];
@@ -223,7 +222,6 @@ function syncAppearance(): void {
   const del = $<HTMLButtonElement>('btn-theme-delete');
   del.setAttribute('aria-disabled', String(!custom));
   del.title = custom ? 'Delete this imported theme' : 'Only custom themes can be deleted';
-  $('btn-theme').textContent = `Theme: ${theme.name}`;
 }
 
 function setThemeMessage(text: string): void {
@@ -302,9 +300,8 @@ $('btn-coords').addEventListener('click', () => {
   state.toggleCoords();
   syncControlsFromSettings();
 });
-$('btn-theme').addEventListener('click', () => {
-  state.cycleTheme();
-  syncControlsFromSettings();
+$('btn-theme-load').addEventListener('click', () => {
+  $<HTMLInputElement>('theme-import-file').click();
 });
 $('btn-eval-side').addEventListener('click', () => {
   state.toggleEvalSide();

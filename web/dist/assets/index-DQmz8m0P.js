@@ -8610,7 +8610,6 @@ function syncControlsFromSettings() {
 	$("btn-eval-bar").setAttribute("aria-pressed", String(state.settings.showEvalBar));
 	$("btn-legal").setAttribute("aria-pressed", String(state.settings.showLegal));
 	$("btn-coords").setAttribute("aria-pressed", String(state.settings.showCoords));
-	$("btn-theme").textContent = `Theme: ${state.activeTheme.name}`;
 	$("btn-eval-side").textContent = `Eval: ${state.settings.evalSide}`;
 	select("black-controller").value = state.settings.controllers[0];
 	select("white-controller").value = state.settings.controllers[1];
@@ -8690,7 +8689,6 @@ function syncAppearance() {
 	const del = $("btn-theme-delete");
 	del.setAttribute("aria-disabled", String(!custom));
 	del.title = custom ? "Delete this imported theme" : "Only custom themes can be deleted";
-	$("btn-theme").textContent = `Theme: ${theme.name}`;
 }
 function setThemeMessage(text) {
 	$("theme-message").textContent = text;
@@ -8755,9 +8753,8 @@ $("btn-coords").addEventListener("click", () => {
 	state.toggleCoords();
 	syncControlsFromSettings();
 });
-$("btn-theme").addEventListener("click", () => {
-	state.cycleTheme();
-	syncControlsFromSettings();
+$("btn-theme-load").addEventListener("click", () => {
+	$("theme-import-file").click();
 });
 $("btn-eval-side").addEventListener("click", () => {
 	state.toggleEvalSide();
@@ -9076,7 +9073,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-BFxgyO0P.js");
+			const { wasmLoadNetwork } = await import("./wasm-CQYTq_gp.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -9213,7 +9210,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-BFxgyO0P.js");
+			const { createWasmBackend } = await import("./wasm-CQYTq_gp.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());

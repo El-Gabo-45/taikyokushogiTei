@@ -1,48 +1,50 @@
 # ATSI v0
 
-Adaptador de protocolo para `taikyoku-shogi.github.io/play`. Es una capa delgada
-sobre el mismo `Board` y `Searcher` que usa USI: no cambia movegen, búsqueda ni
-evaluación. Implementación: `src/atsi.rs`, binario `taikyokushogi-atsi`.
+Protocol adapter for `taikyoku-shogi.github.io/play`. It is a thin layer on
+top of the same `Board` and `Searcher` used by USI: it does not change
+movegen, search, or evaluation. Implementation: `src/atsi.rs`, binary
+`taikyokushogi-atsi`.
 
-## Uso
+## Usage
 
 ```sh
 cargo run --release --bin taikyokushogi-atsi
-# o, para la web:
+# or, for the web:
 websocketd --port=8080 ./target/release/taikyokushogi-atsi
 ```
 
-`TAIKYOKU_ATSI_DEPTH` fija la profundidad (por defecto 3).
+`TAIKYOKU_ATSI_DEPTH` sets the search depth (default 3).
 
-## Comandos
+## Commands
 
-| Comando | Respuesta |
+| Command | Response |
 |---|---|
 | `atsiinit v0` | `atsiok` |
-| `identify` | `info "nombre" "descripción" "autor" "versión"` |
-| `time <segundos> [incremento]` | — (presupuesto: `incremento + segundos/900`) |
+| `identify` | `info "name" "description" "author" "version"` |
+| `time <seconds> [increment]` | — (budget: `increment + seconds/900`) |
 | `player <0\|1>` | — |
-| `startgame initial\|<tsfen>` | `move ...` si el motor juega primero |
-| `opmove <origen> <destino> [tiempo] [optiempo] [paso]` | aplica jugada rival y responde `move ...` |
+| `startgame initial\|<tsfen>` | `move ...` if the engine plays first |
+| `opmove <origin> <destination> [time] [opttime] [step]` | applies opponent move and responds `move ...` |
 | `win` / `loss` / `draw` | `log Game over: ...` |
 | `tsfen` | `log TSFEN: <tsfen>` |
-| `setparam ...` | sin efecto (reservado) |
-| `quit` | termina la sesión |
+| `setparam ...` | no effect (reserved) |
+| `quit` | ends the session |
 
-Tras cada `move`, el motor emite `eval <cp>` (material desde la perspectiva
-blanca). El movimiento de león se expresa con una tercera posición.
+After each `move`, the engine emits `eval <cp>` (material from White's
+perspective). The lion move is expressed with a third position.
 
-## Notación de casillas
+## Square notation
 
-Igual que el motor original: archivo `36 - columna` (1..36), rango `a`..`z` y
-después letras dobladas `aa`..`jj`. Ejemplo: `19aa`.
+Same as the original engine: file `36 - column` (1..36), rank `a`..`z` and
+then doubled letters `aa`..`jj`. Example: `19aa`.
 
-## Features añadidos desde tomatene-v1
+## Features added from tomatene-v1
 
-- `src/eval/positional.rs`: bonos de centralidad y proximidad a las familias
-  reales, plegados en la tabla PSQT (coste incremental cero). **Desactivados
-  por defecto**: `TAIKYOKU_POSITIONAL=1` los activa. Así la evalución y los
-  tests de fuerza existentes no se alteran.
-- `src/reverse_attack.rs`: índice inverso de ataques (auxiliar, no toca movegen).
-- `src/piece_features.rs`: features derivados de los descriptores de movimiento
-  (`taikyokushogi-cli piece-features` exporta JSON).
+- `src/eval/positional.rs`: centrality and royal-proximity bonuses, folded
+  into the PSQT table (zero incremental cost). **Disabled by default**:
+  `TAIKYOKU_POSITIONAL=1` enables them. This keeps existing eval and strength
+  tests unchanged.
+- `src/reverse_attack.rs`: inverse attack index (auxiliary, does not touch
+  movegen).
+- `src/piece_features.rs`: features derived from movement descriptors
+  (`taikyokushogi-cli piece-features` exports JSON).
