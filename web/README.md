@@ -53,4 +53,32 @@ a game in the CLI.
 Both buttons use the timestamped name
 `taikyoku-game-YYYYMMDD-HHMMSS-move-N.{json,pgn}`.
 
+## Themes and appearance
+
+The sidebar's **Appearance** panel picks one of eight built-in themes, changes
+the board style (classic / plain / contrast) and the piece style (wooden / flat /
+outline), and edits ten opaque colours. Editing any of those clones the active
+theme into a custom one saved in `localStorage`. Use **Download JSON** / **Copy
+JSON** to share it, or paste JSON (or choose a file) in **Load / share a theme**
+to import one. The exact format is documented in
+[`docs/THEMES.md`](../docs/THEMES.md) and linked from the Help modal.
+
+The board renderer consumes a resolved `Theme` object from
+`src/game/themes.ts`; the page scheme is mapped to `data-theme` in
+`src/styles/vars.css`, so imported themes need no CSS.
+
+## Input and mobile
+
+Pieces can be dragged with mouse, pen or touch onto a legal destination; a
+tap without movement still selects, so click-click and keyboard board
+navigation are unchanged. Toggle it with the **Drag** button. The **Fit**
+button (and the automatic fit at startup on narrow screens) scales the 36×36
+board to the viewport; disabling drag restores native touch panning on a zoomed
+board.
+
+The document head carries semantic metadata only — canonical URL, author,
+robots, Open Graph/Twitter cards, `SoftwareApplication` JSON-LD, `robots.txt`
+and `sitemap.xml` — so search engines and social previews get complete
+information without adding anything to the rendered UI.
+
 Note: the compiled `web/dist/` is committed to the repository (see `web/.gitignore`) so the Rust server can serve it without a Node.js toolchain. If the directory is missing or stale, run `npm run build`; the CI workflow rebuilds it automatically.

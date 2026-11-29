@@ -70,3 +70,69 @@ html[data-theme='light'] {
     --accent-fg: #ffffff;
   }
 }
+
+/* Extra built-in page schemes. A custom theme maps to one of these schemes
+   through its `scheme` field, so imported themes never need to ship CSS. */
+html[data-theme='midnight'] {
+  color-scheme: dark;
+  --bg: #0b1020;
+  --bg-panel: #141c34;
+  --bg-deep: #070b16;
+  --border: #2b3a63;
+  --accent: #ffd166;
+  --accent-2: #7aa2f7;
+  --text: #dce3f5;
+  --muted: #8a99bd;
+  --focus: #ffd166;
+  --button-bg: #1a2542;
+  --button-fg: #dce3f5;
+  --accent-fg: #0b1020;
+}
+
+html[data-theme='forest'] {
+  color-scheme: dark;
+  --bg: #101c14;
+  --bg-panel: #172a1d;
+  --bg-deep: #0a120c;
+  --border: #2f5137;
+  --accent: #f2c14e;
+  --accent-2: #7ee081;
+  --text: #e4efdf;
+  --muted: #8ba482;
+  --focus: #f2c14e;
+  --button-bg: #1f3525;
+  --button-fg: #e4efdf;
+  --accent-fg: #101c14;
+}
+
+html[data-theme='crimson'] {
+  color-scheme: dark;
+  --bg: #23131a;
+  --bg-panel: #331b25;
+  --bg-deep: #160b10;
+  --border: #5c2c3a;
+  --accent: #ff9f68;
+  --accent-2: #e07a8f;
+  --text: #f5e3e5;
+  --muted: #a88b83;
+  --focus: #ffd166;
+  --button-bg: #3d202b;
+  --button-fg: #f5e3e5;
+  --accent-fg: #23131a;
+}
+
+html[data-theme='solar'] {
+  color-scheme: light;
+  --bg: #fdf3dc;
+  --bg-panel: #fffaf0;
+  --bg-deep: #f0e2c0;
+  --border: #d8bd82;
+  --accent: #c47a2c;
+  --accent-2: #3a8fb7;
+  --text: #4a3510;
+  --muted: #7a6640;
+  --focus: #c47a2c;
+  --button-bg: #f0e2c0;
+  --button-fg: #4a3510;
+  --accent-fg: #ffffff;
+}

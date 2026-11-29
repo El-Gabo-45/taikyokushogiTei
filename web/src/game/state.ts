@@ -23,6 +23,14 @@ import type {
 } from '../types/board';
 import * as api from '../api/client';
 import { clampZoom, DEFAULT_ZOOM, opponent } from './view';
+import {
+  BUILTIN_THEMES,
+  isThemeId,
+  parseTheme,
+  resolveTheme,
+  themeToJson,
+  type Theme,
+} from './themes';
 
 export type Mode = 'human_vs_random' | 'human_vs_ai' | 'random_vs_random' | 'ai_vs_ai';
 /** Per-side driver used when the Players panel overrides the quick modes. */
@@ -49,8 +57,10 @@ export interface Settings {
   showLegal: boolean;
   /** Show file/rank coordinates around the board. */
   showCoords: boolean;
-  /** Colour scheme preference. */
-  theme: 'auto' | 'dark' | 'light' | 'parchment';
+  /** Active theme id (built-in or imported). */
+  theme: string;
+  /** Drag a piece to one of its legal destinations instead of click-click. */
+  dragMove: boolean;
   /** Which side of the board the vertical evaluation bar sits on. */
   evalSide: 'right' | 'left';
   /** Optional per-side drivers (Black, White). */
@@ -71,6 +81,7 @@ type Prefs = Pick<
   | 'showLegal'
   | 'showCoords'
   | 'theme'
+  | 'dragMove'
   | 'evalSide'
   | 'controllers'
   | 'controllerDepth'
@@ -79,6 +90,7 @@ type Prefs = Pick<
 
 const PREFS_KEY = 'taikyokushogi.prefs.v1';
 const GAMES_KEY = 'taikyokushogi.games.v1';
+const THEMES_KEY = 'taikyokushogi.themes.v1';
 
 export interface Inspection {
   square: Square;
@@ -129,6 +141,7 @@ export class GameState {
     showLegal: true,
     showCoords: true,
     theme: 'auto',
+    dragMove: true,
     evalSide: 'right',
     controllers: ['human', 'ai'],
     controllerDepth: [2, 2],
@@ -157,6 +170,7 @@ export class GameState {
   cursor: Square = [24, 18];
 
   constructor() {
+    this.loadCustomThemes();
     this.loadPrefs();
     this.loadGames();
   }
@@ -177,6 +191,8 @@ export class GameState {
   busy = false;
   /** Browser-local game library. */
   games: SavedGame[] = [];
+  /** Themes imported by the user (validated with Zod). */
+  customThemes: Theme[] = [];
 
   private readonly listeners = new Set<Listener>();
   private readonly pieceCache = new Map<string, PieceInfo>();
@@ -199,14 +215,10 @@ export class GameState {
       if (typeof saved.showEvalBar === 'boolean') this.settings.showEvalBar = saved.showEvalBar;
       if (typeof saved.showLegal === 'boolean') this.settings.showLegal = saved.showLegal;
       if (typeof saved.showCoords === 'boolean') this.settings.showCoords = saved.showCoords;
-      if (
-        saved.theme === 'auto' ||
-        saved.theme === 'dark' ||
-        saved.theme === 'light' ||
-        saved.theme === 'parchment'
-      ) {
+      if (typeof saved.theme === 'string' && isThemeId(saved.theme, this.customThemes)) {
         this.settings.theme = saved.theme;
       }
+      if (typeof saved.dragMove === 'boolean') this.settings.dragMove = saved.dragMove;
       if (saved.evalSide === 'left' || saved.evalSide === 'right') {
         this.settings.evalSide = saved.evalSide;
       }
@@ -238,6 +250,7 @@ export class GameState {
       showLegal: this.settings.showLegal,
       showCoords: this.settings.showCoords,
       theme: this.settings.theme,
+      dragMove: this.settings.dragMove,
       evalSide: this.settings.evalSide,
       controllers: [...this.settings.controllers],
       controllerDepth: [...this.settings.controllerDepth],
@@ -268,6 +281,126 @@ export class GameState {
     } catch {
       // Storage may be disabled; the in-memory list still works this session.
     }
+  }
+
+  // ----------------------------------------------------------------
+  // Themes
+  // ----------------------------------------------------------------
+
+  /** The fully resolved active theme (built-in or imported). */
+  get activeTheme(): Theme {
+    return resolveTheme(this.settings.theme, this.customThemes);
+  }
+
+  /** Every theme selectable in the Appearance panel. */
+  get allThemes(): Theme[] {
+    return [...BUILTIN_THEMES, ...this.customThemes];
+  }
+
+  private loadCustomThemes(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(THEMES_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return;
+      this.customThemes = parsed
+        .map((t) => parseTheme(t))
+        .filter((t): t is Theme => t !== null && !BUILTIN_THEMES.some((b) => b.id === t.id));
+    } catch {
+      this.customThemes = [];
+    }
+  }
+
+  private persistCustomThemes(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(THEMES_KEY, JSON.stringify(this.customThemes));
+    } catch {
+      // Storage may be unavailable; imported themes still work this session.
+    }
+  }
+
+  /** Select a built-in or imported theme by id. */
+  setTheme(id: string): void {
+    if (!isThemeId(id, this.customThemes)) return;
+    this.settings.theme = id;
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Toolbar Theme button: walk every available theme, then wrap around. */
+  cycleTheme(): void {
+    const ids = this.allThemes.map((t) => t.id);
+    const index = ids.indexOf(this.settings.theme);
+    this.setTheme(ids[(index < 0 ? 0 : index + 1) % ids.length] ?? 'auto');
+  }
+
+  /** Add or replace an imported theme and make it active. */
+  addCustomTheme(theme: Theme): boolean {
+    const valid = parseTheme(theme);
+    if (!valid || BUILTIN_THEMES.some((t) => t.id === valid.id)) return false;
+    this.customThemes = [
+      ...this.customThemes.filter((t) => t.id !== valid.id),
+      valid,
+    ];
+    this.persistCustomThemes();
+    this.setTheme(valid.id);
+    return true;
+  }
+
+  deleteCustomTheme(id: string): void {
+    const next = this.customThemes.filter((t) => t.id !== id);
+    if (next.length === this.customThemes.length) return;
+    this.customThemes = next;
+    this.persistCustomThemes();
+    if (this.settings.theme === id) this.setTheme('auto');
+    this.notify();
+  }
+
+  /** Import a theme from pasted/file JSON. Returns a human-readable error. */
+  importThemeJson(json: string): { ok: boolean; error?: string; name?: string } {
+    let value: unknown;
+    try {
+      value = JSON.parse(json);
+    } catch {
+      return { ok: false, error: 'Invalid JSON — check for a missing comma or quote.' };
+    }
+    const theme = parseTheme(value);
+    if (!theme) {
+      return { ok: false, error: 'Theme format invalid. See “Theme format” in Help.' };
+    }
+    if (!this.addCustomTheme(theme)) {
+      return { ok: false, error: 'That id belongs to a built-in theme; choose another.' };
+    }
+    return { ok: true, name: theme.name };
+  }
+
+  /** JSON of the active theme, ready to download or copy. */
+  exportThemeJson(): string {
+    return themeToJson(this.activeTheme);
+  }
+
+  /** Restore the default theme (keeps imported themes in the library). */
+  resetTheme(): void {
+    this.setTheme('auto');
+  }
+
+  /** Enable/disable drag-to-move. Click-click and keyboard always keep working. */
+  setDragMove(on: boolean): void {
+    this.settings.dragMove = on;
+    this.savePrefs();
+    this.notify();
+  }
+
+  /** Save the current appearance as a new custom theme under `id`/`name`. */
+  saveCurrentAsTheme(id: string, name: string): boolean {
+    const current = this.activeTheme;
+    return this.addCustomTheme({
+      ...current,
+      id,
+      name,
+      colors: { ...current.colors },
+    });
   }
 
   /** Save the current TSFEN under a name in the browser game library. */
@@ -476,13 +609,20 @@ export class GameState {
     this.notify();
   }
 
-  /** Cycle auto -> dark -> light -> parchment -> auto. */
-  cycleTheme(): void {
-    const order = ['auto', 'dark', 'light', 'parchment'] as const;
-    const index = order.indexOf(this.settings.theme);
-    this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? 'auto';
+  /** Switch between the quick Mode dropdown and the Players panel. */
+  setUseControllers(on: boolean): void {
+    this.settings.useControllers = on;
+    this.settings.autoPlay = false;
     this.savePrefs();
     this.notify();
+  }
+
+  /** True when neither side is human (AI vs AI / Random vs Random). */
+  computerControlled(): boolean {
+    if (this.settings.useControllers) {
+      return this.settings.controllers.every((c) => c !== 'human');
+    }
+    return this.settings.mode === 'ai_vs_ai' || this.settings.mode === 'random_vs_random';
   }
 
   /** Set one side's driver from the Players panel. */

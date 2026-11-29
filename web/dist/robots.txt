@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://el-gabo-45.github.io/taikyokushogiTei/sitemap.xml

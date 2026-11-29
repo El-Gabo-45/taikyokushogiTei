@@ -8,6 +8,13 @@
 import type { BoardState, CellData, MoveData, Square } from '../types/board';
 import { pieceKanji } from '../data/kanji';
 import { BOARD_SIZE, toViewSquare } from '../game/view';
+import {
+  BUILTIN_THEMES,
+  mixHex,
+  type PieceStyle,
+  type Theme,
+  type ThemeColors,
+} from '../game/themes';
 
 // ── Layout ────────────────────────────────────────────────────────
 const BASE_CELL = 28; // px per square at zoom 1
@@ -22,41 +29,21 @@ export interface Layout {
 
 /** Compute the canvas geometry for a zoom factor. */
 export function layoutFor(zoom: number): Layout {
-  const cell = Math.max(10, Math.round(BASE_CELL * zoom));
-  const coord = Math.max(14, Math.round(BASE_COORD * zoom));
+  const cell = Math.max(8, Math.round(BASE_CELL * zoom));
+  const coord = Math.max(10, Math.round(BASE_COORD * zoom));
   const boardPx = cell * BOARD_SIZE;
   return { cell, coord, boardPx, width: coord * 2 + boardPx };
 }
 
-// ── Colours (tuned for dark theme) ────────────────────────────────
-// Board palettes. `parchment` mirrors the warm, light ATSA web frontend.
-const BOARD_PALETTES = {
-  dark: { light: '#d8b87a', dark: '#d1ae6d' },
-  light: { light: '#d8b87a', dark: '#d1ae6d' },
-  parchment: { light: '#efe9d8', dark: '#d2c7a8' },
-};
-const GRID = 'rgba(0, 0, 0, 0.65)';
-
-const BG = '#0a0a1a';
-const SEL = '#ffd700';
-const LEGAL_EMPTY = 'rgba(92,184,92,0.55)';
-const LEGAL_CAPT = 'rgba(217,83,79,0.55)';
-const LAST_MOVE = 'rgba(74,144,217,0.45)';
-const HOVER = 'rgba(255,215,0,0.20)';
-const INSPECT = '#4ad9d9';
-
-// Visual style mirrors the ATSA `play` frontend used with Tomatene:
+// ── Colours ────────────────────────────────────────────────────────
+// All board/piece colours come from the active Theme (see game/themes.ts).
+// The visual style mirrors the ATSA `play` frontend used with Tomatene:
 // - one wooden pentagon per piece, identical for both players;
 // - the second player's piece (and its kanji) is rotated 180°, NOT recoloured;
 // - kanji are stacked vertically, sized by character count;
 // - promoted pieces use red ink. There is no black/white piece colour split
 //   in Taikyoku Shogi.
-const PIECE_GRADIENT_LIGHT = '#DDD190';
-const PIECE_GRADIENT_DARK = '#D3AE5F';
-const PIECE_INK = '#000000';
-const PROMOTED_INK = '#b40100';
-const PIECE_BORDER = '#000000';
-const COORD_COLOR = '#888';
+const DEFAULT_THEME: Theme = BUILTIN_THEMES[0]!;
 
 /** Font size for vertical kanji, matching the reference (1/2/3+ chars). */
 export function tokenFontSize(symbol: string, cell: number): number {
@@ -74,6 +61,8 @@ export function drawToken(
   color: number,
   promoted: boolean,
   symbol: string,
+  style: PieceStyle = 'classic',
+  palette: ThemeColors = DEFAULT_THEME.colors,
 ): void {
   const pad = Math.max(1, Math.round(cell * 0.04));
   const size = cell - pad * 2;
@@ -99,13 +88,21 @@ export function drawToken(
     ctx.lineTo(left, top + size * 0.215);
   }
   ctx.closePath();
-  const gradient = ctx.createLinearGradient(left, top, left + size, top + size);
-  gradient.addColorStop(0, faceDown ? PIECE_GRADIENT_DARK : PIECE_GRADIENT_LIGHT);
-  gradient.addColorStop(1, faceDown ? PIECE_GRADIENT_LIGHT : PIECE_GRADIENT_DARK);
-  ctx.fillStyle = gradient;
-  ctx.fill();
-  ctx.strokeStyle = PIECE_BORDER;
-  ctx.lineWidth = Math.max(0.7, cell * 0.025);
+  if (style === 'flat') {
+    ctx.fillStyle = faceDown ? palette.pieceDark : palette.pieceLight;
+    ctx.fill();
+  } else if (style === 'outline') {
+    ctx.fillStyle = palette.bg;
+    ctx.fill();
+  } else {
+    const gradient = ctx.createLinearGradient(left, top, left + size, top + size);
+    gradient.addColorStop(0, faceDown ? palette.pieceDark : palette.pieceLight);
+    gradient.addColorStop(1, faceDown ? palette.pieceLight : palette.pieceDark);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+  }
+  ctx.strokeStyle = palette.pieceBorder;
+  ctx.lineWidth = Math.max(0.7, cell * (style === 'outline' ? 0.07 : 0.025));
   ctx.stroke();
 
   // Vertical text. Gote text is rotated with the piece, as in the reference.
@@ -115,7 +112,7 @@ export function drawToken(
   ctx.font = `${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = promoted ? PROMOTED_INK : PIECE_INK;
+  ctx.fillStyle = promoted ? palette.promotedInk : palette.pieceInk;
   ctx.save();
   ctx.translate(cx, cy);
   if (faceDown) ctx.rotate(Math.PI);
@@ -143,8 +140,8 @@ export interface RenderOptions {
   showCoords?: boolean;
   /** Keyboard cursor square, highlighted with a ring. */
   cursor?: Square | null;
-  /** Active theme, used to choose the board palette. */
-  theme?: string;
+  /** Resolved active theme (board/piece colours and styles). */
+  theme?: Theme;
 }
 
 export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void {
@@ -161,11 +158,10 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
     showLegal = true,
     showCoords = true,
     cursor = null,
-    theme = 'auto',
+    theme = DEFAULT_THEME,
   } = opts;
 
-  const palette =
-    theme === 'parchment' ? BOARD_PALETTES.parchment : BOARD_PALETTES.dark;
+  const colors = theme.colors;
   const layout = layoutFor(opts.zoom);
   const { cell, coord, boardPx, width } = layout;
   const W = width;
@@ -176,7 +172,7 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
   const view = (sq: Square | null): Square | null => (sq ? toViewSquare(sq, flip) : null);
 
   // ── Background ──────────────────────────────────────────────
-  ctx.fillStyle = BG;
+  ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, W, H);
 
   // ── Guard: no board state ──────────────────────────────────
@@ -200,14 +196,17 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
     for (let vc = 0; vc < BOARD_SIZE; vc++) {
       const x = cellX(vc);
       const y = cellY(vr);
-      ctx.fillStyle = (vr + vc) % 2 === 0 ? palette.light : palette.dark;
+      const darkSquare =
+        theme.boardStyle === 'contrast' ? mixHex(colors.boardDark, '#000000', 0.22) : colors.boardDark;
+      ctx.fillStyle =
+        theme.boardStyle === 'plain' || (vr + vc) % 2 === 0 ? colors.boardLight : darkSquare;
       ctx.fillRect(x, y, cell, cell);
 
       if (
         (lastFromView && lastFromView[0] === vr && lastFromView[1] === vc) ||
         (lastToView && lastToView[0] === vr && lastToView[1] === vc)
       ) {
-        ctx.fillStyle = LAST_MOVE;
+        ctx.fillStyle = colors.lastMove;
         ctx.fillRect(x, y, cell, cell);
       }
     }
@@ -223,10 +222,10 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
     const isCapture = state.board[tr]?.[tc] != null;
 
     if (isCapture) {
-      ctx.fillStyle = LEGAL_CAPT;
+      ctx.fillStyle = colors.legalCapture;
       ctx.fillRect(x, y, cell, cell);
     } else {
-      ctx.fillStyle = LEGAL_EMPTY;
+      ctx.fillStyle = colors.legalEmpty;
       ctx.beginPath();
       ctx.arc(x + cell / 2, y + cell / 2, Math.max(3, cell * 0.18), 0, Math.PI * 2);
       ctx.fill();
@@ -245,20 +244,20 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
 
       // Selection highlight
       if (selectedView && selectedView[0] === vr && selectedView[1] === vc) {
-        ctx.fillStyle = SEL;
+        ctx.fillStyle = colors.select;
         ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
       }
 
       // Inspector outline
       if (inspectView && inspectView[0] === vr && inspectView[1] === vc) {
-        ctx.strokeStyle = INSPECT;
+        ctx.strokeStyle = colors.inspect;
         ctx.lineWidth = 2;
         ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
       }
 
       // Hover
       if (hoverView && hoverView[0] === vr && hoverView[1] === vc && selectedSq === null) {
-        ctx.fillStyle = HOVER;
+        ctx.fillStyle = colors.hover;
         ctx.fillRect(x, y, cell, cell);
       }
 
@@ -267,12 +266,12 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
       const abbrev = piece.piece;
       const promoted = abbrev.startsWith('+');
       const symbol = useKanji ? pieceKanji(promoted ? abbrev.slice(1) : abbrev) : abbrev;
-      drawToken(ctx, x, y, cell, piece.color, promoted, symbol);
+      drawToken(ctx, x, y, cell, piece.color, promoted, symbol, theme.pieceStyle, colors);
     }
   }
 
   // ── Thin grid lines over the board (after pieces, like the reference) ──
-  ctx.strokeStyle = GRID;
+  ctx.strokeStyle = colors.grid;
   ctx.lineWidth = Math.max(0.6, cell * 0.022);
   ctx.beginPath();
   for (let i = 0; i <= BOARD_SIZE; i++) {
@@ -296,7 +295,7 @@ export function render(ctx: CanvasRenderingContext2D, opts: RenderOptions): void
 
   // ── Coordinates ────────────────────────────────────────────
   if (showCoords) {
-  ctx.fillStyle = COORD_COLOR;
+  ctx.fillStyle = colors.coord;
   ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
   ctx.textBaseline = 'middle';
 

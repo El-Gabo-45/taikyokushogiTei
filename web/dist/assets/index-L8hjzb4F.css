@@ -70,6 +70,73 @@ html[data-theme='light'] {
     --accent-fg: #ffffff;
   }
 }
+
+/* Extra built-in page schemes. A custom theme maps to one of these schemes
+   through its `scheme` field, so imported themes never need to ship CSS. */
+html[data-theme='midnight'] {
+  color-scheme: dark;
+  --bg: #0b1020;
+  --bg-panel: #141c34;
+  --bg-deep: #070b16;
+  --border: #2b3a63;
+  --accent: #ffd166;
+  --accent-2: #7aa2f7;
+  --text: #dce3f5;
+  --muted: #8a99bd;
+  --focus: #ffd166;
+  --button-bg: #1a2542;
+  --button-fg: #dce3f5;
+  --accent-fg: #0b1020;
+}
+
+html[data-theme='forest'] {
+  color-scheme: dark;
+  --bg: #101c14;
+  --bg-panel: #172a1d;
+  --bg-deep: #0a120c;
+  --border: #2f5137;
+  --accent: #f2c14e;
+  --accent-2: #7ee081;
+  --text: #e4efdf;
+  --muted: #8ba482;
+  --focus: #f2c14e;
+  --button-bg: #1f3525;
+  --button-fg: #e4efdf;
+  --accent-fg: #101c14;
+}
+
+html[data-theme='crimson'] {
+  color-scheme: dark;
+  --bg: #23131a;
+  --bg-panel: #331b25;
+  --bg-deep: #160b10;
+  --border: #5c2c3a;
+  --accent: #ff9f68;
+  --accent-2: #e07a8f;
+  --text: #f5e3e5;
+  --muted: #a88b83;
+  --focus: #ffd166;
+  --button-bg: #3d202b;
+  --button-fg: #f5e3e5;
+  --accent-fg: #23131a;
+}
+
+html[data-theme='solar'] {
+  color-scheme: light;
+  --bg: #fdf3dc;
+  --bg-panel: #fffaf0;
+  --bg-deep: #f0e2c0;
+  --border: #d8bd82;
+  --accent: #c47a2c;
+  --accent-2: #3a8fb7;
+  --text: #4a3510;
+  --muted: #7a6640;
+  --focus: #c47a2c;
+  --button-bg: #f0e2c0;
+  --button-fg: #4a3510;
+  --accent-fg: #ffffff;
+}
+
 /* Reset & base — Taikyoku Shogi Web GUI */
 
 * {
@@ -93,7 +160,8 @@ body {
 .app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100vh; /* fallback */
+  height: 100dvh; /* follows the mobile address bar instead of clipping content */
 }
 
 /* Skip link */
@@ -298,6 +366,12 @@ header.header h1 small {
   display: block;
 }
 
+/* Dragging pieces needs the gesture before the browser starts panning.
+   When drag is off, native panning still works on a zoomed-in board. */
+#board-canvas[data-drag='true'] {
+  touch-action: none;
+}
+
 /* Annotation layer sits exactly over the base board and never eats clicks. */
 #board-overlay {
   position: absolute;
@@ -382,7 +456,7 @@ aside.sidebar {
   flex-shrink: 0;
 }
 
-.panel h3 {
+.panel h2 {
   font-size: 10px;
   letter-spacing: 0.8px;
   text-transform: uppercase;
@@ -584,7 +658,7 @@ aside.sidebar {
   gap: 6px;
   flex-wrap: wrap;
 }
-.analysis-head h3 { margin: 0; margin-inline-end: auto; font-size: 13px; }
+.analysis-head h2 { margin: 0; margin-inline-end: auto; font-size: 13px; }
 .analysis-status, .analysis-pv {
   margin: 6px 0 0;
   font-size: 10px;
@@ -734,6 +808,78 @@ input[type='range'] {
   font-family: inherit;
 }
 
+/* Active toggle state (Start game, Auto, Analyze). */
+.toolbar button.active,
+.panel button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Appearance panel: theme picker, style selects and colour editor. */
+.appearance-panel select {
+  font: inherit;
+  font-size: max(1rem, 0.8em);
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  flex: 1;
+  min-inline-size: 0;
+}
+.theme-details summary {
+  cursor: pointer;
+  font-size: 10px;
+  color: var(--accent-2);
+  margin-block-start: 6px;
+  min-block-size: var(--target-size);
+  display: flex;
+  align-items: center;
+}
+.theme-color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 4px 8px;
+  margin-block-start: 6px;
+}
+.theme-color-grid label {
+  font-size: 9px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.theme-color-grid input[type='color'] {
+  inline-size: 28px;
+  block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  cursor: pointer;
+  flex: 1;
+  min-inline-size: 24px;
+}
+.theme-file {
+  inline-size: 100%;
+  font-size: 10px;
+  color: var(--muted);
+}
+.link-button {
+  background: none !important;
+  border: 0 !important;
+  padding: 0 !important;
+  min-block-size: 0 !important;
+  color: var(--accent-2) !important;
+  font-size: 10px;
+  text-decoration: underline;
+}
+.link-button:hover {
+  background: none !important;
+  color: var(--text) !important;
+}
 /* Native dialog — Taikyoku Shogi Web GUI */
 
 dialog {
@@ -810,6 +956,27 @@ dialog button.cancel-row:hover {
   border-color: var(--accent);
 }
 
+/* Help → project modal. Native <dialog> gives focus trapping and Esc for free. */
+.help-project {
+  margin: 0 16px 12px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--border);
+}
+.help-project .hint { margin-block-start: 0; }
+.repo-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 16px 12px;
+}
+.repo-links a {
+  color: var(--accent-2);
+  font-size: 12px;
+  text-decoration: none;
+  padding: 2px 0;
+}
+.repo-links a:hover,
+.repo-links a:focus-visible { text-decoration: underline; }
 /* Developer tools panel — Taikyoku Shogi Web GUI */
 
 .dev-tools {
@@ -821,7 +988,7 @@ dialog button.cancel-row:hover {
   flex-shrink: 0;
 }
 
-.dev-tools h3 {
+.dev-tools h2 {
   font-size: 10px;
   letter-spacing: 0.8px;
   text-transform: uppercase;
@@ -928,7 +1095,7 @@ dialog button.cancel-row:hover {
   background: #1e293b;
 }
 
-.dev-tools h4.dev-subhead {
+.dev-tools h3.dev-subhead {
   font-size: 9px;
   margin-top: 8px;
 }
@@ -945,17 +1112,84 @@ dialog button.cancel-row:hover {
 
 /* Responsive — Taikyoku Shogi Web GUI */
 
+/* The board is a wide 2D surface: let it scroll inside its own labelled
+   region rather than widening the page (WCAG 1.4.10). */
+.board-wrap {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 @media (max-width: 900px) {
   .main {
     flex-direction: column;
     align-items: stretch;
     overflow-y: auto;
+    padding: 8px;
   }
   aside.sidebar {
     width: 100%;
     overflow: visible;
+    padding-inline: 2px;
   }
   .board-wrap {
     align-self: center;
+    max-inline-size: 100%;
+  }
+
+  header.header {
+    padding: 8px max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
+    padding-block-start: max(8px, env(safe-area-inset-top));
+    gap: 8px;
+  }
+  header.header h1 {
+    white-space: normal;
+    font-size: clamp(1rem, 0.9rem + 1vw, 1.25rem);
+  }
+  .status-bar {
+    margin-inline-start: 0;
+    inline-size: 100%;
+    justify-content: space-between;
+  }
+  .zoom input {
+    inline-size: clamp(70px, 24vw, 120px);
+  }
+  .site-footer {
+    padding-inline-end: max(6px, env(safe-area-inset-right));
+    padding-inline-start: max(6px, env(safe-area-inset-left));
+    padding-block-end: max(6px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Touch screens need larger, well-separated targets. */
+@media (pointer: coarse) {
+  :where(.toolbar button, .panel button, .toolbar select, .panel select) {
+    min-block-size: var(--target-size);
+    min-inline-size: var(--target-size);
+  }
+  .theme-color-grid input[type='color'] {
+    inline-size: 36px;
+    block-size: 36px;
+  }
+  .zoom input {
+    min-block-size: 36px;
+  }
+}
+
+/* Long unbroken strings (URLs, TSFEN) must never force sideways scrolling. */
+:where(.panel, .toolbar, .site-footer) {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

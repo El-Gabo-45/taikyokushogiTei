@@ -9,7 +9,7 @@
   flex-shrink: 0;
 }
 
-.dev-tools h3 {
+.dev-tools h2 {
   font-size: 10px;
   letter-spacing: 0.8px;
   text-transform: uppercase;
@@ -116,7 +116,7 @@
   background: #1e293b;
 }
 
-.dev-tools h4.dev-subhead {
+.dev-tools h3.dev-subhead {
   font-size: 9px;
   margin-top: 8px;
 }

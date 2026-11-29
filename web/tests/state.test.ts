@@ -524,7 +524,7 @@ describe('GameState view settings', () => {
     state.setZoom(1000);
     expect(state.settings.zoom).toBe(1.8);
     state.setZoom(0.01);
-    expect(state.settings.zoom).toBe(0.7);
+    expect(state.settings.zoom).toBe(0.3);
   });
 
   it('notifies subscribers', () => {
@@ -540,17 +540,57 @@ describe('GameState view settings', () => {
 });
 
 describe('GameState display preferences and keyboard cursor', () => {
-  it('cycles the colour theme', () => {
+  it('cycles every built-in colour theme', () => {
     const state = freshState();
     expect(state.settings.theme).toBe('auto');
-    state.cycleTheme();
-    expect(state.settings.theme).toBe('dark');
-    state.cycleTheme();
-    expect(state.settings.theme).toBe('light');
-    state.cycleTheme();
-    expect(state.settings.theme).toBe('parchment');
-    state.cycleTheme();
+    for (const id of ['dark', 'light', 'parchment', 'midnight', 'forest', 'crimson', 'solar', 'auto']) {
+      state.cycleTheme();
+      expect(state.settings.theme).toBe(id);
+    }
+  });
+
+  it('validates, imports, exports and deletes custom themes', () => {
+    const state = freshState();
+    const theme = JSON.parse(state.exportThemeJson());
+    theme.id = 'my-theme';
+    theme.name = 'My theme';
+    expect(state.importThemeJson('{broken')).toMatchObject({ ok: false });
+    expect(state.importThemeJson(JSON.stringify({ ...theme, scheme: 'nope' }))).toMatchObject({
+      ok: false,
+    });
+    expect(state.importThemeJson(JSON.stringify(theme))).toMatchObject({ ok: true, name: 'My theme' });
+    expect(state.settings.theme).toBe('my-theme');
+    expect(state.activeTheme.colors.boardLight).toBe(theme.colors.boardLight);
+    expect(state.allThemes).toHaveLength(9);
+    state.deleteCustomTheme('my-theme');
     expect(state.settings.theme).toBe('auto');
+    expect(state.allThemes).toHaveLength(8);
+  });
+
+  it('clones a built-in theme when its appearance is edited', () => {
+    const state = freshState();
+    state.setTheme('dark');
+    state.saveCurrentAsTheme('custom-dark', 'Dark (custom)');
+    expect(state.settings.theme).toBe('custom-dark');
+    expect(state.activeTheme.pieceStyle).toBe('classic');
+  });
+
+  it('toggles drag-to-move without breaking click input', () => {
+    const state = freshState();
+    expect(state.settings.dragMove).toBe(true);
+    state.setDragMove(false);
+    expect(state.settings.dragMove).toBe(false);
+  });
+
+  it('detects two-computer games from the mode and the Players panel', () => {
+    const state = freshState();
+    state.settings.mode = 'ai_vs_ai';
+    expect(state.computerControlled()).toBe(true);
+    state.settings.mode = 'human_vs_ai';
+    expect(state.computerControlled()).toBe(false);
+    state.setController(0, 'ai');
+    state.setController(1, 'random');
+    expect(state.computerControlled()).toBe(true);
   });
 
   it('toggles legal markers and coordinates', () => {

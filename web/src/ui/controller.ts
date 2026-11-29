@@ -7,9 +7,10 @@
  */
 
 import type { GameState } from '../game/state';
-import type { BoardState, MoveData, Square } from '../types/board';
+import type { BoardState, CellData, MoveData, Square } from '../types/board';
 import { fromViewSquare } from '../game/view';
-import { layoutFor, render, renderOverlay } from './renderer';
+import { pieceKanji } from '../data/kanji';
+import { drawToken, layoutFor, render, renderOverlay } from './renderer';
 import { openChoiceModal } from './modal';
 
 export class Controller {
@@ -20,6 +21,15 @@ export class Controller {
   private readonly state: GameState;
   private hoverSq: Square | null = null;
   private rafId = 0;
+
+  // Pointer drag-to-move. Click-click and keyboard navigation remain intact:
+  // a press without movement is left to the normal click handler.
+  private dragFrom: Square | null = null;
+  private dragOrigin: { x: number; y: number } | null = null;
+  private dragPx: { px: number; py: number } | null = null;
+  private dragPointerId: number | null = null;
+  private dragActive = false;
+  private suppressClick = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -34,7 +44,14 @@ export class Controller {
     this.state = state;
 
     this.bindEvents();
-    state.subscribe(() => this.scheduleDraw());
+    state.subscribe(() => {
+      // touch-action must be set before the gesture starts: with drag enabled
+      // the canvas consumes touch gestures; with it disabled the board can be
+      // panned natively when zoomed in.
+      this.canvas.dataset['drag'] = String(this.state.settings.dragMove);
+      this.scheduleDraw();
+    });
+    this.canvas.dataset['drag'] = String(this.state.settings.dragMove);
   }
 
   // ---------------------------------------------------------------
@@ -69,10 +86,90 @@ export class Controller {
   private bindEvents(): void {
     this.canvas.addEventListener('mousemove', (e) => this.onMouseMove(e));
     this.canvas.addEventListener('mouseleave', () => this.onMouseLeave());
-    this.canvas.addEventListener('click', (e) => void this.onClick(e));
+    this.canvas.addEventListener('click', (e) => this.onClick(e));
+    this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    this.canvas.addEventListener('pointerup', (e) => void this.onPointerUp(e));
+    this.canvas.addEventListener('pointercancel', () => this.clearDrag());
+    this.canvas.addEventListener('lostpointercapture', () => this.clearDrag());
     this.canvas.addEventListener('keydown', (e) => this.onKeyDown(e));
     // DPR can change when the window moves to another monitor; redraw sharply.
     window.addEventListener('resize', () => this.scheduleDraw());
+  }
+
+  // ---------------------------------------------------------------
+  // Drag to move (pointer events: mouse, pen and touch)
+  // ---------------------------------------------------------------
+
+  private onPointerDown(e: PointerEvent): void {
+    if (!this.state.settings.dragMove || e.button !== 0 || this.state.promotionChoice) return;
+    const board = this.state.board;
+    if (!board || board.game_over || this.state.busy) return;
+    const { px, py } = this.mousePos(e);
+    const sq = this.pixelToSquare(px, py);
+    if (!sq) return;
+    const piece: CellData | null = board.board[sq[0]]?.[sq[1]] ?? null;
+    if (!piece || piece.color !== board.side_to_move) return;
+
+    this.dragFrom = sq;
+    this.dragOrigin = { x: e.clientX, y: e.clientY };
+    this.dragPointerId = e.pointerId;
+    this.canvas.setPointerCapture(e.pointerId);
+  }
+
+  private onPointerMove(e: PointerEvent): void {
+    if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
+    const origin = this.dragOrigin;
+    if (!origin) return;
+    if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 4) {
+      this.dragActive = true;
+      const [r, c] = this.dragFrom;
+      void this.state.select(r, c);
+      void this.state.inspect(r, c);
+    }
+    if (!this.dragActive) return;
+    const { px, py } = this.mousePos(e);
+    this.dragPx = { px, py };
+    this.hoverSq = this.pixelToSquare(px, py);
+    this.canvas.style.cursor = 'grabbing';
+    this.scheduleDraw();
+  }
+
+  private async onPointerUp(e: PointerEvent): Promise<void> {
+    if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
+    const from = this.dragFrom;
+    const active = this.dragActive;
+    const { px, py } = this.mousePos(e);
+    const target = this.pixelToSquare(px, py);
+    this.clearDrag();
+    if (!active) return; // a tap: let the click handler perform the selection
+
+    // The follow-up click must not re-activate the destination square.
+    this.suppressClick = true;
+    this.state.cursor = target ?? from;
+    if (!target || (target[0] === from[0] && target[1] === from[1])) return;
+
+    // Re-fetch in case the move started before the legal-move request returned.
+    await this.state.select(from[0], from[1]);
+    const matches = this.state.legalMoves.filter(
+      (m) => m.to[0] === target[0] && m.to[1] === target[1],
+    );
+    if (matches.length) await this.handleTarget(matches);
+    else this.state.clearSelection();
+  }
+
+  private clearDrag(): void {
+    if (this.dragPointerId !== null && this.canvas.hasPointerCapture(this.dragPointerId)) {
+      this.canvas.releasePointerCapture(this.dragPointerId);
+    }
+    this.dragFrom = null;
+    this.dragOrigin = null;
+    this.dragPx = null;
+    this.dragPointerId = null;
+    this.dragActive = false;
+    this.hoverSq = null;
+    this.canvas.style.cursor = 'default';
+    this.scheduleDraw();
   }
 
   /** Arrow keys move a visible board cursor; Enter/Space activates it. */
@@ -128,6 +225,14 @@ export class Controller {
       if (this.state.legalMoves.some((m) => m.to[0] === r && m.to[1] === c)) return 'pointer';
     }
     const cell = board.board[r]?.[c];
+    if (
+      this.state.settings.dragMove &&
+      cell &&
+      cell.color === board.side_to_move &&
+      !board.game_over
+    ) {
+      return 'grab';
+    }
     return cell ? 'pointer' : 'default';
   }
 
@@ -139,6 +244,10 @@ export class Controller {
   }
 
   private async onClick(e: MouseEvent): Promise<void> {
+    if (this.suppressClick) {
+      this.suppressClick = false;
+      return;
+    }
     const { px, py } = this.mousePos(e);
     const sq = this.pixelToSquare(px, py);
     if (!sq) return;
@@ -337,8 +446,36 @@ export class Controller {
       showLegal: this.state.settings.showLegal,
       showCoords: this.state.settings.showCoords,
       cursor: this.state.cursor,
-      theme: this.state.settings.theme,
+      theme: this.state.activeTheme,
     });
+
+    // Ghost of the piece under the pointer while dragging.
+    if (this.dragActive && this.dragFrom && this.dragPx) {
+      const piece = board.board[this.dragFrom[0]]?.[this.dragFrom[1]];
+      if (piece) {
+        const theme = this.state.activeTheme;
+        const abbrev = piece.piece;
+        const promoted = abbrev.startsWith('+');
+        const symbol = this.state.settings.useKanji
+          ? pieceKanji(promoted ? abbrev.slice(1) : abbrev)
+          : abbrev;
+        const { cell } = layoutFor(this.state.settings.zoom);
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.85;
+        drawToken(
+          this.ctx,
+          this.dragPx.px - cell / 2,
+          this.dragPx.py - cell / 2,
+          cell,
+          piece.color,
+          promoted,
+          symbol,
+          theme.pieceStyle,
+          theme.colors,
+        );
+        this.ctx.restore();
+      }
+    }
 
     if (!this.overlay || !this.overlayCtx) return;
     if (this.overlay.width !== backing || this.overlay.height !== backing) {

@@ -31,7 +31,8 @@ import {
 } from './game/export';
 import { Controller } from './ui/controller';
 import { bindScoreChartScrub, updatePanels } from './ui/panel';
-import { MAX_ZOOM, MIN_ZOOM } from './game/view';
+import { fitZoom, MAX_ZOOM, MIN_ZOOM } from './game/view';
+import { themeTemplate, type Theme } from './game/themes';
 import { describeSearch, telemetrySeries } from './ui/telemetry';
 
 // ── Bootstrap ──────────────────────────────────────────────────────
@@ -49,13 +50,18 @@ bindScoreChartScrub(state);
 // Update DOM panels whenever the game state changes.
 state.subscribe(() => updatePanels(state));
 
-/** Apply the user's colour-scheme preference without overriding root font size. */
+/** Apply the active theme's page scheme without overriding root font size.
+ *  The board/piece colours are applied by the renderer via RenderOptions.theme. */
 function applyTheme(): void {
-  const theme = state.settings.theme;
-  if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme', theme);
-  // Parchment is a page-wide theme; the board palette is applied by the
-  // renderer through RenderOptions.theme.
+  const scheme = state.activeTheme.scheme;
+  if (scheme === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', scheme);
+  // Keep the mobile browser chrome in sync with the page (pure metadata).
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (bg) meta.content = bg;
+  }
 }
 state.subscribe(applyTheme);
 applyTheme();
@@ -114,18 +120,153 @@ function syncControlsFromSettings(): void {
   $('btn-eval-bar').setAttribute('aria-pressed', String(state.settings.showEvalBar));
   $('btn-legal').setAttribute('aria-pressed', String(state.settings.showLegal));
   $('btn-coords').setAttribute('aria-pressed', String(state.settings.showCoords));
-  $('btn-theme').textContent = `Theme: ${state.settings.theme}`;
+  $('btn-theme').textContent = `Theme: ${state.activeTheme.name}`;
   $('btn-eval-side').textContent = `Eval: ${state.settings.evalSide}`;
   select('black-controller').value = state.settings.controllers[0];
   select('white-controller').value = state.settings.controllers[1];
   $<HTMLInputElement>('black-depth').value = String(state.settings.controllerDepth[0]);
   $<HTMLInputElement>('white-depth').value = String(state.settings.controllerDepth[1]);
+  syncModeControls();
+}
+
+/** Hide controls that make no sense for computer-vs-computer modes. */
+function syncModeControls(): void {
+  const computer = state.computerControlled();
+  $('color-group').hidden = computer;
+  $('depth-group').hidden =
+    state.settings.mode === 'random_vs_random' && !state.settings.useControllers;
+  $('btn-start').hidden = !computer;
+}
+
+/** Fit the whole 36×36 board inside the available space (mobile-friendly). */
+function fitBoard(): void {
+  const wrap = document.querySelector<HTMLElement>('.board-wrap');
+  const sidebar = document.querySelector<HTMLElement>('.sidebar');
+  const narrow = window.matchMedia('(max-width: 900px)').matches;
+  const available = narrow
+    ? Math.min(window.innerWidth - 24, wrap?.clientWidth ?? Infinity)
+    : Math.min(
+        window.innerWidth - (sidebar?.offsetWidth ?? 310) - 40,
+        wrap?.clientWidth ?? Infinity,
+      );
+  state.setZoom(fitZoom(Math.max(280, available)));
+  const zoom = $<HTMLInputElement>('zoom-range');
+  zoom.value = String(Math.round(state.settings.zoom * 100));
+  $('zoom-label').textContent = `${Math.round(state.settings.zoom * 100)}%`;
+}
+
+// ── Appearance panel ───────────────────────────────────────────────
+
+const COLOR_FIELDS = [
+  'boardLight',
+  'boardDark',
+  'bg',
+  'pieceLight',
+  'pieceDark',
+  'pieceInk',
+  'promotedInk',
+  'pieceBorder',
+  'coord',
+  'select',
+] as const;
+
+const colorInputId = (key: (typeof COLOR_FIELDS)[number]): string =>
+  `color-${key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+
+/** `<input type="color">` only accepts #rrggbb; normalise saved values. */
+function asColorInput(value: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+  const short = /^#([0-9a-f]{3})$/i.exec(value);
+  if (short) return `#${[...short[1]!].map((c) => c + c).join('')}`;
+  return '#000000';
+}
+
+/** Clone the active theme into a custom one before applying an edit. */
+function editTheme(mutate: (theme: Theme) => Theme): void {
+  const current = state.activeTheme;
+  const isCustom = current.id.startsWith('custom-');
+  state.addCustomTheme(
+    mutate({
+      ...current,
+      id: isCustom ? current.id : `custom-${current.id}`,
+      name: isCustom ? current.name : `${current.name} (custom)`,
+      colors: { ...current.colors },
+    }),
+  );
+  syncAppearance();
+}
+
+function syncAppearance(): void {
+  const theme = state.activeTheme;
+  const picker = select('theme-select');
+  const themes = state.allThemes;
+  const signature = themes.map((t) => `${t.id}:${t.name}`).join('|');
+  if (picker.dataset['signature'] !== signature) {
+    picker.dataset['signature'] = signature;
+    picker.replaceChildren(
+      ...themes.map((t) => {
+        const option = document.createElement('option');
+        option.value = t.id;
+        option.textContent = t.name;
+        return option;
+      }),
+    );
+  }
+  picker.value = theme.id;
+  $('theme-name').textContent = theme.name;
+  select('board-style-select').value = theme.boardStyle;
+  select('piece-style-select').value = theme.pieceStyle;
+  for (const key of COLOR_FIELDS) {
+    $<HTMLInputElement>(colorInputId(key)).value = asColorInput(theme.colors[key]);
+  }
+  const custom = state.customThemes.some((t) => t.id === theme.id);
+  const del = $<HTMLButtonElement>('btn-theme-delete');
+  del.setAttribute('aria-disabled', String(!custom));
+  del.title = custom ? 'Delete this imported theme' : 'Only custom themes can be deleted';
+  $('btn-theme').textContent = `Theme: ${theme.name}`;
+}
+
+function setThemeMessage(text: string): void {
+  $('theme-message').textContent = text;
+}
+
+function downloadTheme(): void {
+  const theme = state.activeTheme;
+  downloadText(state.exportThemeJson(), `taikyoku-theme-${theme.id}.json`, 'application/json');
+  setThemeMessage(`Downloaded “${theme.name}” as JSON.`);
+}
+
+async function copyTheme(text: string, label: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    setThemeMessage(`${label} copied to clipboard.`);
+  } catch {
+    setThemeMessage('Clipboard blocked — select the JSON in the Load / share panel instead.');
+  }
+}
+
+/** Reset and immediately start an automatic game (fixes "AI vs AI does nothing"). */
+async function startComputerGame(): Promise<void> {
+  readSettingsFromControls();
+  state.setAutoPlay(false);
+  await state.reset();
+  state.setAutoPlay(true);
+  state.announce(state.settings.mode === 'ai_vs_ai' ? 'AI vs AI started' : 'Random vs Random started', 'success');
 }
 
 $('btn-new').addEventListener('click', () => {
   readSettingsFromControls();
   state.setAutoPlay(false);
-  void state.reset();
+  void state.reset().then(syncModeControls);
+});
+
+$('btn-start').addEventListener('click', () => {
+  if (state.settings.autoPlay) {
+    state.setAutoPlay(false);
+    state.announce('Game paused', 'info');
+  } else {
+    void startComputerGame();
+  }
 });
 
 $('btn-undo').addEventListener('click', () => void state.undo(1));
@@ -137,6 +278,18 @@ $('btn-auto').addEventListener('click', () => {
 
 $('btn-kanji').addEventListener('click', () => state.toggleKanji());
 $('btn-flip').addEventListener('click', () => state.toggleFlip());
+$('btn-drag').addEventListener('click', () => {
+  state.setDragMove(!state.settings.dragMove);
+  syncControlsFromSettings();
+  state.announce(
+    state.settings.dragMove ? 'Drag to move enabled' : 'Drag to move disabled — click-click still works',
+    'info',
+  );
+});
+$('btn-fit').addEventListener('click', () => {
+  fitBoard();
+  state.announce('Board fitted to screen', 'info');
+});
 $('btn-eval-bar').addEventListener('click', () => {
   state.toggleEvalBar();
   syncControlsFromSettings();
@@ -161,15 +314,79 @@ $('btn-eval-side').addEventListener('click', () => {
 // ── Players panel (per-side controllers) ────────────────────────────
 select('black-controller').addEventListener('change', (event) => {
   state.setController(0, (event.target as HTMLSelectElement).value as ControllerKind);
+  syncModeControls();
 });
 select('white-controller').addEventListener('change', (event) => {
   state.setController(1, (event.target as HTMLSelectElement).value as ControllerKind);
+  syncModeControls();
 });
 $<HTMLInputElement>('black-depth').addEventListener('change', (event) => {
   state.setControllerDepth(0, Number((event.target as HTMLInputElement).value));
 });
 $<HTMLInputElement>('white-depth').addEventListener('change', (event) => {
   state.setControllerDepth(1, Number((event.target as HTMLInputElement).value));
+});
+
+// ── Appearance: themes, piece/board styles, loader ──────────────────
+select('theme-select').addEventListener('change', (event) => {
+  state.setTheme((event.target as HTMLSelectElement).value);
+  syncAppearance();
+});
+select('board-style-select').addEventListener('change', (event) => {
+  const value = (event.target as HTMLSelectElement).value as Theme['boardStyle'];
+  editTheme((t) => ({ ...t, boardStyle: value }));
+});
+select('piece-style-select').addEventListener('change', (event) => {
+  const value = (event.target as HTMLSelectElement).value as Theme['pieceStyle'];
+  editTheme((t) => ({ ...t, pieceStyle: value }));
+});
+for (const key of COLOR_FIELDS) {
+  $<HTMLInputElement>(colorInputId(key)).addEventListener('input', (event) => {
+    const value = (event.target as HTMLInputElement).value;
+    editTheme((t) => ({ ...t, colors: { ...t.colors, [key]: value } }));
+  });
+}
+$('btn-theme-delete').addEventListener('click', () => {
+  if (state.customThemes.some((t) => t.id === state.settings.theme)) {
+    const name = state.activeTheme.name;
+    state.deleteCustomTheme(state.settings.theme);
+    setThemeMessage(`Deleted “${name}”.`);
+    syncAppearance();
+  }
+});
+$('btn-theme-export').addEventListener('click', downloadTheme);
+$('btn-theme-copy').addEventListener('click', () => void copyTheme(state.exportThemeJson(), 'Theme JSON'));
+$('btn-theme-template').addEventListener('click', () =>
+  void copyTheme(JSON.stringify(themeTemplate(), null, 2), 'Theme template'),
+);
+$('btn-theme-reset').addEventListener('click', () => {
+  state.resetTheme();
+  setThemeMessage('Theme reset to Auto.');
+  syncAppearance();
+});
+$('btn-theme-format').addEventListener('click', () => repoDialog.showModal());
+$<HTMLInputElement>('theme-import-file').addEventListener('change', async (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  const result = state.importThemeJson(await file.text());
+  setThemeMessage(result.ok ? `Loaded theme “${result.name}”.` : (result.error ?? 'Import failed.'));
+  syncAppearance();
+  (event.target as HTMLInputElement).value = '';
+});
+$('btn-theme-import').addEventListener('click', () => {
+  const json = $<HTMLTextAreaElement>('theme-import-json').value;
+  if (!json.trim()) {
+    setThemeMessage('Paste theme JSON or choose a .json file first.');
+    return;
+  }
+  const result = state.importThemeJson(json);
+  setThemeMessage(result.ok ? `Loaded theme “${result.name}”.` : (result.error ?? 'Import failed.'));
+  syncAppearance();
+});
+
+state.subscribe(() => {
+  syncAppearance();
+  syncModeControls();
 });
 
 // ── Game library ───────────────────────────────────────────────────
@@ -221,8 +438,11 @@ $<HTMLInputElement>('review-slider').addEventListener('change', (event) => {
 
 // Native dialog: the browser makes the rest of the page inert and traps focus.
 const helpDialog = $<HTMLDialogElement>('help-dialog');
+const repoDialog = $<HTMLDialogElement>('repo-dialog');
 $('btn-help').addEventListener('click', () => helpDialog.showModal());
 $('help-close').addEventListener('click', () => helpDialog.close());
+$('btn-repo-info').addEventListener('click', () => repoDialog.showModal());
+$('repo-close').addEventListener('click', () => repoDialog.close());
 $('btn-analyze').addEventListener('click', () => state.toggleAnalysis());
 $('btn-ai-move').addEventListener('click', () => void state.aiMove());
 
@@ -232,7 +452,14 @@ $<HTMLInputElement>('zoom-range').addEventListener('input', (event) => {
   $('zoom-label').textContent = `${Math.round(state.settings.zoom * 100)}%`;
 });
 
-select('mode-select').addEventListener('change', readSettingsFromControls);
+select('mode-select').addEventListener('change', () => {
+  state.setUseControllers(false);
+  readSettingsFromControls();
+  syncModeControls();
+  if (state.computerControlled()) {
+    state.announce('Two computer players: press ▶ Start game to begin.', 'info');
+  }
+});
 select('color-select').addEventListener('change', readSettingsFromControls);
 select('ai-depth').addEventListener('change', readSettingsFromControls);
 
@@ -619,6 +846,10 @@ async function bootstrap(): Promise<void> {
   }
 
   syncControlsFromSettings();
+  // Give phones the whole board without horizontal panning by default; the
+  // zoom slider and Fit button are still available afterwards.
+  if (window.matchMedia('(max-width: 900px)').matches) fitBoard();
+  syncAppearance();
   await state.init();
   if (useWasm) state.announce('WebAssembly mode — no server required', 'success');
 }

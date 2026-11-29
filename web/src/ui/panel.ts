@@ -7,6 +7,7 @@
 
 import type { GameState } from '../game/state';
 import { pieceKanji } from '../data/kanji';
+import type { Theme } from '../game/themes';
 import { drawToken } from './renderer';
 import {
   chartPoints,
@@ -148,6 +149,19 @@ export function updatePanels(state: GameState): void {
   if (flipBtn) {
     flipBtn.setAttribute('aria-pressed', String(state.settings.flip));
     flipBtn.textContent = state.settings.flip ? 'Flip ↺' : 'Flip';
+  }
+
+  const startBtn = $('btn-start');
+  if (startBtn) {
+    startBtn.hidden = !state.computerControlled();
+    startBtn.textContent = state.settings.autoPlay ? '⏹ Stop game' : '▶ Start game';
+    startBtn.setAttribute('aria-pressed', String(state.settings.autoPlay));
+    startBtn.classList.toggle('active', state.settings.autoPlay);
+  }
+  const dragBtn = $('btn-drag');
+  if (dragBtn) {
+    dragBtn.setAttribute('aria-pressed', String(state.settings.dragMove));
+    dragBtn.textContent = state.settings.dragMove ? 'Drag: on' : 'Drag: off';
   }
 
   setDisabled('btn-undo', board.move_log.length === 0);
@@ -300,12 +314,12 @@ function updateInspector(state: GameState): void {
     setText('inspect-betza', '');
     setText('inspect-tags', '');
     if (hint) hint.textContent = 'Hover/click any piece to inspect its movement data.';
-    drawPiecePreview(null);
+    drawPiecePreview(null, state.activeTheme);
     return;
   }
 
   const { piece, info, square } = inspection;
-  drawPiecePreview(piece);
+  drawPiecePreview(piece, state.activeTheme);
   setText('inspect-title', `(${square[0]}, ${square[1]}) · ${sideName(piece.color)}`);
   setText('inspect-name', info?.name ?? piece.name);
   setText('inspect-abbrev', `[${piece.piece}]`);
@@ -331,7 +345,10 @@ function updateInspector(state: GameState): void {
 }
 
 /** Enlarged token of the inspected piece, using the same renderer as the board. */
-function drawPiecePreview(piece: import('../types/board').CellData | null): void {
+function drawPiecePreview(
+  piece: import('../types/board').CellData | null,
+  theme: Theme,
+): void {
   const canvas = $<HTMLCanvasElement>('inspect-piece');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -355,6 +372,8 @@ function drawPiecePreview(piece: import('../types/board').CellData | null): void
     piece.color,
     promoted,
     pieceKanji(promoted ? abbrev.slice(1) : abbrev),
+    theme.pieceStyle,
+    theme.colors,
   );
 }
 

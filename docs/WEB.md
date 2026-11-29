@@ -86,8 +86,15 @@ cd web && npm install && npm run build && cd ..
 
 ## Features
 
-- **Game modes**: Human vs Random, Human vs AI, Random vs Random, AI vs AI
+- **Game modes**: Human vs Random, Human vs AI, Random vs Random, AI vs AI.
+  For the two-computer modes the toolbar shows a **▶ Start game / ⏹ Stop game**
+  button (selecting the mode and pressing it starts the game immediately);
+  the "Play as" group is hidden while it does not apply.
 - Play as **Black or White**; pick the AI strength (Random, D1–D3)
+- **Drag to move**: press and drag one of your pieces onto a highlighted legal
+  square (mouse, pen or touch). A press without movement still selects, so
+  click-click and keyboard input keep working. Toggle it with the **Drag**
+  button; on touch screens disabling it restores native board panning.
 - Click a piece to see its legal moves highlighted on the board
   (green = move, red = capture); a modal disambiguates promotion/igui moves
 - **Piece Inspector**: click any piece to see its name, value, promotion,
@@ -120,8 +127,21 @@ cd web && npm install && npm run build && cd ..
   pieces. A completed `Analyze` shows the best move as a green arrow.
 - **Per-side Players panel**: choose Human / AI / Random and a search depth for
   Black and White independently. Two computer players need the Auto toggle.
-- **Parchment theme**: the `Theme` button now cycles auto → dark → light →
-  parchment; parchment uses the warm beige palette with a matching board.
+- **Eight built-in themes**: the `Theme` button cycles auto → dark → light →
+  parchment → midnight → forest → crimson → solar → auto. The **Appearance**
+  panel adds board styles (classic/plain/contrast), piece styles
+  (wooden/flat/outline) and a colour editor; any edit is saved as a custom
+  theme in `localStorage`. Custom themes can be downloaded, copied, pasted or
+  loaded from a `.json` file. The format is documented in
+  [docs/THEMES.md](THEMES.md) and linked from the Help modal.
+- **Mobile layout**: the board auto-fits small screens at startup, the Fit
+  button re-fits it afterwards, controls use 44px touch targets on coarse
+  pointers, and layout follows the dynamic viewport height and safe-area
+  insets. Zoom can go down to 30% for narrow phones.
+- **Search-friendly metadata**: semantic landmarks, `lang`, canonical URL,
+  author/robots/theme-color tags, Open Graph/Twitter cards, a
+  `SoftwareApplication` JSON-LD block, `robots.txt` and `sitemap.xml`. These
+  are machine-readable only and do not change the rendered interface.
 - **Sparse coordinates**: every sixth file/rank (plus the last) is labelled to
   reduce clutter on the 36×36 board.
 - **Taikyoku-style pieces**: wooden shogi pentagons on a wood board with a thin
@@ -160,7 +180,9 @@ cd web && npm install && npm run build && cd ..
 - **Keyboard board navigation**: focus the canvas, use arrow keys to move a
   visible cyan cursor (blocked at the board edge so native scrolling still
   works), then Enter/Space to select a piece or play a move. The Help button
-  (or `?`) opens a native `<dialog>` with all shortcuts.
+  (or `?`) opens a native `<dialog>` with all shortcuts and a **View project
+  on GitHub** button that opens a second modal with the repository, issues,
+  releases, docs and theme-format links.
 - **Accessibility**: OS text-scale opt-in, a polite live region announces turn,
   selection and cursor changes, visible `:focus-visible` rings, 24px minimum
   touch targets (44px on coarse pointers), reduced-motion-friendly transitions

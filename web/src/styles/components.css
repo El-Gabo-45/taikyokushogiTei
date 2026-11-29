@@ -9,7 +9,7 @@
   flex-shrink: 0;
 }
 
-.panel h3 {
+.panel h2 {
   font-size: 10px;
   letter-spacing: 0.8px;
   text-transform: uppercase;
@@ -211,7 +211,7 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-.analysis-head h3 { margin: 0; margin-inline-end: auto; font-size: 13px; }
+.analysis-head h2 { margin: 0; margin-inline-end: auto; font-size: 13px; }
 .analysis-status, .analysis-pv {
   margin: 6px 0 0;
   font-size: 10px;
@@ -359,4 +359,77 @@ input[type='range'] {
   border-radius: 3px;
   padding: 0 3px;
   font-family: inherit;
+}
+
+/* Active toggle state (Start game, Auto, Analyze). */
+.toolbar button.active,
+.panel button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Appearance panel: theme picker, style selects and colour editor. */
+.appearance-panel select {
+  font: inherit;
+  font-size: max(1rem, 0.8em);
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  flex: 1;
+  min-inline-size: 0;
+}
+.theme-details summary {
+  cursor: pointer;
+  font-size: 10px;
+  color: var(--accent-2);
+  margin-block-start: 6px;
+  min-block-size: var(--target-size);
+  display: flex;
+  align-items: center;
+}
+.theme-color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 4px 8px;
+  margin-block-start: 6px;
+}
+.theme-color-grid label {
+  font-size: 9px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.theme-color-grid input[type='color'] {
+  inline-size: 28px;
+  block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  cursor: pointer;
+  flex: 1;
+  min-inline-size: 24px;
+}
+.theme-file {
+  inline-size: 100%;
+  font-size: 10px;
+  color: var(--muted);
+}
+.link-button {
+  background: none !important;
+  border: 0 !important;
+  padding: 0 !important;
+  min-block-size: 0 !important;
+  color: var(--accent-2) !important;
+  font-size: 10px;
+  text-decoration: underline;
+}
+.link-button:hover {
+  background: none !important;
+  color: var(--text) !important;
 }

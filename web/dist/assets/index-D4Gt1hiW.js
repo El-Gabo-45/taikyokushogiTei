@@ -5893,9 +5893,21 @@ function fetchLogs(limit = 50) {
 	if (activeBackend) return activeBackend.fetchLogs(limit);
 	return get(`/api/logs?limit=${limit}`, logsResponseSchema);
 }
-// src/game/view.ts
-var MIN_ZOOM = .7;
+var MIN_ZOOM = .3;
 var MAX_ZOOM = 1.8;
+/** Canvas size for a zoom factor. Mirrors renderer.layoutFor (kept here so
+*  the view helpers stay free of canvas/DOM imports). */
+function layoutWidth(zoom) {
+	const cell = Math.max(8, Math.round(28 * zoom));
+	return Math.max(10, Math.round(18 * zoom)) * 2 + cell * 36;
+}
+/** Largest zoom whose board fits `available` CSS pixels (mobile "Fit" button). */
+function fitZoom(available) {
+	if (!Number.isFinite(available) || available <= 0) return 1;
+	let zoom = clampZoom((available - 8) / 1044);
+	while (zoom > .3 && layoutWidth(zoom) > available) zoom = Math.max(MIN_ZOOM, zoom - .01);
+	return Math.floor(zoom * 100) / 100;
+}
 /** Map a board square to its on-screen square (flip = 180° rotation). */
 function toViewSquare([r, c], flip) {
 	return flip ? [35 - r, 35 - c] : [r, c];
@@ -5954,9 +5966,233 @@ function chartPoints(values, width, height, padding = 3) {
 		y: padding + usableH / 2 - v / maxAbs * (usableH / 2)
 	}));
 }
+// src/game/themes.ts
+/**
+* Theme definitions and validation.
+*
+* A theme is plain JSON: it maps to one of the page colour schemes in
+* `styles/vars.css` and carries every colour the canvas renderer needs for
+* the board, pieces and highlights. Custom themes are loaded from a file or
+* pasted as JSON, validated with Zod, and persisted in localStorage. The
+* public format is documented in docs/THEMES.md.
+*/
+var THEME_SCHEMES = [
+	"auto",
+	"dark",
+	"light",
+	"parchment",
+	"midnight",
+	"forest",
+	"crimson",
+	"solar"
+];
+var BOARD_STYLES = [
+	"classic",
+	"plain",
+	"contrast"
+];
+var PIECE_STYLES = [
+	"classic",
+	"flat",
+	"outline"
+];
+var color = string().min(1).max(64).regex(/^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-zA-Z]+)$/, "Use a hex colour (#rrggbb), rgb()/rgba(), or a CSS colour name");
+var themeSchema = object({
+	id: string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/, "Use letters, digits, - or _"),
+	name: string().min(1).max(60),
+	scheme: _enum(THEME_SCHEMES),
+	boardStyle: _enum(BOARD_STYLES),
+	pieceStyle: _enum(PIECE_STYLES),
+	colors: object(Object.fromEntries([
+		"boardLight",
+		"boardDark",
+		"grid",
+		"bg",
+		"pieceLight",
+		"pieceDark",
+		"pieceInk",
+		"promotedInk",
+		"pieceBorder",
+		"coord",
+		"select",
+		"legalEmpty",
+		"legalCapture",
+		"lastMove",
+		"hover",
+		"inspect"
+	].map((key) => [key, color])))
+});
+/** Parse an unknown value (e.g. file contents) into a validated Theme. */
+function parseTheme(value) {
+	const result = themeSchema.safeParse(value);
+	return result.success ? result.data : null;
+}
+/** Pretty-printed JSON ready to download, paste into docs, or share. */
+function themeToJson(theme) {
+	return `${JSON.stringify(theme, null, 2)}\n`;
+}
+var BASE_COLORS = {
+	boardLight: "#d8b87a",
+	boardDark: "#d1ae6d",
+	grid: "rgba(0, 0, 0, 0.65)",
+	bg: "#0a0a1a",
+	pieceLight: "#ddd190",
+	pieceDark: "#d3ae5f",
+	pieceInk: "#000000",
+	promotedInk: "#b40100",
+	pieceBorder: "#000000",
+	coord: "#888888",
+	select: "#ffd700",
+	legalEmpty: "rgba(92, 184, 92, 0.55)",
+	legalCapture: "rgba(217, 83, 79, 0.55)",
+	lastMove: "rgba(74, 144, 217, 0.45)",
+	hover: "rgba(255, 215, 0, 0.20)",
+	inspect: "#4ad9d9"
+};
+function make(id, name, overrides = {}, boardStyle = "classic", pieceStyle = "classic") {
+	return {
+		id,
+		name,
+		scheme: id,
+		boardStyle,
+		pieceStyle,
+		colors: {
+			...BASE_COLORS,
+			...overrides
+		}
+	};
+}
+/** Themes available without importing anything. Order drives the Theme button. */
+var BUILTIN_THEMES = [
+	make("auto", "Auto"),
+	make("dark", "Dark"),
+	make("light", "Light", {
+		bg: "#e8eaf0",
+		grid: "rgba(0, 0, 0, 0.35)",
+		coord: "#5a6070"
+	}),
+	make("parchment", "Parchment", {
+		boardLight: "#efe9d8",
+		boardDark: "#d2c7a8",
+		bg: "#e6dfcc",
+		grid: "rgba(60, 50, 30, 0.45)",
+		pieceLight: "#efe5bd",
+		pieceDark: "#d9c894",
+		coord: "#6a6356",
+		select: "#c47a2c"
+	}),
+	make("midnight", "Midnight", {
+		boardLight: "#34426b",
+		boardDark: "#283556",
+		grid: "rgba(0, 0, 0, 0.5)",
+		bg: "#0b1020",
+		pieceLight: "#d5dced",
+		pieceDark: "#9aa8c8",
+		pieceInk: "#111a30",
+		promotedInk: "#ff6b6b",
+		pieceBorder: "#0b1020",
+		coord: "#8a99bd",
+		select: "#ffd166",
+		legalEmpty: "rgba(72, 219, 181, 0.5)",
+		legalCapture: "rgba(255, 107, 107, 0.5)",
+		lastMove: "rgba(102, 169, 255, 0.45)",
+		hover: "rgba(255, 209, 102, 0.20)",
+		inspect: "#48dbfb"
+	}),
+	make("forest", "Forest", {
+		boardLight: "#d3ddb0",
+		boardDark: "#b9ca98",
+		grid: "rgba(20, 40, 20, 0.5)",
+		bg: "#101c14",
+		pieceLight: "#ece5bd",
+		pieceDark: "#cfc79c",
+		pieceInk: "#1a2b1c",
+		promotedInk: "#b3402f",
+		pieceBorder: "#243b26",
+		coord: "#8ba482",
+		select: "#f2c14e",
+		legalEmpty: "rgba(80, 190, 110, 0.5)",
+		legalCapture: "rgba(220, 90, 70, 0.5)",
+		lastMove: "rgba(120, 190, 230, 0.45)",
+		hover: "rgba(242, 193, 78, 0.2)",
+		inspect: "#7ee081"
+	}),
+	make("crimson", "Crimson", {
+		boardLight: "#e9cbb2",
+		boardDark: "#d6ae91",
+		grid: "rgba(50, 20, 20, 0.5)",
+		bg: "#23131a",
+		pieceLight: "#f2dec0",
+		pieceDark: "#d9bfa1",
+		pieceInk: "#32171c",
+		promotedInk: "#a3122c",
+		pieceBorder: "#3a1e24",
+		coord: "#a88b83",
+		select: "#ffd166",
+		legalEmpty: "rgba(90, 180, 110, 0.5)",
+		legalCapture: "rgba(255, 110, 90, 0.5)",
+		lastMove: "rgba(120, 170, 230, 0.45)",
+		hover: "rgba(255, 209, 102, 0.2)",
+		inspect: "#ff9f68"
+	}),
+	make("solar", "Solar", {
+		boardLight: "#f6e3b4",
+		boardDark: "#e6cb92",
+		bg: "#fdf3dc",
+		grid: "rgba(90, 60, 20, 0.45)",
+		pieceLight: "#fff4cf",
+		pieceDark: "#ecd9a4",
+		pieceInk: "#4a3510",
+		promotedInk: "#c0431a",
+		pieceBorder: "#7a5a24",
+		coord: "#7a6640",
+		select: "#c47a2c",
+		legalEmpty: "rgba(70, 160, 100, 0.5)",
+		legalCapture: "rgba(210, 80, 60, 0.5)",
+		lastMove: "rgba(90, 150, 210, 0.45)",
+		hover: "rgba(196, 122, 44, 0.2)",
+		inspect: "#3a8fb7"
+	})
+];
+/** A starting point for the "copy template" button and docs/THEMES.md. */
+function themeTemplate() {
+	const base = BUILTIN_THEMES[3];
+	return {
+		...base,
+		id: "my-theme",
+		name: "My theme",
+		colors: { ...base.colors }
+	};
+}
+/** Resolve a theme id against the built-ins and the user's imported themes. */
+function resolveTheme(id, custom = []) {
+	return BUILTIN_THEMES.find((t) => t.id === id) ?? custom.find((t) => t.id === id) ?? BUILTIN_THEMES[0];
+}
+/** True when `id` names an existing built-in or imported theme. */
+function isThemeId(id, custom = []) {
+	return BUILTIN_THEMES.some((t) => t.id === id) || custom.some((t) => t.id === id);
+}
+/** Blend two hex colours; used by the "contrast" board style. */
+function mixHex(a, b, t) {
+	const parse = (hex) => {
+		const m = /^#([0-9a-f]{6})$/i.exec(hex);
+		if (!m) return null;
+		const n = Number.parseInt(m[1], 16);
+		return [
+			n >> 16 & 255,
+			n >> 8 & 255,
+			n & 255
+		];
+	};
+	const ca = parse(a);
+	const cb = parse(b);
+	if (!ca || !cb) return a;
+	return `#${ca.map((v, i) => Math.round(v + (cb[i] - v) * Math.min(1, Math.max(0, t)))).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
 // src/game/state.ts
 var PREFS_KEY = "taikyokushogi.prefs.v1";
 var GAMES_KEY = "taikyokushogi.games.v1";
+var THEMES_KEY = "taikyokushogi.themes.v1";
 var AI_DELAY_MS = 120;
 var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var GameState = class {
@@ -5977,6 +6213,7 @@ var GameState = class {
 		showLegal: true,
 		showCoords: true,
 		theme: "auto",
+		dragMove: true,
 		evalSide: "right",
 		controllers: ["human", "ai"],
 		controllerDepth: [2, 2],
@@ -6006,6 +6243,7 @@ var GameState = class {
 	/** Keyboard cursor on the board (board coordinates, not view coordinates). */
 	cursor = [24, 18];
 	constructor() {
+		this.loadCustomThemes();
 		this.loadPrefs();
 		this.loadGames();
 	}
@@ -6025,6 +6263,8 @@ var GameState = class {
 	busy = false;
 	/** Browser-local game library. */
 	games = [];
+	/** Themes imported by the user (validated with Zod). */
+	customThemes = [];
 	listeners = /* @__PURE__ */ new Set();
 	pieceCache = /* @__PURE__ */ new Map();
 	aiPending = false;
@@ -6041,7 +6281,8 @@ var GameState = class {
 			if (typeof saved.showEvalBar === "boolean") this.settings.showEvalBar = saved.showEvalBar;
 			if (typeof saved.showLegal === "boolean") this.settings.showLegal = saved.showLegal;
 			if (typeof saved.showCoords === "boolean") this.settings.showCoords = saved.showCoords;
-			if (saved.theme === "auto" || saved.theme === "dark" || saved.theme === "light" || saved.theme === "parchment") this.settings.theme = saved.theme;
+			if (typeof saved.theme === "string" && isThemeId(saved.theme, this.customThemes)) this.settings.theme = saved.theme;
+			if (typeof saved.dragMove === "boolean") this.settings.dragMove = saved.dragMove;
 			if (saved.evalSide === "left" || saved.evalSide === "right") this.settings.evalSide = saved.evalSide;
 			if (Array.isArray(saved.controllers) && saved.controllers.every((c) => c === "human" || c === "ai" || c === "random")) {
 				this.settings.controllers = [saved.controllers[0], saved.controllers[1]];
@@ -6060,6 +6301,7 @@ var GameState = class {
 			showLegal: this.settings.showLegal,
 			showCoords: this.settings.showCoords,
 			theme: this.settings.theme,
+			dragMove: this.settings.dragMove,
 			evalSide: this.settings.evalSide,
 			controllers: [...this.settings.controllers],
 			controllerDepth: [...this.settings.controllerDepth],
@@ -6084,6 +6326,110 @@ var GameState = class {
 		try {
 			localStorage.setItem(GAMES_KEY, JSON.stringify(this.games));
 		} catch {}
+	}
+	/** The fully resolved active theme (built-in or imported). */
+	get activeTheme() {
+		return resolveTheme(this.settings.theme, this.customThemes);
+	}
+	/** Every theme selectable in the Appearance panel. */
+	get allThemes() {
+		return [...BUILTIN_THEMES, ...this.customThemes];
+	}
+	loadCustomThemes() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			const raw = localStorage.getItem(THEMES_KEY);
+			const parsed = raw ? JSON.parse(raw) : [];
+			if (!Array.isArray(parsed)) return;
+			this.customThemes = parsed.map((t) => parseTheme(t)).filter((t) => t !== null && !BUILTIN_THEMES.some((b) => b.id === t.id));
+		} catch {
+			this.customThemes = [];
+		}
+	}
+	persistCustomThemes() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			localStorage.setItem(THEMES_KEY, JSON.stringify(this.customThemes));
+		} catch {}
+	}
+	/** Select a built-in or imported theme by id. */
+	setTheme(id) {
+		if (!isThemeId(id, this.customThemes)) return;
+		this.settings.theme = id;
+		this.savePrefs();
+		this.notify();
+	}
+	/** Toolbar Theme button: walk every available theme, then wrap around. */
+	cycleTheme() {
+		const ids = this.allThemes.map((t) => t.id);
+		const index = ids.indexOf(this.settings.theme);
+		this.setTheme(ids[(index < 0 ? 0 : index + 1) % ids.length] ?? "auto");
+	}
+	/** Add or replace an imported theme and make it active. */
+	addCustomTheme(theme) {
+		const valid = parseTheme(theme);
+		if (!valid || BUILTIN_THEMES.some((t) => t.id === valid.id)) return false;
+		this.customThemes = [...this.customThemes.filter((t) => t.id !== valid.id), valid];
+		this.persistCustomThemes();
+		this.setTheme(valid.id);
+		return true;
+	}
+	deleteCustomTheme(id) {
+		const next = this.customThemes.filter((t) => t.id !== id);
+		if (next.length === this.customThemes.length) return;
+		this.customThemes = next;
+		this.persistCustomThemes();
+		if (this.settings.theme === id) this.setTheme("auto");
+		this.notify();
+	}
+	/** Import a theme from pasted/file JSON. Returns a human-readable error. */
+	importThemeJson(json) {
+		let value;
+		try {
+			value = JSON.parse(json);
+		} catch {
+			return {
+				ok: false,
+				error: "Invalid JSON — check for a missing comma or quote."
+			};
+		}
+		const theme = parseTheme(value);
+		if (!theme) return {
+			ok: false,
+			error: "Theme format invalid. See “Theme format” in Help."
+		};
+		if (!this.addCustomTheme(theme)) return {
+			ok: false,
+			error: "That id belongs to a built-in theme; choose another."
+		};
+		return {
+			ok: true,
+			name: theme.name
+		};
+	}
+	/** JSON of the active theme, ready to download or copy. */
+	exportThemeJson() {
+		return themeToJson(this.activeTheme);
+	}
+	/** Restore the default theme (keeps imported themes in the library). */
+	resetTheme() {
+		this.setTheme("auto");
+	}
+	/** Enable/disable drag-to-move. Click-click and keyboard always keep working. */
+	setDragMove(on) {
+		this.settings.dragMove = on;
+		this.savePrefs();
+		this.notify();
+	}
+	/** Save the current appearance as a new custom theme under `id`/`name`. */
+	saveCurrentAsTheme(id, name) {
+		const current = this.activeTheme;
+		return this.addCustomTheme({
+			...current,
+			id,
+			name,
+			colors: { ...current.colors }
+		});
 	}
 	/** Save the current TSFEN under a name in the browser game library. */
 	saveToLibrary(name) {
@@ -6259,18 +6605,17 @@ var GameState = class {
 		this.savePrefs();
 		this.notify();
 	}
-	/** Cycle auto -> dark -> light -> parchment -> auto. */
-	cycleTheme() {
-		const order = [
-			"auto",
-			"dark",
-			"light",
-			"parchment"
-		];
-		const index = order.indexOf(this.settings.theme);
-		this.settings.theme = order[(index < 0 ? 0 : index + 1) % order.length] ?? "auto";
+	/** Switch between the quick Mode dropdown and the Players panel. */
+	setUseControllers(on) {
+		this.settings.useControllers = on;
+		this.settings.autoPlay = false;
 		this.savePrefs();
 		this.notify();
+	}
+	/** True when neither side is human (AI vs AI / Random vs Random). */
+	computerControlled() {
+		if (this.settings.useControllers) return this.settings.controllers.every((c) => c !== "human");
+		return this.settings.mode === "ai_vs_ai" || this.settings.mode === "random_vs_random";
 	}
 	/** Set one side's driver from the Players panel. */
 	setController(color, kind) {
@@ -7063,8 +7408,8 @@ var BASE_CELL = 28;
 var BASE_COORD = 18;
 /** Compute the canvas geometry for a zoom factor. */
 function layoutFor(zoom) {
-	const cell = Math.max(10, Math.round(BASE_CELL * zoom));
-	const coord = Math.max(14, Math.round(BASE_COORD * zoom));
+	const cell = Math.max(8, Math.round(BASE_CELL * zoom));
+	const coord = Math.max(10, Math.round(BASE_COORD * zoom));
 	const boardPx = cell * 36;
 	return {
 		cell,
@@ -7073,41 +7418,14 @@ function layoutFor(zoom) {
 		width: coord * 2 + boardPx
 	};
 }
-var BOARD_PALETTES = {
-	dark: {
-		light: "#d8b87a",
-		dark: "#d1ae6d"
-	},
-	light: {
-		light: "#d8b87a",
-		dark: "#d1ae6d"
-	},
-	parchment: {
-		light: "#efe9d8",
-		dark: "#d2c7a8"
-	}
-};
-var GRID = "rgba(0, 0, 0, 0.65)";
-var BG = "#0a0a1a";
-var SEL = "#ffd700";
-var LEGAL_EMPTY = "rgba(92,184,92,0.55)";
-var LEGAL_CAPT = "rgba(217,83,79,0.55)";
-var LAST_MOVE = "rgba(74,144,217,0.45)";
-var HOVER = "rgba(255,215,0,0.20)";
-var INSPECT = "#4ad9d9";
-var PIECE_GRADIENT_LIGHT = "#DDD190";
-var PIECE_GRADIENT_DARK = "#D3AE5F";
-var PIECE_INK = "#000000";
-var PROMOTED_INK = "#b40100";
-var PIECE_BORDER = "#000000";
-var COORD_COLOR = "#888";
+var DEFAULT_THEME = BUILTIN_THEMES[0];
 /** Font size for vertical kanji, matching the reference (1/2/3+ chars). */
 function tokenFontSize(symbol, cell) {
 	const len = [...symbol].length;
 	return Math.max(6, Math.min(cell * (len <= 1 ? .52 : len === 2 ? .38 : len === 3 ? .26 : .2), cell * .6));
 }
 /** Draw one wooden shogi pentagon with vertically stacked kanji. */
-function drawToken(ctx, x, y, cell, color, promoted, symbol) {
+function drawToken(ctx, x, y, cell, color, promoted, symbol, style = "classic", palette = DEFAULT_THEME.colors) {
 	const pad = Math.max(1, Math.round(cell * .04));
 	const size = cell - pad * 2;
 	const left = x + pad;
@@ -7130,13 +7448,21 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol) {
 		ctx.lineTo(left, top + size * .215);
 	}
 	ctx.closePath();
-	const gradient = ctx.createLinearGradient(left, top, left + size, top + size);
-	gradient.addColorStop(0, faceDown ? PIECE_GRADIENT_DARK : PIECE_GRADIENT_LIGHT);
-	gradient.addColorStop(1, faceDown ? PIECE_GRADIENT_LIGHT : PIECE_GRADIENT_DARK);
-	ctx.fillStyle = gradient;
-	ctx.fill();
-	ctx.strokeStyle = PIECE_BORDER;
-	ctx.lineWidth = Math.max(.7, cell * .025);
+	if (style === "flat") {
+		ctx.fillStyle = faceDown ? palette.pieceDark : palette.pieceLight;
+		ctx.fill();
+	} else if (style === "outline") {
+		ctx.fillStyle = palette.bg;
+		ctx.fill();
+	} else {
+		const gradient = ctx.createLinearGradient(left, top, left + size, top + size);
+		gradient.addColorStop(0, faceDown ? palette.pieceDark : palette.pieceLight);
+		gradient.addColorStop(1, faceDown ? palette.pieceLight : palette.pieceDark);
+		ctx.fillStyle = gradient;
+		ctx.fill();
+	}
+	ctx.strokeStyle = palette.pieceBorder;
+	ctx.lineWidth = Math.max(.7, cell * (style === "outline" ? .07 : .025));
 	ctx.stroke();
 	const chars = [...symbol];
 	const font = tokenFontSize(symbol, cell);
@@ -7144,7 +7470,7 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol) {
 	ctx.font = `${font}px "Noto Sans CJK JP", "Yu Gothic", sans-serif`;
 	ctx.textAlign = "center";
 	ctx.textBaseline = "middle";
-	ctx.fillStyle = promoted ? PROMOTED_INK : PIECE_INK;
+	ctx.fillStyle = promoted ? palette.promotedInk : palette.pieceInk;
 	ctx.save();
 	ctx.translate(cx, cy);
 	if (faceDown) ctx.rotate(Math.PI);
@@ -7153,15 +7479,15 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol) {
 	ctx.restore();
 }
 function render(ctx, opts) {
-	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip, showLegal = true, showCoords = true, cursor = null, theme = "auto" } = opts;
-	const palette = theme === "parchment" ? BOARD_PALETTES.parchment : BOARD_PALETTES.dark;
+	const { state, selectedSq, inspectSq, legalMoves, hoverSq, lastFrom, lastTo, useKanji, flip, showLegal = true, showCoords = true, cursor = null, theme = DEFAULT_THEME } = opts;
+	const colors = theme.colors;
 	const { cell, coord, boardPx, width } = layoutFor(opts.zoom);
 	const W = width;
 	const H = width;
 	const cellX = (viewCol) => coord + viewCol * cell;
 	const cellY = (viewRow) => coord + viewRow * cell;
 	const view = (sq) => sq ? toViewSquare(sq, flip) : null;
-	ctx.fillStyle = BG;
+	ctx.fillStyle = colors.bg;
 	ctx.fillRect(0, 0, W, H);
 	if (!state.board) {
 		ctx.fillStyle = "#999";
@@ -7179,10 +7505,11 @@ function render(ctx, opts) {
 	for (let vr = 0; vr < 36; vr++) for (let vc = 0; vc < 36; vc++) {
 		const x = cellX(vc);
 		const y = cellY(vr);
-		ctx.fillStyle = (vr + vc) % 2 === 0 ? palette.light : palette.dark;
+		const darkSquare = theme.boardStyle === "contrast" ? mixHex(colors.boardDark, "#000000", .22) : colors.boardDark;
+		ctx.fillStyle = theme.boardStyle === "plain" || (vr + vc) % 2 === 0 ? colors.boardLight : darkSquare;
 		ctx.fillRect(x, y, cell, cell);
 		if (lastFromView && lastFromView[0] === vr && lastFromView[1] === vc || lastToView && lastToView[0] === vr && lastToView[1] === vc) {
-			ctx.fillStyle = LAST_MOVE;
+			ctx.fillStyle = colors.lastMove;
 			ctx.fillRect(x, y, cell, cell);
 		}
 	}
@@ -7192,10 +7519,10 @@ function render(ctx, opts) {
 		const x = cellX(vc);
 		const y = cellY(vr);
 		if (state.board[tr]?.[tc] != null) {
-			ctx.fillStyle = LEGAL_CAPT;
+			ctx.fillStyle = colors.legalCapture;
 			ctx.fillRect(x, y, cell, cell);
 		} else {
-			ctx.fillStyle = LEGAL_EMPTY;
+			ctx.fillStyle = colors.legalEmpty;
 			ctx.beginPath();
 			ctx.arc(x + cell / 2, y + cell / 2, Math.max(3, cell * .18), 0, Math.PI * 2);
 			ctx.fill();
@@ -7208,24 +7535,24 @@ function render(ctx, opts) {
 		const x = cellX(vc);
 		const y = cellY(vr);
 		if (selectedView && selectedView[0] === vr && selectedView[1] === vc) {
-			ctx.fillStyle = SEL;
+			ctx.fillStyle = colors.select;
 			ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
 		}
 		if (inspectView && inspectView[0] === vr && inspectView[1] === vc) {
-			ctx.strokeStyle = INSPECT;
+			ctx.strokeStyle = colors.inspect;
 			ctx.lineWidth = 2;
 			ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
 		}
 		if (hoverView && hoverView[0] === vr && hoverView[1] === vc && selectedSq === null) {
-			ctx.fillStyle = HOVER;
+			ctx.fillStyle = colors.hover;
 			ctx.fillRect(x, y, cell, cell);
 		}
 		const abbrev = piece.piece;
 		const promoted = abbrev.startsWith("+");
 		const symbol = useKanji ? pieceKanji(promoted ? abbrev.slice(1) : abbrev) : abbrev;
-		drawToken(ctx, x, y, cell, piece.color, promoted, symbol);
+		drawToken(ctx, x, y, cell, piece.color, promoted, symbol, theme.pieceStyle, colors);
 	}
-	ctx.strokeStyle = GRID;
+	ctx.strokeStyle = colors.grid;
 	ctx.lineWidth = Math.max(.6, cell * .022);
 	ctx.beginPath();
 	for (let i = 0; i <= 36; i++) {
@@ -7245,7 +7572,7 @@ function render(ctx, opts) {
 		ctx.strokeRect(cx + 1, cy + 1, cell - 2, cell - 2);
 	}
 	if (showCoords) {
-		ctx.fillStyle = COORD_COLOR;
+		ctx.fillStyle = colors.coord;
 		ctx.font = `${Math.max(8, Math.round(9 * (cell / BASE_CELL)))}px monospace`;
 		ctx.textBaseline = "middle";
 		for (let i = 0; i < 36; i++) {
@@ -7400,6 +7727,12 @@ var Controller = class {
 	state;
 	hoverSq = null;
 	rafId = 0;
+	dragFrom = null;
+	dragOrigin = null;
+	dragPx = null;
+	dragPointerId = null;
+	dragActive = false;
+	suppressClick = false;
 	constructor(canvas, ctx, state, overlay = null) {
 		this.canvas = canvas;
 		this.ctx = ctx;
@@ -7407,7 +7740,11 @@ var Controller = class {
 		this.overlayCtx = overlay?.getContext("2d") ?? null;
 		this.state = state;
 		this.bindEvents();
-		state.subscribe(() => this.scheduleDraw());
+		state.subscribe(() => {
+			this.canvas.dataset["drag"] = String(this.state.settings.dragMove);
+			this.scheduleDraw();
+		});
+		this.canvas.dataset["drag"] = String(this.state.settings.dragMove);
 	}
 	/** Convert a canvas-relative pixel coordinate to a board (row, col). */
 	pixelToSquare(px, py) {
@@ -7431,9 +7768,78 @@ var Controller = class {
 	bindEvents() {
 		this.canvas.addEventListener("mousemove", (e) => this.onMouseMove(e));
 		this.canvas.addEventListener("mouseleave", () => this.onMouseLeave());
-		this.canvas.addEventListener("click", (e) => void this.onClick(e));
+		this.canvas.addEventListener("click", (e) => this.onClick(e));
+		this.canvas.addEventListener("pointerdown", (e) => this.onPointerDown(e));
+		this.canvas.addEventListener("pointermove", (e) => this.onPointerMove(e));
+		this.canvas.addEventListener("pointerup", (e) => void this.onPointerUp(e));
+		this.canvas.addEventListener("pointercancel", () => this.clearDrag());
+		this.canvas.addEventListener("lostpointercapture", () => this.clearDrag());
 		this.canvas.addEventListener("keydown", (e) => this.onKeyDown(e));
 		window.addEventListener("resize", () => this.scheduleDraw());
+	}
+	onPointerDown(e) {
+		if (!this.state.settings.dragMove || e.button !== 0 || this.state.promotionChoice) return;
+		const board = this.state.board;
+		if (!board || board.game_over || this.state.busy) return;
+		const { px, py } = this.mousePos(e);
+		const sq = this.pixelToSquare(px, py);
+		if (!sq) return;
+		const piece = board.board[sq[0]]?.[sq[1]] ?? null;
+		if (!piece || piece.color !== board.side_to_move) return;
+		this.dragFrom = sq;
+		this.dragOrigin = {
+			x: e.clientX,
+			y: e.clientY
+		};
+		this.dragPointerId = e.pointerId;
+		this.canvas.setPointerCapture(e.pointerId);
+	}
+	onPointerMove(e) {
+		if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
+		const origin = this.dragOrigin;
+		if (!origin) return;
+		if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 4) {
+			this.dragActive = true;
+			const [r, c] = this.dragFrom;
+			this.state.select(r, c);
+			this.state.inspect(r, c);
+		}
+		if (!this.dragActive) return;
+		const { px, py } = this.mousePos(e);
+		this.dragPx = {
+			px,
+			py
+		};
+		this.hoverSq = this.pixelToSquare(px, py);
+		this.canvas.style.cursor = "grabbing";
+		this.scheduleDraw();
+	}
+	async onPointerUp(e) {
+		if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
+		const from = this.dragFrom;
+		const active = this.dragActive;
+		const { px, py } = this.mousePos(e);
+		const target = this.pixelToSquare(px, py);
+		this.clearDrag();
+		if (!active) return;
+		this.suppressClick = true;
+		this.state.cursor = target ?? from;
+		if (!target || target[0] === from[0] && target[1] === from[1]) return;
+		await this.state.select(from[0], from[1]);
+		const matches = this.state.legalMoves.filter((m) => m.to[0] === target[0] && m.to[1] === target[1]);
+		if (matches.length) await this.handleTarget(matches);
+		else this.state.clearSelection();
+	}
+	clearDrag() {
+		if (this.dragPointerId !== null && this.canvas.hasPointerCapture(this.dragPointerId)) this.canvas.releasePointerCapture(this.dragPointerId);
+		this.dragFrom = null;
+		this.dragOrigin = null;
+		this.dragPx = null;
+		this.dragPointerId = null;
+		this.dragActive = false;
+		this.hoverSq = null;
+		this.canvas.style.cursor = "default";
+		this.scheduleDraw();
 	}
 	/** Arrow keys move a visible board cursor; Enter/Space activates it. */
 	onKeyDown(e) {
@@ -7479,7 +7885,9 @@ var Controller = class {
 		if (this.state.selectedSq) {
 			if (this.state.legalMoves.some((m) => m.to[0] === r && m.to[1] === c)) return "pointer";
 		}
-		return board.board[r]?.[c] ? "pointer" : "default";
+		const cell = board.board[r]?.[c];
+		if (this.state.settings.dragMove && cell && cell.color === board.side_to_move && !board.game_over) return "grab";
+		return cell ? "pointer" : "default";
 	}
 	onMouseLeave() {
 		if (this.hoverSq) {
@@ -7488,6 +7896,10 @@ var Controller = class {
 		}
 	}
 	async onClick(e) {
+		if (this.suppressClick) {
+			this.suppressClick = false;
+			return;
+		}
 		const { px, py } = this.mousePos(e);
 		const sq = this.pixelToSquare(px, py);
 		if (!sq) return;
@@ -7635,8 +8047,22 @@ var Controller = class {
 			showLegal: this.state.settings.showLegal,
 			showCoords: this.state.settings.showCoords,
 			cursor: this.state.cursor,
-			theme: this.state.settings.theme
+			theme: this.state.activeTheme
 		});
+		if (this.dragActive && this.dragFrom && this.dragPx) {
+			const piece = board.board[this.dragFrom[0]]?.[this.dragFrom[1]];
+			if (piece) {
+				const theme = this.state.activeTheme;
+				const abbrev = piece.piece;
+				const promoted = abbrev.startsWith("+");
+				const symbol = this.state.settings.useKanji ? pieceKanji(promoted ? abbrev.slice(1) : abbrev) : abbrev;
+				const { cell } = layoutFor(this.state.settings.zoom);
+				this.ctx.save();
+				this.ctx.globalAlpha = .85;
+				drawToken(this.ctx, this.dragPx.px - cell / 2, this.dragPx.py - cell / 2, cell, piece.color, promoted, symbol, theme.pieceStyle, theme.colors);
+				this.ctx.restore();
+			}
+		}
 		if (!this.overlay || !this.overlayCtx) return;
 		if (this.overlay.width !== backing || this.overlay.height !== backing) {
 			this.overlay.width = backing;
@@ -7758,6 +8184,18 @@ function updatePanels(state) {
 	if (flipBtn) {
 		flipBtn.setAttribute("aria-pressed", String(state.settings.flip));
 		flipBtn.textContent = state.settings.flip ? "Flip ↺" : "Flip";
+	}
+	const startBtn = $$1("btn-start");
+	if (startBtn) {
+		startBtn.hidden = !state.computerControlled();
+		startBtn.textContent = state.settings.autoPlay ? "⏹ Stop game" : "▶ Start game";
+		startBtn.setAttribute("aria-pressed", String(state.settings.autoPlay));
+		startBtn.classList.toggle("active", state.settings.autoPlay);
+	}
+	const dragBtn = $$1("btn-drag");
+	if (dragBtn) {
+		dragBtn.setAttribute("aria-pressed", String(state.settings.dragMove));
+		dragBtn.textContent = state.settings.dragMove ? "Drag: on" : "Drag: off";
 	}
 	setDisabled("btn-undo", board.move_log.length === 0);
 	const analyzeBtn = $$1("btn-analyze");
@@ -7884,11 +8322,11 @@ function updateInspector(state) {
 		setText("inspect-betza", "");
 		setText("inspect-tags", "");
 		if (hint) hint.textContent = "Hover/click any piece to inspect its movement data.";
-		drawPiecePreview(null);
+		drawPiecePreview(null, state.activeTheme);
 		return;
 	}
 	const { piece, info, square } = inspection;
-	drawPiecePreview(piece);
+	drawPiecePreview(piece, state.activeTheme);
 	setText("inspect-title", `(${square[0]}, ${square[1]}) · ${sideName(piece.color)}`);
 	setText("inspect-name", info?.name ?? piece.name);
 	setText("inspect-abbrev", `[${piece.piece}]`);
@@ -7909,7 +8347,7 @@ function updateInspector(state) {
 	if (hint) hint.textContent = info ? "" : "Loading movement data…";
 }
 /** Enlarged token of the inspected piece, using the same renderer as the board. */
-function drawPiecePreview(piece) {
+function drawPiecePreview(piece, theme) {
 	const canvas = $$1("inspect-piece");
 	if (!canvas) return;
 	const ctx = canvas.getContext("2d");
@@ -7925,7 +8363,7 @@ function drawPiecePreview(piece) {
 	}
 	const abbrev = piece.piece;
 	const promoted = abbrev.startsWith("+");
-	drawToken(ctx, 4, 4, canvas.width - 8, piece.color, promoted, pieceKanji(promoted ? abbrev.slice(1) : abbrev));
+	drawToken(ctx, 4, 4, canvas.width - 8, piece.color, promoted, pieceKanji(promoted ? abbrev.slice(1) : abbrev), theme.pieceStyle, theme.colors);
 }
 /** Click/drag the material chart to review the position at that ply. */
 function bindScoreChartScrub(state) {
@@ -8114,11 +8552,17 @@ var state = new GameState();
 new Controller(canvas, ctx, state, document.getElementById("board-overlay"));
 bindScoreChartScrub(state);
 state.subscribe(() => updatePanels(state));
-/** Apply the user's colour-scheme preference without overriding root font size. */
+/** Apply the active theme's page scheme without overriding root font size.
+*  The board/piece colours are applied by the renderer via RenderOptions.theme. */
 function applyTheme() {
-	const theme = state.settings.theme;
-	if (theme === "auto") document.documentElement.removeAttribute("data-theme");
-	else document.documentElement.setAttribute("data-theme", theme);
+	const scheme = state.activeTheme.scheme;
+	if (scheme === "auto") document.documentElement.removeAttribute("data-theme");
+	else document.documentElement.setAttribute("data-theme", scheme);
+	const meta = document.querySelector("meta[name=\"theme-color\"]");
+	if (meta) {
+		const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+		if (bg) meta.content = bg;
+	}
 }
 state.subscribe(applyTheme);
 applyTheme();
@@ -8165,17 +8609,122 @@ function syncControlsFromSettings() {
 	$("btn-eval-bar").setAttribute("aria-pressed", String(state.settings.showEvalBar));
 	$("btn-legal").setAttribute("aria-pressed", String(state.settings.showLegal));
 	$("btn-coords").setAttribute("aria-pressed", String(state.settings.showCoords));
-	$("btn-theme").textContent = `Theme: ${state.settings.theme}`;
+	$("btn-theme").textContent = `Theme: ${state.activeTheme.name}`;
 	$("btn-eval-side").textContent = `Eval: ${state.settings.evalSide}`;
 	select("black-controller").value = state.settings.controllers[0];
 	select("white-controller").value = state.settings.controllers[1];
 	$("black-depth").value = String(state.settings.controllerDepth[0]);
 	$("white-depth").value = String(state.settings.controllerDepth[1]);
+	syncModeControls();
+}
+/** Hide controls that make no sense for computer-vs-computer modes. */
+function syncModeControls() {
+	const computer = state.computerControlled();
+	$("color-group").hidden = computer;
+	$("depth-group").hidden = state.settings.mode === "random_vs_random" && !state.settings.useControllers;
+	$("btn-start").hidden = !computer;
+}
+/** Fit the whole 36×36 board inside the available space (mobile-friendly). */
+function fitBoard() {
+	const wrap = document.querySelector(".board-wrap");
+	const sidebar = document.querySelector(".sidebar");
+	const available = window.matchMedia("(max-width: 900px)").matches ? Math.min(window.innerWidth - 24, wrap?.clientWidth ?? Infinity) : Math.min(window.innerWidth - (sidebar?.offsetWidth ?? 310) - 40, wrap?.clientWidth ?? Infinity);
+	state.setZoom(fitZoom(Math.max(280, available)));
+	const zoom = $("zoom-range");
+	zoom.value = String(Math.round(state.settings.zoom * 100));
+	$("zoom-label").textContent = `${Math.round(state.settings.zoom * 100)}%`;
+}
+var COLOR_FIELDS = [
+	"boardLight",
+	"boardDark",
+	"bg",
+	"pieceLight",
+	"pieceDark",
+	"pieceInk",
+	"promotedInk",
+	"pieceBorder",
+	"coord",
+	"select"
+];
+var colorInputId = (key) => `color-${key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+/** `<input type="color">` only accepts #rrggbb; normalise saved values. */
+function asColorInput(value) {
+	if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+	const short = /^#([0-9a-f]{3})$/i.exec(value);
+	if (short) return `#${[...short[1]].map((c) => c + c).join("")}`;
+	return "#000000";
+}
+/** Clone the active theme into a custom one before applying an edit. */
+function editTheme(mutate) {
+	const current = state.activeTheme;
+	const isCustom = current.id.startsWith("custom-");
+	state.addCustomTheme(mutate({
+		...current,
+		id: isCustom ? current.id : `custom-${current.id}`,
+		name: isCustom ? current.name : `${current.name} (custom)`,
+		colors: { ...current.colors }
+	}));
+	syncAppearance();
+}
+function syncAppearance() {
+	const theme = state.activeTheme;
+	const picker = select("theme-select");
+	const themes = state.allThemes;
+	const signature = themes.map((t) => `${t.id}:${t.name}`).join("|");
+	if (picker.dataset["signature"] !== signature) {
+		picker.dataset["signature"] = signature;
+		picker.replaceChildren(...themes.map((t) => {
+			const option = document.createElement("option");
+			option.value = t.id;
+			option.textContent = t.name;
+			return option;
+		}));
+	}
+	picker.value = theme.id;
+	$("theme-name").textContent = theme.name;
+	select("board-style-select").value = theme.boardStyle;
+	select("piece-style-select").value = theme.pieceStyle;
+	for (const key of COLOR_FIELDS) $(colorInputId(key)).value = asColorInput(theme.colors[key]);
+	const custom = state.customThemes.some((t) => t.id === theme.id);
+	const del = $("btn-theme-delete");
+	del.setAttribute("aria-disabled", String(!custom));
+	del.title = custom ? "Delete this imported theme" : "Only custom themes can be deleted";
+	$("btn-theme").textContent = `Theme: ${theme.name}`;
+}
+function setThemeMessage(text) {
+	$("theme-message").textContent = text;
+}
+function downloadTheme() {
+	const theme = state.activeTheme;
+	downloadText(state.exportThemeJson(), `taikyoku-theme-${theme.id}.json`, "application/json");
+	setThemeMessage(`Downloaded “${theme.name}” as JSON.`);
+}
+async function copyTheme(text, label) {
+	try {
+		await navigator.clipboard.writeText(text);
+		setThemeMessage(`${label} copied to clipboard.`);
+	} catch {
+		setThemeMessage("Clipboard blocked — select the JSON in the Load / share panel instead.");
+	}
+}
+/** Reset and immediately start an automatic game (fixes "AI vs AI does nothing"). */
+async function startComputerGame() {
+	readSettingsFromControls();
+	state.setAutoPlay(false);
+	await state.reset();
+	state.setAutoPlay(true);
+	state.announce(state.settings.mode === "ai_vs_ai" ? "AI vs AI started" : "Random vs Random started", "success");
 }
 $("btn-new").addEventListener("click", () => {
 	readSettingsFromControls();
 	state.setAutoPlay(false);
-	state.reset();
+	state.reset().then(syncModeControls);
+});
+$("btn-start").addEventListener("click", () => {
+	if (state.settings.autoPlay) {
+		state.setAutoPlay(false);
+		state.announce("Game paused", "info");
+	} else startComputerGame();
 });
 $("btn-undo").addEventListener("click", () => void state.undo(1));
 $("btn-auto").addEventListener("click", () => {
@@ -8184,6 +8733,15 @@ $("btn-auto").addEventListener("click", () => {
 });
 $("btn-kanji").addEventListener("click", () => state.toggleKanji());
 $("btn-flip").addEventListener("click", () => state.toggleFlip());
+$("btn-drag").addEventListener("click", () => {
+	state.setDragMove(!state.settings.dragMove);
+	syncControlsFromSettings();
+	state.announce(state.settings.dragMove ? "Drag to move enabled" : "Drag to move disabled — click-click still works", "info");
+});
+$("btn-fit").addEventListener("click", () => {
+	fitBoard();
+	state.announce("Board fitted to screen", "info");
+});
 $("btn-eval-bar").addEventListener("click", () => {
 	state.toggleEvalBar();
 	syncControlsFromSettings();
@@ -8206,15 +8764,84 @@ $("btn-eval-side").addEventListener("click", () => {
 });
 select("black-controller").addEventListener("change", (event) => {
 	state.setController(0, event.target.value);
+	syncModeControls();
 });
 select("white-controller").addEventListener("change", (event) => {
 	state.setController(1, event.target.value);
+	syncModeControls();
 });
 $("black-depth").addEventListener("change", (event) => {
 	state.setControllerDepth(0, Number(event.target.value));
 });
 $("white-depth").addEventListener("change", (event) => {
 	state.setControllerDepth(1, Number(event.target.value));
+});
+select("theme-select").addEventListener("change", (event) => {
+	state.setTheme(event.target.value);
+	syncAppearance();
+});
+select("board-style-select").addEventListener("change", (event) => {
+	const value = event.target.value;
+	editTheme((t) => ({
+		...t,
+		boardStyle: value
+	}));
+});
+select("piece-style-select").addEventListener("change", (event) => {
+	const value = event.target.value;
+	editTheme((t) => ({
+		...t,
+		pieceStyle: value
+	}));
+});
+for (const key of COLOR_FIELDS) $(colorInputId(key)).addEventListener("input", (event) => {
+	const value = event.target.value;
+	editTheme((t) => ({
+		...t,
+		colors: {
+			...t.colors,
+			[key]: value
+		}
+	}));
+});
+$("btn-theme-delete").addEventListener("click", () => {
+	if (state.customThemes.some((t) => t.id === state.settings.theme)) {
+		const name = state.activeTheme.name;
+		state.deleteCustomTheme(state.settings.theme);
+		setThemeMessage(`Deleted “${name}”.`);
+		syncAppearance();
+	}
+});
+$("btn-theme-export").addEventListener("click", downloadTheme);
+$("btn-theme-copy").addEventListener("click", () => void copyTheme(state.exportThemeJson(), "Theme JSON"));
+$("btn-theme-template").addEventListener("click", () => void copyTheme(JSON.stringify(themeTemplate(), null, 2), "Theme template"));
+$("btn-theme-reset").addEventListener("click", () => {
+	state.resetTheme();
+	setThemeMessage("Theme reset to Auto.");
+	syncAppearance();
+});
+$("btn-theme-format").addEventListener("click", () => repoDialog.showModal());
+$("theme-import-file").addEventListener("change", async (event) => {
+	const file = event.target.files?.[0];
+	if (!file) return;
+	const result = state.importThemeJson(await file.text());
+	setThemeMessage(result.ok ? `Loaded theme “${result.name}”.` : result.error ?? "Import failed.");
+	syncAppearance();
+	event.target.value = "";
+});
+$("btn-theme-import").addEventListener("click", () => {
+	const json = $("theme-import-json").value;
+	if (!json.trim()) {
+		setThemeMessage("Paste theme JSON or choose a .json file first.");
+		return;
+	}
+	const result = state.importThemeJson(json);
+	setThemeMessage(result.ok ? `Loaded theme “${result.name}”.` : result.error ?? "Import failed.");
+	syncAppearance();
+});
+state.subscribe(() => {
+	syncAppearance();
+	syncModeControls();
 });
 $("games-filter").addEventListener("input", () => updatePanels(state));
 $("btn-games-save").addEventListener("click", () => {
@@ -8259,8 +8886,11 @@ $("review-slider").addEventListener("change", (event) => {
 	state.gotoPly(Number(event.target.value));
 });
 var helpDialog = $("help-dialog");
+var repoDialog = $("repo-dialog");
 $("btn-help").addEventListener("click", () => helpDialog.showModal());
 $("help-close").addEventListener("click", () => helpDialog.close());
+$("btn-repo-info").addEventListener("click", () => repoDialog.showModal());
+$("repo-close").addEventListener("click", () => repoDialog.close());
 $("btn-analyze").addEventListener("click", () => state.toggleAnalysis());
 $("btn-ai-move").addEventListener("click", () => void state.aiMove());
 $("zoom-range").addEventListener("input", (event) => {
@@ -8268,7 +8898,12 @@ $("zoom-range").addEventListener("input", (event) => {
 	state.setZoom(value);
 	$("zoom-label").textContent = `${Math.round(state.settings.zoom * 100)}%`;
 });
-select("mode-select").addEventListener("change", readSettingsFromControls);
+select("mode-select").addEventListener("change", () => {
+	state.setUseControllers(false);
+	readSettingsFromControls();
+	syncModeControls();
+	if (state.computerControlled()) state.announce("Two computer players: press ▶ Start game to begin.", "info");
+});
 select("color-select").addEventListener("change", readSettingsFromControls);
 select("ai-depth").addEventListener("change", readSettingsFromControls);
 var tsfenBox = $("tsfen-box");
@@ -8590,6 +9225,8 @@ async function bootstrap() {
 		if (netRow) netRow.hidden = false;
 	} else setApiBackend(null);
 	syncControlsFromSettings();
+	if (window.matchMedia("(max-width: 900px)").matches) fitBoard();
+	syncAppearance();
 	await state.init();
 	if (useWasm) state.announce("WebAssembly mode — no server required", "success");
 }

@@ -7,9 +7,26 @@ import type { PieceColor, Square } from '../types/board';
 
 export const BOARD_SIZE = 36;
 
-export const MIN_ZOOM = 0.7;
+export const MIN_ZOOM = 0.3;
 export const MAX_ZOOM = 1.8;
 export const DEFAULT_ZOOM = 1;
+
+/** Canvas size for a zoom factor. Mirrors renderer.layoutFor (kept here so
+ *  the view helpers stay free of canvas/DOM imports). */
+export function layoutWidth(zoom: number): number {
+  const cell = Math.max(8, Math.round(28 * zoom));
+  const coord = Math.max(10, Math.round(18 * zoom));
+  return coord * 2 + cell * BOARD_SIZE;
+}
+
+/** Largest zoom whose board fits `available` CSS pixels (mobile "Fit" button). */
+export function fitZoom(available: number): number {
+  if (!Number.isFinite(available) || available <= 0) return DEFAULT_ZOOM;
+  let zoom = clampZoom((available - 8) / (BOARD_SIZE * 28 + 2 * 18));
+  while (zoom > MIN_ZOOM && layoutWidth(zoom) > available) zoom = Math.max(MIN_ZOOM, zoom - 0.01);
+  // Round *down*: rounding up can push the cell size over the fit threshold.
+  return Math.floor(zoom * 100) / 100;
+}
 
 /** Map a board square to its on-screen square (flip = 180° rotation). */
 export function toViewSquare([r, c]: Square, flip: boolean): Square {

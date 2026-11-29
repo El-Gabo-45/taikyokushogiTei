@@ -21,7 +21,8 @@ body {
 .app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100vh; /* fallback */
+  height: 100dvh; /* follows the mobile address bar instead of clipping content */
 }
 
 /* Skip link */
