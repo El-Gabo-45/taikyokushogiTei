@@ -1,10 +1,11 @@
 name: WASM Pages
 
-# Static browser build of the engine for GitHub Pages. Runs on version tags
-# and on manual dispatch so it never interferes with the normal CI/release.
+# Static browser build of the engine for GitHub Pages. The `github-pages`
+# environment is protected and only allows deployments from `main`, so this
+# runs on main pushes (including release commits) and on manual dispatch.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
