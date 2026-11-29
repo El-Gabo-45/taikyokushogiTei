@@ -172,9 +172,14 @@ strength:
 # Runs the same gates as .github/workflows/ci.yml before a push:
 # toolchain sync (rustup update stable), fmt, clippy -D warnings, check,
 # USI smoke, tests, web (if web/node_modules exists) and python lint
-# (if ruff/pyright are installed). MSRV/PyO3/NNUE jobs stay in CI.
+# (install tools with `make python-setup`). MSRV/PyO3/NNUE jobs stay in CI.
 #   make ci-local
-.PHONY: ci-local
+.PHONY: python-setup ci-local
+
+python-setup:
+	@command -v $(PY) >/dev/null 2>&1 || { echo "Python 3 is required for Python tooling setup" >&2; exit 1; }
+	$(PY) -m venv .venv
+	.venv/bin/python -m pip install ruff pyright
 
 ci-local:
 	bash scripts/ci-check.sh

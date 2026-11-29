@@ -9127,7 +9127,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-B8JA88Bw.js");
+			const { wasmLoadNetwork } = await import("./wasm-BJBLcxkW.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -9264,7 +9264,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-B8JA88Bw.js");
+			const { createWasmBackend } = await import("./wasm-BJBLcxkW.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());

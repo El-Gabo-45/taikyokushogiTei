@@ -30,6 +30,10 @@ in the parent module's `mod.rs`.
 - Style: match the surrounding code. The tree is **rustfmt-clean** and CI
   enforces it with `cargo fmt --check`, so running `cargo fmt` is safe;
   format the code you touch before committing.
+- Python is optional for Rust builds. To run the Python lint and type checks,
+  install Python 3.11 or newer, run `make python-setup` to create `.venv/` and
+  install Ruff and Pyright there, then run `make ci-local`. The virtual
+  environment is ignored by Git and does not affect Cargo builds.
 
 Before submitting a PR
 

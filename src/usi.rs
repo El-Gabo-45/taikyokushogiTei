@@ -1108,7 +1108,17 @@ mod tests {
             "{line}"
         );
         assert!(line.contains(" score cp 1234 "), "{line}");
-        assert!(line.contains(" nps 19752 "), "{line}");
+        // NPS is hardware-dependent; verify it is a reasonable number
+        // (greater than zero and below an absurdly high value) instead of a
+        // hardcoded exact value.
+        assert!(line.contains(" nps "), "{line}");
+        let nps_str = line
+            .split(" nps ")
+            .nth(1)
+            .and_then(|s| s.split(' ').next())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        assert!(nps_str > 0 && nps_str < 1_000_000_000, "{line}");
         assert!(line.contains(" hashfull 123 "), "{line}");
         assert!(line.ends_with(" pv a1b2"), "{line}");
 

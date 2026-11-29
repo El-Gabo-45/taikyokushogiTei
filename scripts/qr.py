@@ -187,7 +187,7 @@ def build_matrix(text, force_mask=None):
     def penalty(grid):
         score = 0
         # Rule 1: runs of 5+
-        for line in grid + [list(col) for col in zip(*grid)]:
+        for line in grid + [list(col) for col in zip(*grid, strict=False)]:
             run = 1
             for i in range(1, len(line)):
                 if line[i] == line[i - 1]:
@@ -206,7 +206,7 @@ def build_matrix(text, force_mask=None):
         # Rule 3: finder-like patterns
         pat1 = [True, False, True, True, True, False, True, False, False, False, False]
         pat2 = [False, False, False, False, True, False, True, True, True, False, True]
-        for line in grid + [list(col) for col in zip(*grid)]:
+        for line in grid + [list(col) for col in zip(*grid, strict=False)]:
             for i in range(len(line) - 10):
                 w = line[i:i + 11]
                 if w == pat1 or w == pat2:

@@ -15,13 +15,34 @@ cd "$ROOT"
 
 MODE="${1:-auto}"
 PORT="${PHONE_PORT:-8000}"
-BIND="0.0.0.0:${PORT}"
 LOG="$(mktemp -t taikyoku-phone-XXXXXX.log)"
 SERVER_PID=""
 TUNNEL_PID=""
 
 usage() { echo "usage: $0 [auto|lan|tunnel]" >&2; exit 2; }
 case "$MODE" in auto|lan|tunnel) ;; *) usage ;; esac
+
+port_available() {
+  python3 -c 'import socket, sys
+s = socket.socket()
+try:
+    s.bind(("0.0.0.0", int(sys.argv[1])))
+except OSError:
+    sys.exit(1)
+finally:
+    s.close()' "$1"
+}
+
+if [[ -z "${PHONE_PORT:-}" ]]; then
+  while ! port_available "$PORT"; do
+    echo "port ${PORT} is busy; trying $((PORT + 1))"
+    PORT=$((PORT + 1))
+  done
+elif ! port_available "$PORT"; then
+  echo "port ${PORT} is busy; retry with PHONE_PORT=<port> make phone" >&2
+  exit 1
+fi
+BIND="0.0.0.0:${PORT}"
 
 cleanup() {
   [ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null || true
@@ -38,17 +59,21 @@ else
 fi
 
 echo "==> starting server on ${BIND}"
-TAIKYOKU_BIND="$BIND" cargo run --release --bin taikyokushogi-server >"$LOG" 2>&1 &
+if ! port_available "$PORT"; then
+  echo "port ${PORT} became busy before server startup; retry with PHONE_PORT=<port> make phone" >&2
+  exit 1
+fi
+TAIKYOKU_BIND="$BIND" cargo run --release --features server --bin taikyokushogi-server >"$LOG" 2>&1 &
 SERVER_PID=$!
 
 # Wait until the server actually answers.
 for _ in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then break; fi
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
     echo "server failed to start:" >&2
     tail -20 "$LOG" >&2
     exit 1
   fi
+  if curl -fsS "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then break; fi
   sleep 0.5
 done
 if ! curl -fsS "http://127.0.0.1:${PORT}/" >/dev/null 2>&1; then

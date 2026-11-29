@@ -101,12 +101,17 @@ else
 fi
 
 # 8) Python gates, same commands as the CI 'python-lint' job.
+if [[ -d .venv/bin ]]; then
+    PATH="$PWD/.venv/bin:$PATH"
+    export PATH
+fi
+
 if command -v ruff >/dev/null 2>&1 && command -v pyright >/dev/null 2>&1; then
     step "python: ruff check . && pyright"
     ruff check .
     pyright
 else
-    step "python checks SKIPPED (ruff/pyright not installed — CI covers them)"
+    step "python checks SKIPPED (run 'make python-setup' to install ruff/pyright)"
 fi
 
 printf '\nALL GREEN — safe to push.\n'

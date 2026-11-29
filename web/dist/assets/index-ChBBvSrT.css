@@ -157,7 +157,7 @@ body {
   background: var(--bg);
   color: var(--text);
   height: 100%;
-  overflow: hidden;
+  overflow: auto;
   touch-action: manipulation;
 }
 
@@ -168,7 +168,20 @@ body {
   flex-direction: column;
   height: 100vh; /* fallback */
   height: 100dvh;
-  overflow: hidden;
+  overflow: auto;
+}
+
+.main {
+  overflow: auto;
+}
+
+/* Desktop: let the page scroll when the board is taller/wider than the
+   viewport, instead of cutting off content. Mobile keeps overflow: visible
+   so the whole document scrolls. */
+@media (min-width: 901px) {
+  .app {
+    overflow: auto;
+  }
 }
 
 /* Skip link */
@@ -1158,6 +1171,7 @@ dialog button.cancel-row:hover {
   .board-wrap {
     align-self: flex-start;
     max-inline-size: 100%;
+    max-block-size: 100%;
     overflow: auto;
   }
 }
