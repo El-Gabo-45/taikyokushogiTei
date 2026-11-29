@@ -25,6 +25,7 @@ struct Piece {
     betza: Option<&'static str>,
 }
 
+#[allow(clippy::expect_used)]
 fn main() {
     let pieces: Vec<Piece> = taikyokushogi::all_pieces()
         .into_iter()
