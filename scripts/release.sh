@@ -14,9 +14,9 @@
 #      on main/master, clean tree (untracked files are fine), not behind origin
 #   1. full CI gates: scripts/ci-check.sh (never tag red code again)
 #   2. bump in lockstep: Cargo.toml + Cargo.lock (verified!) + web/package.json
-#      + web/package-lock.json  (pyproject.toml needs nothing: version is
-#      dynamic and comes from Cargo.toml via maturin)
-#   3. commit ONLY the version files, with your message
+#      + web/package-lock.json + web HTML (footer + JSON-LD version)
+#      (pyproject.toml needs nothing: version is dynamic, from Cargo.toml)
+#   3. commit ONLY the version files (including the HTML), with your message
 #   4. annotated tag vX.Y.Z (softprops/action-gh-release generates the notes)
 #   5. push main, WAIT for the remote CI run on that commit to be green
 #      (gh CLI; skips gracefully without it), then push the tag — the tag push
@@ -161,9 +161,10 @@ grep -q "\"version\": \"$VERSION\"" web/package-lock.json \
 echo "    web/package.json + package-lock.json say $VERSION ✓"
 
 # Also bump the engine version string in non-lock files that carry it
-# (e.g. web footer + JSON-LD softwareVersion). Lockfiles are intentionally
-# excluded: their 3.x.y entries are dependency versions, not the engine
-# version, and must not be touched by a blind sed.
+# (e.g. web footer + JSON-LD softwareVersion). This must happen BEFORE the
+# commit so the shipped HTML already reports the new version. Lockfiles are
+# intentionally excluded: their 3.x.y entries are dependency versions, not the
+# engine version, and must not be touched by a blind sed.
 ESC_CUR="$(printf '%s' "$CUR" | sed 's/[.]/\\./g')"
 for f in web/index.html web/dist/index.html; do
     if [ -f "$f" ] && grep -qF "$CUR" "$f"; then
@@ -183,7 +184,9 @@ fi
 
 # ── 3) commit ──────────────────────────────────────────────────────────────
 step "commit: $MSG"
-git add Cargo.toml Cargo.lock web/package.json web/package-lock.json
+# Include the HTML files so the version bump is actually committed and pushed.
+git add Cargo.toml Cargo.lock web/package.json web/package-lock.json \
+    web/index.html web/dist/index.html
 if git diff --cached --quiet; then
     echo "    nothing to commit (version files already at $VERSION) — continuing"
 else
@@ -230,6 +233,15 @@ fi
 
 step "push: origin $BRANCH + $TAG (the tag push publishes the GitHub Release)"
 git push origin "$BRANCH"
+
+# GitHub Pages site, published right after main is pushed.
+REPO_SLUG="$(git remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]##; s/\.git$//' || true)"
+if [ -n "${REPO_SLUG:-}" ]; then
+    OWNER="$(printf '%s' "$REPO_SLUG" | cut -d/ -f1)"
+    REPONAME="$(printf '%s' "$REPO_SLUG" | cut -d/ -f2)"
+    echo "  GitHub Pages: https://${OWNER,,}.github.io/${REPONAME}/"
+fi
+
 wait_for_remote_ci
 if [ "$TAG_ON_REMOTE" -eq 1 ]; then
     echo "    tag $TAG is already on origin at HEAD — nothing to publish"
@@ -237,7 +249,6 @@ else
     git push origin "$TAG"
 fi
 
-REPO_SLUG="$(git remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]##; s/\.git$//' || true)"
 step "release $VERSION pushed"
 if [ -n "${REPO_SLUG:-}" ]; then
     echo "  CI (main):      https://github.com/$REPO_SLUG/actions"
