@@ -45,11 +45,23 @@ export function layoutFor(zoom: number): Layout {
 //   in Taikyoku Shogi.
 const DEFAULT_THEME: Theme = BUILTIN_THEMES[0]!;
 
-/** Font size for vertical kanji, matching the reference (1/2/3+ chars). */
+/** Font size for vertical kanji, fitted inside the pentagon.
+ *
+ * The glyphs are stacked vertically, so the available height must be shared
+ * between all characters. Width is capped by the pentagon's narrow bottom,
+ * and height by its usable body. This keeps kanji proportional to the piece
+ * at every zoom level (including the small cells used on phones). */
 export function tokenFontSize(symbol: string, cell: number): number {
   const len = [...symbol].length;
-  const ratio = len <= 1 ? 0.52 : len === 2 ? 0.38 : len === 3 ? 0.26 : 0.2;
-  return Math.max(6, Math.min(cell * ratio, cell * 0.6));
+  const pad = Math.max(1, Math.round(cell * 0.04));
+  const size = cell - pad * 2;
+  const usableW = size * 0.72; // pentagon narrows toward the base
+  const usableH = size * 0.78; // leave margin around the stacked glyphs
+  const byWidth = usableW;
+  const byHeight = usableH / (len * 0.92);
+  // No fixed minimum: on tiny cells the glyphs must shrink with the piece or
+  // they overflow (the exact bug seen on phones).
+  return Math.min(byWidth, byHeight);
 }
 
 /** Draw one wooden shogi pentagon with vertically stacked kanji. */
@@ -116,8 +128,8 @@ export function drawToken(
   ctx.save();
   ctx.translate(cx, cy);
   if (faceDown) ctx.rotate(Math.PI);
-  const startY = -((chars.length - 1) * line) / 2 + size * 0.04;
-  chars.forEach((ch, i) => ctx.fillText(ch, 0, startY + i * line, size * 0.8));
+  const startY = -((chars.length - 1) * line) / 2;
+  chars.forEach((ch, i) => ctx.fillText(ch, 0, startY + i * line, size * 0.72));
   ctx.restore();
 }
 

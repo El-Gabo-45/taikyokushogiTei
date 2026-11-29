@@ -145,25 +145,30 @@ html[data-theme='solar'] {
   box-sizing: border-box;
 }
 
-html,
-body {
+html {
   height: 100%;
 }
 
+/* The document itself is the scroll container. Do NOT give body a fixed
+   height + overflow of its own: that creates a nested scroller that swallows
+   touch gestures starting on the canvas. */
 body {
   font-family: 'Segoe UI', system-ui, sans-serif;
   background: var(--bg);
   color: var(--text);
-  overflow: auto;
+  height: 100%;
+  overflow: hidden;
   touch-action: manipulation;
 }
 
+/* Desktop: fixed viewport height so the flex child (canvas) keeps its natural
+   width instead of being squeezed. Mobile overrides this below. */
 .app {
   display: flex;
   flex-direction: column;
-  min-height: 100vh; /* fallback */
-  min-height: 100dvh; /* follows the mobile address bar instead of clipping content */
-  overflow: visible;
+  height: 100vh; /* fallback */
+  height: 100dvh;
+  overflow: hidden;
 }
 
 /* Skip link */
@@ -368,12 +373,13 @@ header.header h1 small {
   display: block;
 }
 
-/* Dragging pieces needs the gesture before the browser starts panning.
-   When drag is enabled, the canvas must consume all pointer gestures so the
-   drag works on touch screens too. When drag is off, native panning still
-   works on a zoomed-in board. */
-#board-canvas[data-drag='true'] {
-  touch-action: none;
+/* Keep native two-dimensional panning/scrolling available on the board at all
+   times. Dragging is armed explicitly (long-press on touch) and only then do
+   we preventDefault on touchmove, so swiping over the board still scrolls. */
+#board-canvas {
+  touch-action: pan-x pan-y;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Annotation layer sits exactly over the base board and never eats clicks. */
@@ -1129,10 +1135,11 @@ dialog button.cancel-row:hover {
 
 /* Responsive — Taikyoku Shogi Web GUI */
 
-/* The board is a wide 2D surface: let it scroll inside its own labelled
-   region rather than widening the page (WCAG 1.4.10). */
+/* The board is a wide 2D surface: allow horizontal panning inside its own
+   region when zoomed in, but NEVER trap the vertical gesture — keep the default
+   `overscroll-behavior: auto` so a swipe starting on the board propagates to
+   the document scroll. `contain` here was swallowing the gesture on phones. */
 .board-wrap {
-  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
@@ -1141,7 +1148,7 @@ dialog button.cancel-row:hover {
   .main {
     flex-direction: row;
     align-items: stretch;
-    overflow-y: auto;
+    overflow: hidden;
   }
   aside.sidebar {
     width: 310px;
@@ -1151,26 +1158,42 @@ dialog button.cancel-row:hover {
   .board-wrap {
     align-self: flex-start;
     max-inline-size: 100%;
+    overflow: auto;
   }
 }
 
-/* ── Mobile (<=900px): vertical stack, scrollable page ── */
+/* ── Mobile (<=900px): vertical stack, the DOCUMENT scrolls ── */
 @media (max-width: 900px) {
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+  .app {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
   .main {
     flex-direction: column;
     align-items: stretch;
-    overflow-y: auto;
+    /* No overflow here: the document scrolls, so gestures on the canvas reach
+       it instead of being trapped in a nested flex scroll container. */
+    overflow: visible;
+    min-height: 0;
     padding: 6px;
     gap: 8px;
   }
 
-  /* Board takes full width and shrinks to fit the screen. */
+  /* Board takes full width. No nested scroll container at all: the whole
+     document pans in 2D, so a swipe anywhere on the canvas (centre included)
+     scrolls the page instead of being trapped. */
   .board-wrap {
     align-self: center;
     max-inline-size: 100%;
     width: 100%;
-    overflow: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow: visible;
   }
 
   /* Sidebar stacks below the board and scrolls independently. */

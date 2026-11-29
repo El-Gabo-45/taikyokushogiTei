@@ -1,9 +1,10 @@
 /* Responsive — Taikyoku Shogi Web GUI */
 
-/* The board is a wide 2D surface: let it scroll inside its own labelled
-   region rather than widening the page (WCAG 1.4.10). */
+/* The board is a wide 2D surface: allow horizontal panning inside its own
+   region when zoomed in, but NEVER trap the vertical gesture — keep the default
+   `overscroll-behavior: auto` so a swipe starting on the board propagates to
+   the document scroll. `contain` here was swallowing the gesture on phones. */
 .board-wrap {
-  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
@@ -12,7 +13,7 @@
   .main {
     flex-direction: row;
     align-items: stretch;
-    overflow-y: auto;
+    overflow: hidden;
   }
   aside.sidebar {
     width: 310px;
@@ -22,26 +23,42 @@
   .board-wrap {
     align-self: flex-start;
     max-inline-size: 100%;
+    overflow: auto;
   }
 }
 
-/* ── Mobile (<=900px): vertical stack, scrollable page ── */
+/* ── Mobile (<=900px): vertical stack, the DOCUMENT scrolls ── */
 @media (max-width: 900px) {
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+  .app {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
   .main {
     flex-direction: column;
     align-items: stretch;
-    overflow-y: auto;
+    /* No overflow here: the document scrolls, so gestures on the canvas reach
+       it instead of being trapped in a nested flex scroll container. */
+    overflow: visible;
+    min-height: 0;
     padding: 6px;
     gap: 8px;
   }
 
-  /* Board takes full width and shrinks to fit the screen. */
+  /* Board takes full width. No nested scroll container at all: the whole
+     document pans in 2D, so a swipe anywhere on the canvas (centre included)
+     scrolls the page instead of being trapped. */
   .board-wrap {
     align-self: center;
     max-inline-size: 100%;
     width: 100%;
-    overflow: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow: visible;
   }
 
   /* Sidebar stacks below the board and scrolls independently. */

@@ -30,6 +30,9 @@ export class Controller {
   private dragPointerId: number | null = null;
   private dragActive = false;
   private suppressClick = false;
+  /** Touch requires a deliberate long-press so ordinary swipes still scroll. */
+  private dragArmTimer = 0;
+  private readonly touchDrag = window.matchMedia('(pointer: coarse)').matches;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -45,9 +48,8 @@ export class Controller {
 
     this.bindEvents();
     state.subscribe(() => {
-      // touch-action must be set before the gesture starts: with drag enabled
-      // the canvas consumes touch gestures; with it disabled the board can be
-      // panned natively when zoomed in.
+      // Mark whether drag is enabled so assistive tech / tests can see it;
+      // touch-action stays native so the board can always be scrolled.
       this.canvas.dataset['drag'] = String(this.state.settings.dragMove);
       this.scheduleDraw();
     });
@@ -89,6 +91,15 @@ export class Controller {
     this.canvas.addEventListener('click', (e) => this.onClick(e));
     this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    // Non-passive so an armed drag can suppress native scrolling; a normal
+    // swipe does nothing here and scrolls the board freely.
+    this.canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.dragActive) e.preventDefault();
+      },
+      { passive: false },
+    );
     this.canvas.addEventListener('pointerup', (e) => void this.onPointerUp(e));
     this.canvas.addEventListener('pointercancel', () => this.clearDrag());
     this.canvas.addEventListener('lostpointercapture', () => this.clearDrag());
@@ -101,10 +112,10 @@ export class Controller {
   // Drag to move (pointer events: mouse, pen and touch)
   // ---------------------------------------------------------------
 
-  /** Movement threshold before a press becomes a drag. Larger on touch
-   *  screens where a fingertip is less precise than a mouse pointer. */
+  /** Movement threshold before a mouse press becomes a drag. Touch uses a
+   *  long-press instead so ordinary swipes keep scrolling the board. */
   private dragThreshold(): number {
-    return window.matchMedia('(pointer: coarse)').matches ? 8 : 4;
+    return 4;
   }
 
   private onPointerDown(e: PointerEvent): void {
@@ -120,18 +131,42 @@ export class Controller {
     this.dragFrom = sq;
     this.dragOrigin = { x: e.clientX, y: e.clientY };
     this.dragPointerId = e.pointerId;
-    this.canvas.setPointerCapture(e.pointerId);
+    if (this.touchDrag && e.pointerType === 'touch') {
+      // Arm only after a deliberate hold (500ms). A normal tap-and-swipe
+      // starts scrolling well before this, so the board stays scrollable even
+      // when the gesture begins on top of a piece.
+      this.dragArmTimer = window.setTimeout(() => {
+        this.armDrag();
+      }, 500);
+    } else {
+      this.canvas.setPointerCapture(e.pointerId);
+    }
+  }
+
+  /** Flip a pending press into an active drag (called by timer or movement). */
+  private armDrag(): void {
+    if (!this.dragFrom || this.dragActive) return;
+    this.dragActive = true;
+    const [r, c] = this.dragFrom;
+    void this.state.select(r, c);
+    void this.state.inspect(r, c);
+    if (this.dragPointerId !== null && !this.canvas.hasPointerCapture(this.dragPointerId)) {
+      this.canvas.setPointerCapture(this.dragPointerId);
+    }
   }
 
   private onPointerMove(e: PointerEvent): void {
     if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
     const origin = this.dragOrigin;
     if (!origin) return;
-    if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > this.dragThreshold()) {
-      this.dragActive = true;
-      const [r, c] = this.dragFrom;
-      void this.state.select(r, c);
-      void this.state.inspect(r, c);
+    const travelled = Math.hypot(e.clientX - origin.x, e.clientY - origin.y);
+    if (!this.dragActive) {
+      if (this.touchDrag && e.pointerType === 'touch') {
+        // Moved before the long-press completed: cancel arming, let it scroll.
+        if (travelled > this.dragThreshold()) this.cancelArm();
+        return;
+      }
+      if (travelled > this.dragThreshold()) this.armDrag();
     }
     if (!this.dragActive) return;
     const { px, py } = this.mousePos(e);
@@ -139,6 +174,17 @@ export class Controller {
     this.hoverSq = this.pixelToSquare(px, py);
     this.canvas.style.cursor = 'grabbing';
     this.scheduleDraw();
+  }
+
+  /** Cancel a pending (not yet active) drag without clearing a live one. */
+  private cancelArm(): void {
+    if (this.dragArmTimer) {
+      window.clearTimeout(this.dragArmTimer);
+      this.dragArmTimer = 0;
+    }
+    this.dragFrom = null;
+    this.dragOrigin = null;
+    this.dragPointerId = null;
   }
 
   private async onPointerUp(e: PointerEvent): Promise<void> {
@@ -165,6 +211,10 @@ export class Controller {
   }
 
   private clearDrag(): void {
+    if (this.dragArmTimer) {
+      window.clearTimeout(this.dragArmTimer);
+      this.dragArmTimer = 0;
+    }
     if (this.dragPointerId !== null && this.canvas.hasPointerCapture(this.dragPointerId)) {
       this.canvas.releasePointerCapture(this.dragPointerId);
     }

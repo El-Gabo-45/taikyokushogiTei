@@ -10,6 +10,21 @@ The server (REST API + static web frontend, port 8000) lives behind the
 # Then open http://localhost:8000 in your browser
 ```
 
+### Testing from a phone
+
+`serve.sh` binds to `127.0.0.1`, so a phone cannot reach it. Use instead:
+
+```bash
+make phone          # LAN URL + QR code in the terminal (same Wi-Fi)
+make phone-tunnel   # public HTTPS URL + QR (cloudflared/ngrok/localtunnel)
+```
+
+The script builds the frontend, binds the server to `0.0.0.0:8000`, prints a
+scannable QR code generated locally (`scripts/qr.py`, no dependencies), and
+shows the plain URL as a fallback. `PHONE_PORT=8001 make phone` changes the
+port; `SKIP_WEB_BUILD=1` skips the frontend build. Press Ctrl+C to stop both
+the server and any tunnel.
+
 > **Note:** by default the server keeps a **single shared `GameState`** —
 > every visitor sees the same board, move history and side panels. It is
 > designed for local play and analysis; for several people playing at the

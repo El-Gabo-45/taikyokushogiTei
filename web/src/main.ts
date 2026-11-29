@@ -138,7 +138,7 @@ function syncModeControls(): void {
 }
 
 /** Fit the whole 36×36 board inside the available space (mobile-friendly). */
-function fitBoard(): void {
+function fitBoard(persist = false): void {
   const wrap = document.querySelector<HTMLElement>('.board-wrap');
   const sidebar = document.querySelector<HTMLElement>('.sidebar');
   const narrow = window.matchMedia('(max-width: 900px)').matches;
@@ -154,7 +154,7 @@ function fitBoard(): void {
     ? window.innerHeight - 120
     : window.innerHeight - 40;
   const available = Math.min(availW, availH);
-  state.setZoom(fitZoom(Math.max(280, available)));
+  state.setZoom(fitZoom(Math.max(280, available)), persist);
   const zoom = $<HTMLInputElement>('zoom-range');
   zoom.value = String(Math.round(state.settings.zoom * 100));
   $('zoom-label').textContent = `${Math.round(state.settings.zoom * 100)}%`;
@@ -291,7 +291,7 @@ $('btn-drag').addEventListener('click', () => {
   );
 });
 $('btn-fit').addEventListener('click', () => {
-  fitBoard();
+  fitBoard(true);
   state.announce('Board fitted to screen', 'info');
 });
 $('btn-eval-bar').addEventListener('click', () => {

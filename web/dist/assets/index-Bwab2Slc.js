@@ -6277,7 +6277,7 @@ var GameState = class {
 			const saved = JSON.parse(raw);
 			if (typeof saved.useKanji === "boolean") this.settings.useKanji = saved.useKanji;
 			if (typeof saved.flip === "boolean") this.settings.flip = saved.flip;
-			if (typeof saved.zoom === "number") this.settings.zoom = clampZoom(saved.zoom);
+			if (typeof saved.zoom === "number" && saved.zoom >= .7) this.settings.zoom = clampZoom(saved.zoom);
 			if (typeof saved.showEvalBar === "boolean") this.settings.showEvalBar = saved.showEvalBar;
 			if (typeof saved.showLegal === "boolean") this.settings.showLegal = saved.showLegal;
 			if (typeof saved.showCoords === "boolean") this.settings.showCoords = saved.showCoords;
@@ -6637,9 +6637,11 @@ var GameState = class {
 		this.savePrefs();
 		this.notify();
 	}
-	setZoom(zoom) {
+	/** `persist=false` is used by the automatic mobile fit so a small-screen
+	*  zoom never gets restored on a desktop with a completely different size. */
+	setZoom(zoom, persist = true) {
 		this.settings.zoom = clampZoom(zoom);
-		this.savePrefs();
+		if (persist) this.savePrefs();
 		this.notify();
 	}
 	/** Move the keyboard cursor by a board-space delta; clamped at the edges. */
@@ -7420,10 +7422,20 @@ function layoutFor(zoom) {
 	};
 }
 var DEFAULT_THEME = BUILTIN_THEMES[0];
-/** Font size for vertical kanji, matching the reference (1/2/3+ chars). */
+/** Font size for vertical kanji, fitted inside the pentagon.
+*
+* The glyphs are stacked vertically, so the available height must be shared
+* between all characters. Width is capped by the pentagon's narrow bottom,
+* and height by its usable body. This keeps kanji proportional to the piece
+* at every zoom level (including the small cells used on phones). */
 function tokenFontSize(symbol, cell) {
 	const len = [...symbol].length;
-	return Math.max(6, Math.min(cell * (len <= 1 ? .52 : len === 2 ? .38 : len === 3 ? .26 : .2), cell * .6));
+	const size = cell - Math.max(1, Math.round(cell * .04)) * 2;
+	const usableW = size * .72;
+	const usableH = size * .78;
+	const byWidth = usableW;
+	const byHeight = usableH / (len * .92);
+	return Math.min(byWidth, byHeight);
 }
 /** Draw one wooden shogi pentagon with vertically stacked kanji. */
 function drawToken(ctx, x, y, cell, color, promoted, symbol, style = "classic", palette = DEFAULT_THEME.colors) {
@@ -7475,8 +7487,8 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol, style = "classic", 
 	ctx.save();
 	ctx.translate(cx, cy);
 	if (faceDown) ctx.rotate(Math.PI);
-	const startY = -((chars.length - 1) * line) / 2 + size * .04;
-	chars.forEach((ch, i) => ctx.fillText(ch, 0, startY + i * line, size * .8));
+	const startY = -((chars.length - 1) * line) / 2;
+	chars.forEach((ch, i) => ctx.fillText(ch, 0, startY + i * line, size * .72));
 	ctx.restore();
 }
 function render(ctx, opts) {
@@ -7734,6 +7746,9 @@ var Controller = class {
 	dragPointerId = null;
 	dragActive = false;
 	suppressClick = false;
+	/** Touch requires a deliberate long-press so ordinary swipes still scroll. */
+	dragArmTimer = 0;
+	touchDrag = window.matchMedia("(pointer: coarse)").matches;
 	constructor(canvas, ctx, state, overlay = null) {
 		this.canvas = canvas;
 		this.ctx = ctx;
@@ -7772,16 +7787,19 @@ var Controller = class {
 		this.canvas.addEventListener("click", (e) => this.onClick(e));
 		this.canvas.addEventListener("pointerdown", (e) => this.onPointerDown(e));
 		this.canvas.addEventListener("pointermove", (e) => this.onPointerMove(e));
+		this.canvas.addEventListener("touchmove", (e) => {
+			if (this.dragActive) e.preventDefault();
+		}, { passive: false });
 		this.canvas.addEventListener("pointerup", (e) => void this.onPointerUp(e));
 		this.canvas.addEventListener("pointercancel", () => this.clearDrag());
 		this.canvas.addEventListener("lostpointercapture", () => this.clearDrag());
 		this.canvas.addEventListener("keydown", (e) => this.onKeyDown(e));
 		window.addEventListener("resize", () => this.scheduleDraw());
 	}
-	/** Movement threshold before a press becomes a drag. Larger on touch
-	*  screens where a fingertip is less precise than a mouse pointer. */
+	/** Movement threshold before a mouse press becomes a drag. Touch uses a
+	*  long-press instead so ordinary swipes keep scrolling the board. */
 	dragThreshold() {
-		return window.matchMedia("(pointer: coarse)").matches ? 8 : 4;
+		return 4;
 	}
 	onPointerDown(e) {
 		if (!this.state.settings.dragMove || e.button !== 0 || this.state.promotionChoice) return;
@@ -7798,17 +7816,31 @@ var Controller = class {
 			y: e.clientY
 		};
 		this.dragPointerId = e.pointerId;
-		this.canvas.setPointerCapture(e.pointerId);
+		if (this.touchDrag && e.pointerType === "touch") this.dragArmTimer = window.setTimeout(() => {
+			this.armDrag();
+		}, 500);
+		else this.canvas.setPointerCapture(e.pointerId);
+	}
+	/** Flip a pending press into an active drag (called by timer or movement). */
+	armDrag() {
+		if (!this.dragFrom || this.dragActive) return;
+		this.dragActive = true;
+		const [r, c] = this.dragFrom;
+		this.state.select(r, c);
+		this.state.inspect(r, c);
+		if (this.dragPointerId !== null && !this.canvas.hasPointerCapture(this.dragPointerId)) this.canvas.setPointerCapture(this.dragPointerId);
 	}
 	onPointerMove(e) {
 		if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
 		const origin = this.dragOrigin;
 		if (!origin) return;
-		if (!this.dragActive && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > this.dragThreshold()) {
-			this.dragActive = true;
-			const [r, c] = this.dragFrom;
-			this.state.select(r, c);
-			this.state.inspect(r, c);
+		const travelled = Math.hypot(e.clientX - origin.x, e.clientY - origin.y);
+		if (!this.dragActive) {
+			if (this.touchDrag && e.pointerType === "touch") {
+				if (travelled > this.dragThreshold()) this.cancelArm();
+				return;
+			}
+			if (travelled > this.dragThreshold()) this.armDrag();
 		}
 		if (!this.dragActive) return;
 		const { px, py } = this.mousePos(e);
@@ -7819,6 +7851,16 @@ var Controller = class {
 		this.hoverSq = this.pixelToSquare(px, py);
 		this.canvas.style.cursor = "grabbing";
 		this.scheduleDraw();
+	}
+	/** Cancel a pending (not yet active) drag without clearing a live one. */
+	cancelArm() {
+		if (this.dragArmTimer) {
+			window.clearTimeout(this.dragArmTimer);
+			this.dragArmTimer = 0;
+		}
+		this.dragFrom = null;
+		this.dragOrigin = null;
+		this.dragPointerId = null;
 	}
 	async onPointerUp(e) {
 		if (!this.dragFrom || e.pointerId !== this.dragPointerId) return;
@@ -7837,6 +7879,10 @@ var Controller = class {
 		else this.state.clearSelection();
 	}
 	clearDrag() {
+		if (this.dragArmTimer) {
+			window.clearTimeout(this.dragArmTimer);
+			this.dragArmTimer = 0;
+		}
 		if (this.dragPointerId !== null && this.canvas.hasPointerCapture(this.dragPointerId)) this.canvas.releasePointerCapture(this.dragPointerId);
 		this.dragFrom = null;
 		this.dragOrigin = null;
@@ -8630,14 +8676,14 @@ function syncModeControls() {
 	$("btn-start").hidden = !computer;
 }
 /** Fit the whole 36×36 board inside the available space (mobile-friendly). */
-function fitBoard() {
+function fitBoard(persist = false) {
 	const wrap = document.querySelector(".board-wrap");
 	const sidebar = document.querySelector(".sidebar");
 	const narrow = window.matchMedia("(max-width: 900px)").matches;
 	const availW = narrow ? Math.min(window.innerWidth - 24, wrap?.clientWidth ?? Infinity) : Math.min(window.innerWidth - (sidebar?.offsetWidth ?? 310) - 40, wrap?.clientWidth ?? Infinity);
 	const availH = narrow ? window.innerHeight - 120 : window.innerHeight - 40;
 	const available = Math.min(availW, availH);
-	state.setZoom(fitZoom(Math.max(280, available)));
+	state.setZoom(fitZoom(Math.max(280, available)), persist);
 	const zoom = $("zoom-range");
 	zoom.value = String(Math.round(state.settings.zoom * 100));
 	$("zoom-label").textContent = `${Math.round(state.settings.zoom * 100)}%`;
@@ -8746,7 +8792,7 @@ $("btn-drag").addEventListener("click", () => {
 	state.announce(state.settings.dragMove ? "Drag to move enabled" : "Drag to move disabled — click-click still works", "info");
 });
 $("btn-fit").addEventListener("click", () => {
-	fitBoard();
+	fitBoard(true);
 	state.announce("Board fitted to screen", "info");
 });
 $("btn-eval-bar").addEventListener("click", () => {
@@ -9081,7 +9127,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-DVpLYSae.js");
+			const { wasmLoadNetwork } = await import("./wasm-B8JA88Bw.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -9218,7 +9264,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-DVpLYSae.js");
+			const { createWasmBackend } = await import("./wasm-B8JA88Bw.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());

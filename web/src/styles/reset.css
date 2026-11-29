@@ -6,25 +6,30 @@
   box-sizing: border-box;
 }
 
-html,
-body {
+html {
   height: 100%;
 }
 
+/* The document itself is the scroll container. Do NOT give body a fixed
+   height + overflow of its own: that creates a nested scroller that swallows
+   touch gestures starting on the canvas. */
 body {
   font-family: 'Segoe UI', system-ui, sans-serif;
   background: var(--bg);
   color: var(--text);
-  overflow: auto;
+  height: 100%;
+  overflow: hidden;
   touch-action: manipulation;
 }
 
+/* Desktop: fixed viewport height so the flex child (canvas) keeps its natural
+   width instead of being squeezed. Mobile overrides this below. */
 .app {
   display: flex;
   flex-direction: column;
-  min-height: 100vh; /* fallback */
-  min-height: 100dvh; /* follows the mobile address bar instead of clipping content */
-  overflow: visible;
+  height: 100vh; /* fallback */
+  height: 100dvh;
+  overflow: hidden;
 }
 
 /* Skip link */

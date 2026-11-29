@@ -191,6 +191,15 @@ wasm:
 pages:
 	bash scripts/build-pages.sh
 
+# Open the GUI from a phone: prints a QR code + URL, no IP typing.
+#   make phone          -> LAN URL (works on the same Wi-Fi)
+#   make phone-tunnel   -> public HTTPS URL (cloudflared/ngrok/localtunnel)
+.PHONY: phone phone-tunnel
+phone:
+	bash scripts/phone.sh lan
+phone-tunnel:
+	bash scripts/phone.sh tunnel
+
 # ── Release ─────────────────────────────────────────────────────
 # One-command release: CI gates -> version bump (Cargo + Cargo.lock + web in
 # lockstep) -> commit -> annotated tag vX.Y.Z -> push. The tag push is what

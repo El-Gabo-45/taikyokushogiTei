@@ -211,7 +211,11 @@ export class GameState {
       const saved = JSON.parse(raw) as Partial<Prefs>;
       if (typeof saved.useKanji === 'boolean') this.settings.useKanji = saved.useKanji;
       if (typeof saved.flip === 'boolean') this.settings.flip = saved.flip;
-      if (typeof saved.zoom === 'number') this.settings.zoom = clampZoom(saved.zoom);
+      // Zoom below the old 0.7 minimum can only come from the automatic
+      // mobile "fit" pass. Never let it leak into desktop sessions.
+      if (typeof saved.zoom === 'number' && saved.zoom >= 0.7) {
+        this.settings.zoom = clampZoom(saved.zoom);
+      }
       if (typeof saved.showEvalBar === 'boolean') this.settings.showEvalBar = saved.showEvalBar;
       if (typeof saved.showLegal === 'boolean') this.settings.showLegal = saved.showLegal;
       if (typeof saved.showCoords === 'boolean') this.settings.showCoords = saved.showCoords;
@@ -648,9 +652,11 @@ export class GameState {
     this.notify();
   }
 
-  setZoom(zoom: number): void {
+  /** `persist=false` is used by the automatic mobile fit so a small-screen
+   *  zoom never gets restored on a desktop with a completely different size. */
+  setZoom(zoom: number, persist = true): void {
     this.settings.zoom = clampZoom(zoom);
-    this.savePrefs();
+    if (persist) this.savePrefs();
     this.notify();
   }
 
