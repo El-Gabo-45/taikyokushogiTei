@@ -52,6 +52,23 @@ a TSFEN before searching. `perft()` returns a JS `BigInt` (wrap it in
 `Number(...)` for display). The time budget is a `u32` (milliseconds), so pass a
 plain number, not `500n`.
 
+## Same UI, with or without a server
+
+The normal `index.html` uses a swappable API backend:
+
+- `?engine=server` — always use the HTTP API.
+- `?engine=wasm` — always use the in-browser engine.
+- default (auto) — use the server when `/api/health` responds, otherwise WASM.
+
+A `WASM` badge appears in the header and the Engine tools panel gains a
+`.tkn` file picker to attach a network. Everything else — moves, undo/forward,
+review slider, analysis panel, arrows, game library — is the same code path.
+
+The WASM backend implements the whole `/api/*` surface in TypeScript
+(`web/src/api/wasm.ts`): board state, legal moves, apply/search/undo/forward/goto,
+perft, piece info, engine info and diagnostics stubs. Search results include
+`pv` and `root_moves` just like the HTTP API.
+
 `web-time` replaces `std::time::Instant` in the search core on wasm32 (std's
 clock panics there), and `console_error_panic_hook` forwards Rust panics to the
 browser console.

@@ -823,6 +823,9 @@ export class GameState {
         this.analysisActive = false;
       }
       this.notify();
+      // Yield to the event loop: the WASM search is synchronous and a tight
+      // async loop would otherwise starve input and rendering.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
 

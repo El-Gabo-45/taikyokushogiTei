@@ -20,6 +20,7 @@ import {
   fetchGpu,
   fetchLogs,
   fetchPerft,
+  setApiBackend,
 } from './api/client';
 import {
   buildGameFile,
@@ -441,6 +442,19 @@ $('btn-analyze-depth').addEventListener('click', async () => {
   }
 });
 
+$<HTMLInputElement>('wasm-net').addEventListener('change', async (event) => {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  try {
+    const { wasmLoadNetwork } = await import('./api/wasm');
+    await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
+    state.announce(`NNUE loaded in WASM: ${file.name}`, 'success');
+    void state.init();
+  } catch (err) {
+    state.announce(`NNUE load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+  }
+});
+
 $('btn-refresh-eval').addEventListener('click', async () => {
   try {
     const info = await fetchEval();
@@ -569,11 +583,50 @@ document.addEventListener('keydown', (event) => {
 
 // ── Go ────────────────────────────────────────────────────────────
 
-syncControlsFromSettings();
-void state.init().catch((err: unknown) => {
+/** Pick the backend before the first state fetch, then boot the UI as usual. */
+async function bootstrap(): Promise<void> {
+  const requested = new URLSearchParams(location.search).get('engine');
+  let useWasm = requested === 'wasm';
+
+  if (requested !== 'wasm' && requested !== 'server') {
+    // Auto mode: prefer the server, fall back to WASM when it is unreachable
+    // (e.g. GitHub Pages where /api/* does not exist).
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1500);
+    try {
+      const response = await fetch('/api/health', { signal: controller.signal });
+      const health = (await response.json()) as { ok?: boolean };
+      useWasm = !response.ok || health.ok !== true;
+    } catch {
+      useWasm = true;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  if (useWasm) {
+    const { createWasmBackend } = await import('./api/wasm');
+    setApiBackend(await createWasmBackend());
+    const badge = document.getElementById('engine-mode');
+    if (badge) {
+      badge.hidden = false;
+      badge.textContent = 'WASM';
+    }
+    const netRow = document.getElementById('wasm-net-row');
+    if (netRow) netRow.hidden = false;
+  } else {
+    setApiBackend(null);
+  }
+
+  syncControlsFromSettings();
+  await state.init();
+  if (useWasm) state.announce('WebAssembly mode — no server required', 'success');
+}
+
+void bootstrap().catch((err: unknown) => {
   const status = document.getElementById('status');
   if (status) {
-    status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — is the Rust backend running on :8000?`;
+    status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — neither the Rust server nor the WASM engine could start.`;
   }
   console.error('Failed to initialize game:', err);
 });

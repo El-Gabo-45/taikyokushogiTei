@@ -15,7 +15,7 @@
 
     <div class="app">
       <header class="header" aria-label="Game controls">
-        <h1 id="page-title">Taikyoku Shogi <small>36×36 · 804 pieces</small></h1>
+        <h1 id="page-title">Taikyoku Shogi <small>36×36 · 804 pieces</small> <span id="engine-mode" class="hint" hidden></span></h1>
         <div class="toolbar" role="toolbar" aria-label="Game controls" aria-controls="board-canvas">
           <div role="group" aria-label="Game mode">
             <label for="mode-select">Mode</label>
@@ -266,6 +266,10 @@
               <label for="analyze-depth">Analyze depth</label>
               <input id="analyze-depth" type="number" min="1" max="8" value="2" />
               <button type="button" id="btn-analyze-depth">Analyze</button>
+            </div>
+            <div class="engine-tool-row" id="wasm-net-row" hidden>
+              <label for="wasm-net">NNUE .tkn</label>
+              <input id="wasm-net" type="file" accept=".tkn" />
             </div>
             <div class="engine-tool-row">
               <button type="button" id="btn-refresh-eval">Refresh eval</button>

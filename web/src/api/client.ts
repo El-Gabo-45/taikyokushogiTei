@@ -158,6 +158,45 @@ async function request<T>(
   }
 }
 
+export interface ApiBackend {
+  fetchState: typeof fetchState;
+  fetchStatus: typeof fetchStatus;
+  fetchHistory: typeof fetchHistory;
+  fetchMoves: typeof fetchMoves;
+  fetchLegalMoves: typeof fetchLegalMoves;
+  newGame: typeof newGame;
+  sendMove: typeof sendMove;
+  sendAiMove: typeof sendAiMove;
+  analyze: typeof analyze;
+  undo: typeof undo;
+  forward: typeof forward;
+  gotoPly: typeof gotoPly;
+  fetchPosition: typeof fetchPosition;
+  setPosition: typeof setPosition;
+  saveGame: typeof saveGame;
+  loadGame: typeof loadGame;
+  pieceInfo: typeof pieceInfo;
+  fetchPieces: typeof fetchPieces;
+  fetchEngineInfo: typeof fetchEngineInfo;
+  fetchEval: typeof fetchEval;
+  fetchPerft: typeof fetchPerft;
+  health: typeof health;
+  fetchConfig: typeof fetchConfig;
+  fetchGpu: typeof fetchGpu;
+  fetchLogs: typeof fetchLogs;
+}
+
+let activeBackend: ApiBackend | null = null;
+
+/** Switch the whole UI to another backend (e.g. the in-browser WASM engine). */
+export function setApiBackend(backend: ApiBackend | null): void {
+  activeBackend = backend;
+}
+
+export function usesWasmBackend(): boolean {
+  return activeBackend !== null;
+}
+
 const get = <T>(path: string, schema: ZodType<T>) => request(path, schema);
 const post = <T>(path: string, schema: ZodType<T>, body?: unknown) =>
   request(
@@ -170,31 +209,37 @@ const post = <T>(path: string, schema: ZodType<T>, body?: unknown) =>
 
 /** Fetch the full board state. */
 export function fetchState(): Promise<BoardState> {
+  if (activeBackend) return activeBackend.fetchState();
   return get('/api/state', boardStateSchema);
 }
 
 /** Compact status summary. */
 export function fetchStatus(): Promise<StatusInfo> {
+  if (activeBackend) return activeBackend.fetchStatus();
   return get('/api/status', statusInfoSchema);
 }
 
 /** Move log + score history. */
 export function fetchHistory(): Promise<HistoryInfo> {
+  if (activeBackend) return activeBackend.fetchHistory();
   return get('/api/history', historyInfoSchema);
 }
 
 /** Legal moves for the piece on `(r, c)`. */
 export function fetchMoves(r: number, c: number): Promise<{ moves: MoveData[]; from: [number, number] }> {
+  if (activeBackend) return activeBackend.fetchMoves(r, c);
   return get(`/api/moves?r=${r}&c=${c}`, moveListSchema);
 }
 
 /** Every legal move of the side to move. */
 export function fetchLegalMoves(): Promise<LegalMovesResponse> {
+  if (activeBackend) return activeBackend.fetchLegalMoves();
   return get('/api/legal-moves', legalMovesSchema);
 }
 
 /** Start a new game. */
 export function newGame(): Promise<{ ok: boolean; version: number }> {
+  if (activeBackend) return activeBackend.newGame();
   return post('/api/new-game', newGameSchema);
 }
 
@@ -205,50 +250,60 @@ export function sendMove(
   promotion = false,
   mid_sq?: number | null,
 ): Promise<MoveResponse> {
+  if (activeBackend) return activeBackend.sendMove(from, to, promotion, mid_sq);
   return post('/api/move', moveResponseSchema, { from, to, promotion, mid_sq: mid_sq ?? null });
 }
 
 /** Ask the AI to search and apply a move. `depth = 0` means random. */
 export function sendAiMove(depth = 2, timeLimit = 30_000): Promise<MoveResponse> {
+  if (activeBackend) return activeBackend.sendAiMove(depth, timeLimit);
   return post('/api/ai-move', moveResponseSchema, { depth, time_limit: timeLimit });
 }
 
 /** Analysis search — does not mutate the board. */
 export function analyze(depth = 2, timeLimit = 10_000): Promise<SearchResponse> {
+  if (activeBackend) return activeBackend.analyze(depth, timeLimit);
   return post('/api/search', searchResponseSchema, { depth, time_limit: timeLimit });
 }
 
 /** Undo the last `plies` moves (default 1). */
 export function undo(plies = 1): Promise<UndoResponse> {
+  if (activeBackend) return activeBackend.undo(plies);
   return post('/api/undo', undoResponseSchema, { plies });
 }
 
 /** Redo previously undone plies during review. */
 export function forward(plies = 1): Promise<NavigateResponse> {
+  if (activeBackend) return activeBackend.forward(plies);
   return post('/api/forward', navigateSchema, { plies });
 }
 
 /** Jump to an absolute ply from the start of the game. */
 export function gotoPly(ply: number): Promise<NavigateResponse> {
+  if (activeBackend) return activeBackend.gotoPly(ply);
   return post('/api/goto', navigateSchema, { ply });
 }
 
 // ── Position / persistence ────────────────────────────────────────
 
 export function fetchPosition(): Promise<PositionInfo> {
+  if (activeBackend) return activeBackend.fetchPosition();
   return get('/api/position', positionInfoSchema);
 }
 
 /** Install a position from TSFEN. */
 export function setPosition(tsfen: string): Promise<BoardState> {
+  if (activeBackend) return activeBackend.setPosition(tsfen);
   return post('/api/position', boardStateSchema, { tsfen });
 }
 
 export function saveGame(): Promise<SaveInfo> {
+  if (activeBackend) return activeBackend.saveGame();
   return get('/api/save', saveInfoSchema);
 }
 
 export function loadGame(tsfen: string): Promise<BoardState> {
+  if (activeBackend) return activeBackend.loadGame(tsfen);
   return post('/api/load', boardStateSchema, { tsfen });
 }
 
@@ -256,46 +311,55 @@ export function loadGame(tsfen: string): Promise<BoardState> {
 
 /** Piece database entry by abbreviation; throws `ApiError` 404 when unknown. */
 export function pieceInfo(abbrev: string): Promise<PieceInfo> {
+  if (activeBackend) return activeBackend.pieceInfo(abbrev);
   return get(`/api/piece-info/${encodeURIComponent(abbrev)}`, pieceInfoSchema);
 }
 
 /** Full piece database (301 piece types). */
 export function fetchPieces(): Promise<PieceListResponse> {
+  if (activeBackend) return activeBackend.fetchPieces();
   return get('/api/pieces', pieceListSchema);
 }
 
 /** Engine metadata: sizes, backend, hash size, search techniques. */
 export function fetchEngineInfo(): Promise<EngineInfo> {
+  if (activeBackend) return activeBackend.fetchEngineInfo();
   return get('/api/engine-info', engineInfoSchema);
 }
 
 /** Static evaluation and material balance. */
 export function fetchEval(): Promise<EvalInfo> {
+  if (activeBackend) return activeBackend.fetchEval();
   return get('/api/evaluate', evalInfoSchema);
 }
 
 /** Legal-move node count to a bounded depth (perft verification). */
 export function fetchPerft(depth = 2): Promise<PerftInfo> {
+  if (activeBackend) return activeBackend.fetchPerft(depth);
   return get(`/api/perft?depth=${depth}`, perftInfoSchema);
 }
 
 /** Liveness probe / server discovery. */
 export function health(): Promise<HealthInfo> {
+  if (activeBackend) return activeBackend.health();
   return get('/api/health', healthInfoSchema);
 }
 
 /** Public runtime limits, so the UI never hard-codes them. */
 export function fetchConfig(): Promise<ServerConfig> {
+  if (activeBackend) return activeBackend.fetchConfig();
   return get('/api/config', configSchema);
 }
 
 /** GPU/graphics adapters visible to the server (Vulkan/Metal/DX12/GL). */
 export function fetchGpu(): Promise<GpuResponse> {
+  if (activeBackend) return activeBackend.fetchGpu();
   return get('/api/gpu', gpuResponseSchema);
 }
 
 /** Most recent structured log entries (newest last). */
 export function fetchLogs(limit = 50): Promise<LogsResponse> {
+  if (activeBackend) return activeBackend.fetchLogs(limit);
   return get(`/api/logs?limit=${limit}`, logsResponseSchema);
 }
 

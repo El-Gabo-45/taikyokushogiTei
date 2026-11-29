@@ -58,7 +58,7 @@ server = ["dep:axum", "dep:tokio", "dep:tower-http", "dep:async-trait"]
 python = ["dep:pyo3"]
 # SQLite-backed research tools and zstd network files are native-only C deps.
 # Disable them for wasm32 builds (`--no-default-features --features wasm`).
-research-db = ["dep:rusqlite"]
+research-db = ["dep:rusqlite", "dep:crossbeam"]
 net-zstd = ["dep:zstd"]
 # In-browser engine: wasm-bindgen + the JS getrandom backend used by `rand`.
 wasm = ["dep:wasm-bindgen", "dep:getrandom", "getrandom/js", "dep:console_error_panic_hook"]
@@ -89,7 +89,7 @@ getrandom = { version = "0.2", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["full"], optional = true }
 tower-http = { version = "0.5", features = ["cors", "fs", "limit", "compression-gzip"], optional = true }
-crossbeam = "0.8"
+crossbeam = { version = "0.8", optional = true }
 rusqlite = { version = "0.31", features = ["bundled"], optional = true }
 wgpu = { version = "22", features = ["vulkan-portability"], optional = true }
 

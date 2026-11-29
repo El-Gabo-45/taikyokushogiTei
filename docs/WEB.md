@@ -108,6 +108,10 @@ cd web && npm install && npm run build && cd ..
   right, flipping with the board. Toggle it with the **Eval bar** button
   (`showEvalBar` setting); the engine's material score is in pawn units
   (500 = one pawn) and the bar saturates at ±10,000.
+- **Backend switching**: the same UI runs against the Rust HTTP server or,
+  when no server is reachable (GitHub Pages), entirely in WebAssembly. Force a
+  mode with `?engine=server` / `?engine=wasm`; default is auto. See
+  [docs/WASM.md](WASM.md).
 - **Layered board**: pieces are drawn on a base canvas and analysis arrows on a
   second transparent overlay, so updating analysis never repaints the 804
   pieces. A completed `Analyze` shows the best move as a green arrow.

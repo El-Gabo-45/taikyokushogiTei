@@ -132,6 +132,7 @@ pub(crate) fn load_position(args: &[String]) -> Result<PositionNet, String> {
 /// move — once a move is applied, `evaluate()` speaks for the opponent, so it
 /// is negated. Ties are broken by move string so the ordering (and every
 /// downstream tool) is deterministic.
+#[allow(dead_code)]
 pub(crate) fn static_move_scores(board: &mut crate::Board) -> Vec<ScoredMove> {
     let mut out: Vec<ScoredMove> = board
         .legal_moves()
@@ -148,6 +149,7 @@ pub(crate) fn static_move_scores(board: &mut crate::Board) -> Vec<ScoredMove> {
 }
 
 /// Piece type (1..=301) at a square index, 0 when the square is empty.
+#[allow(dead_code)]
 fn piece_type_at_sq(board: &crate::Board, index: usize) -> u16 {
     let size = crate::types::BOARD_SIZE;
     board

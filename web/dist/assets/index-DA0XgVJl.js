@@ -5774,6 +5774,11 @@ async function request(path, schema, init) {
 		clearTimeout(timer);
 	}
 }
+var activeBackend = null;
+/** Switch the whole UI to another backend (e.g. the in-browser WASM engine). */
+function setApiBackend(backend) {
+	activeBackend = backend;
+}
 var get = (path, schema) => request(path, schema);
 var post = (path, schema, body) => request(path, schema, body === void 0 ? { method: "POST" } : {
 	method: "POST",
@@ -5781,26 +5786,32 @@ var post = (path, schema, body) => request(path, schema, body === void 0 ? { met
 });
 /** Fetch the full board state. */
 function fetchState() {
+	if (activeBackend) return activeBackend.fetchState();
 	return get("/api/state", boardStateSchema);
 }
 /** Move log + score history. */
 function fetchHistory() {
+	if (activeBackend) return activeBackend.fetchHistory();
 	return get("/api/history", historyInfoSchema);
 }
 /** Legal moves for the piece on `(r, c)`. */
 function fetchMoves(r, c) {
+	if (activeBackend) return activeBackend.fetchMoves(r, c);
 	return get(`/api/moves?r=${r}&c=${c}`, moveListSchema);
 }
 /** Every legal move of the side to move. */
 function fetchLegalMoves() {
+	if (activeBackend) return activeBackend.fetchLegalMoves();
 	return get("/api/legal-moves", legalMovesSchema);
 }
 /** Start a new game. */
 function newGame() {
+	if (activeBackend) return activeBackend.newGame();
 	return post("/api/new-game", newGameSchema);
 }
 /** Apply a human move. */
 function sendMove(from, to, promotion = false, mid_sq) {
+	if (activeBackend) return activeBackend.sendMove(from, to, promotion, mid_sq);
 	return post("/api/move", moveResponseSchema, {
 		from,
 		to,
@@ -5810,6 +5821,7 @@ function sendMove(from, to, promotion = false, mid_sq) {
 }
 /** Ask the AI to search and apply a move. `depth = 0` means random. */
 function sendAiMove(depth = 2, timeLimit = 3e4) {
+	if (activeBackend) return activeBackend.sendAiMove(depth, timeLimit);
 	return post("/api/ai-move", moveResponseSchema, {
 		depth,
 		time_limit: timeLimit
@@ -5817,6 +5829,7 @@ function sendAiMove(depth = 2, timeLimit = 3e4) {
 }
 /** Analysis search — does not mutate the board. */
 function analyze(depth = 2, timeLimit = 1e4) {
+	if (activeBackend) return activeBackend.analyze(depth, timeLimit);
 	return post("/api/search", searchResponseSchema, {
 		depth,
 		time_limit: timeLimit
@@ -5824,48 +5837,60 @@ function analyze(depth = 2, timeLimit = 1e4) {
 }
 /** Undo the last `plies` moves (default 1). */
 function undo(plies = 1) {
+	if (activeBackend) return activeBackend.undo(plies);
 	return post("/api/undo", undoResponseSchema, { plies });
 }
 /** Redo previously undone plies during review. */
 function forward(plies = 1) {
+	if (activeBackend) return activeBackend.forward(plies);
 	return post("/api/forward", navigateSchema, { plies });
 }
 /** Jump to an absolute ply from the start of the game. */
 function gotoPly(ply) {
+	if (activeBackend) return activeBackend.gotoPly(ply);
 	return post("/api/goto", navigateSchema, { ply });
 }
 function saveGame() {
+	if (activeBackend) return activeBackend.saveGame();
 	return get("/api/save", saveInfoSchema);
 }
 function loadGame(tsfen) {
+	if (activeBackend) return activeBackend.loadGame(tsfen);
 	return post("/api/load", boardStateSchema, { tsfen });
 }
 /** Piece database entry by abbreviation; throws `ApiError` 404 when unknown. */
 function pieceInfo(abbrev) {
+	if (activeBackend) return activeBackend.pieceInfo(abbrev);
 	return get(`/api/piece-info/${encodeURIComponent(abbrev)}`, pieceInfoSchema);
 }
 /** Engine metadata: sizes, backend, hash size, search techniques. */
 function fetchEngineInfo() {
+	if (activeBackend) return activeBackend.fetchEngineInfo();
 	return get("/api/engine-info", engineInfoSchema);
 }
 /** Static evaluation and material balance. */
 function fetchEval() {
+	if (activeBackend) return activeBackend.fetchEval();
 	return get("/api/evaluate", evalInfoSchema);
 }
 /** Legal-move node count to a bounded depth (perft verification). */
 function fetchPerft(depth = 2) {
+	if (activeBackend) return activeBackend.fetchPerft(depth);
 	return get(`/api/perft?depth=${depth}`, perftInfoSchema);
 }
 /** Public runtime limits, so the UI never hard-codes them. */
 function fetchConfig() {
+	if (activeBackend) return activeBackend.fetchConfig();
 	return get("/api/config", configSchema);
 }
 /** GPU/graphics adapters visible to the server (Vulkan/Metal/DX12/GL). */
 function fetchGpu() {
+	if (activeBackend) return activeBackend.fetchGpu();
 	return get("/api/gpu", gpuResponseSchema);
 }
 /** Most recent structured log entries (newest last). */
 function fetchLogs(limit = 50) {
+	if (activeBackend) return activeBackend.fetchLogs(limit);
 	return get(`/api/logs?limit=${limit}`, logsResponseSchema);
 }
 // src/game/view.ts
@@ -6529,6 +6554,7 @@ var GameState = class {
 				this.analysisActive = false;
 			}
 			this.notify();
+			await new Promise((resolve) => setTimeout(resolve, 0));
 		}
 	}
 	/** Save the current position and return the TSFEN payload. */
@@ -7980,6 +8006,106 @@ function telemetrySeries(history) {
 		history.map((s) => s.hashfull / 1e3)
 	];
 }
+// \0vite/preload-helper.js
+var scriptRel = "modulepreload";
+var assetsURL = function(dep, importerUrl) {
+	return new URL(dep, importerUrl).href;
+};
+var seen = {};
+var isCssPreloadUrl = function isCssPreloadUrl(url) {
+	return url.pathname.endsWith(".css");
+};
+var preloadOnce = function preloadOnce(seen, href, preload) {
+	if (href in seen) return seen[href];
+	const promise = preload();
+	if (!promise) {
+		seen[href] = void 0;
+		return;
+	}
+	const preloadPromise = promise.then(() => {
+		seen[href] = void 0;
+	}, (err) => {
+		seen[href] = void 0;
+		throw err;
+	});
+	seen[href] = preloadPromise;
+	return preloadPromise;
+};
+var __vitePreload = function preload(baseModule, deps, importerUrl) {
+	let promise = Promise.resolve();
+	if (deps && deps.length > 0) {
+		let preloadedHrefs;
+		const cspNonceMeta = document.querySelector("meta[property=csp-nonce]");
+		const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute("nonce");
+		function allSettled(promises) {
+			return Promise.all(promises.map((p) => Promise.resolve(p).then((value) => ({
+				status: "fulfilled",
+				value
+			}), (reason) => ({
+				status: "rejected",
+				reason
+			}))));
+		}
+		function importMetaResolve(specifier) {
+			if (import.meta.resolve) return new URL(import.meta.resolve(specifier));
+			return new URL(
+				specifier,
+				/** #__KEEP__ */
+				import.meta.url
+			);
+		}
+		promise = allSettled(deps.map((depString) => {
+			depString = assetsURL(depString, importerUrl);
+			const dep = importMetaResolve(depString);
+			const isCss = isCssPreloadUrl(dep);
+			return preloadOnce(seen, dep.href, () => {
+				if (preloadedHrefs === void 0) {
+					preloadedHrefs = {
+						all: /* @__PURE__ */ new Set(),
+						styles: /* @__PURE__ */ new Set()
+					};
+					const links = document.getElementsByTagName("link");
+					for (let i = links.length - 1; i >= 0; i--) {
+						const link = links[i];
+						preloadedHrefs.all.add(link.href);
+						if (link.rel === "stylesheet") preloadedHrefs.styles.add(link.href);
+					}
+				}
+				if ((isCss ? preloadedHrefs.styles : preloadedHrefs.all).has(dep.href)) return;
+				const link = document.createElement("link");
+				link.rel = isCss ? "stylesheet" : scriptRel;
+				if (!isCss) link.as = "script";
+				link.crossOrigin = "";
+				link.href = dep.href;
+				if (cspNonce) link.setAttribute("nonce", cspNonce);
+				document.head.appendChild(link);
+				if (isCss) return new Promise((res, rej) => {
+					const handleSettle = (e) => {
+						link.removeEventListener("load", handleSettle);
+						link.removeEventListener("error", handleSettle);
+						if (e.type === "error") rej(/* @__PURE__ */ new Error(`Unable to preload CSS for ${dep}`));
+						else res(e);
+					};
+					link.addEventListener("load", handleSettle);
+					link.addEventListener("error", handleSettle);
+				});
+			});
+		}).filter((p) => p !== void 0));
+	}
+	function handlePreloadError(err) {
+		const e = new Event("vite:preloadError", { cancelable: true });
+		e.payload = err;
+		window.dispatchEvent(e);
+		if (!e.defaultPrevented) throw err;
+	}
+	return promise.then((res) => {
+		for (const item of res || []) {
+			if (item.status !== "rejected") continue;
+			handlePreloadError(item.reason);
+		}
+		return baseModule().catch(handlePreloadError);
+	});
+};
 // src/main.ts
 var canvas = document.getElementById("board-canvas");
 var ctx = canvas.getContext("2d");
@@ -8309,6 +8435,21 @@ $("btn-analyze-depth").addEventListener("click", async () => {
 		toolOutput(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`);
 	}
 });
+$("wasm-net").addEventListener("change", async (event) => {
+	const file = event.target.files?.[0];
+	if (!file) return;
+	try {
+		const { wasmLoadNetwork } = await __vitePreload(async () => {
+			const { wasmLoadNetwork } = await import("./wasm-CTl1vHF_.js");
+			return { wasmLoadNetwork };
+		}, [], import.meta.url);
+		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
+		state.announce(`NNUE loaded in WASM: ${file.name}`, "success");
+		state.init();
+	} catch (err) {
+		state.announce(`NNUE load failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+	}
+});
 $("btn-refresh-eval").addEventListener("click", async () => {
 	try {
 		const info = await fetchEval();
@@ -8417,9 +8558,43 @@ document.addEventListener("keydown", (event) => {
 		case "?": helpDialog.showModal();
 	}
 });
-syncControlsFromSettings();
-state.init().catch((err) => {
+/** Pick the backend before the first state fetch, then boot the UI as usual. */
+async function bootstrap() {
+	const requested = new URLSearchParams(location.search).get("engine");
+	let useWasm = requested === "wasm";
+	if (requested !== "wasm" && requested !== "server") {
+		const controller = new AbortController();
+		const timer = window.setTimeout(() => controller.abort(), 1500);
+		try {
+			const response = await fetch("/api/health", { signal: controller.signal });
+			const health = await response.json();
+			useWasm = !response.ok || health.ok !== true;
+		} catch {
+			useWasm = true;
+		} finally {
+			window.clearTimeout(timer);
+		}
+	}
+	if (useWasm) {
+		const { createWasmBackend } = await __vitePreload(async () => {
+			const { createWasmBackend } = await import("./wasm-CTl1vHF_.js");
+			return { createWasmBackend };
+		}, [], import.meta.url);
+		setApiBackend(await createWasmBackend());
+		const badge = document.getElementById("engine-mode");
+		if (badge) {
+			badge.hidden = false;
+			badge.textContent = "WASM";
+		}
+		const netRow = document.getElementById("wasm-net-row");
+		if (netRow) netRow.hidden = false;
+	} else setApiBackend(null);
+	syncControlsFromSettings();
+	await state.init();
+	if (useWasm) state.announce("WebAssembly mode — no server required", "success");
+}
+bootstrap().catch((err) => {
 	const status = document.getElementById("status");
-	if (status) status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — is the Rust backend running on :8000?`;
+	if (status) status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — neither the Rust server nor the WASM engine could start.`;
 	console.error("Failed to initialize game:", err);
 });
