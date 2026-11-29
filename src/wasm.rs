@@ -439,13 +439,7 @@ impl WasmEngine {
             // zero-depth alphabeta search.
             // std::time::Instant is unavailable on wasm32-unknown-unknown;
             // the random controller is instantaneous, so report 0 ms.
-            (
-                self.board.random_move(),
-                0,
-                0,
-                0,
-                Vec::new(),
-            )
+            (self.board.random_move(), 0, 0, 0, Vec::new())
         } else {
             let result = self
                 .board
