@@ -264,8 +264,11 @@ measured on the development machine: an **Intel Xeon E3-1230 V2
 | Metric | Value |
 | --- | --- |
 | Legal moves from the initial position | 512 |
-| Perft(2) | 260,917 nodes @ ~10–18 M nodes/s |
-| Search — depth 1 / 3 / 5 | ~13 ms / ~100 ms / ~2.8 s |
+| Move generation (`legal_moves`) | ~26 µs (initial), ~23–39 µs (midgame) |
+| Static evaluation (`evaluate`) | ~0.04 µs/call |
+| `apply` + `undo` round trip | ~0.21 µs/call |
+| Perft(2) | 260,917 nodes @ ~10–14 M nodes/s |
+| Search — depth 1 / 3 / 5 | ~4 ms / ~100 ms / ~2.0 s |
 | Current playing strength | see **[docs/STRENGTH.md](docs/STRENGTH.md)** (self-referential Elo depth ladder, refreshed by `make strength`) |
 
 Lazy SMP is **opt-in** (`--threads` / `setoption threads` / `search_threads`,

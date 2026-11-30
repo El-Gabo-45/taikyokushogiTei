@@ -15,6 +15,11 @@ cargo run --release --example <name> -- [args...]
 - `bench_nps`: full NPS report — component timings (movegen, eval,
   apply+undo, clone), perft, search NPS by depth, selfplay/midgame NPS and
   a bottleneck summary. No arguments.
+- `microbench`: high-precision, low-noise timing of one operation
+  (`legal_moves`, `evaluate`, `apply+undo`, `material_score`, `clone`) on a
+  prebuilt board: best of five passes after a 64-call warm-up, so it does not
+  fold `Board::initial()` (≈45 µs) or lazy table setup into the result.
+  No arguments.
 - `bench`: quick micro-benchmark of movegen / eval / depth-1 search. No
   arguments.
 - `bench_deep`: deeper, longer-thinking search stress run. No arguments.

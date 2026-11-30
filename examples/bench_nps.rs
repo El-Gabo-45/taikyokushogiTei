@@ -64,8 +64,8 @@ fn bench_component<F: FnMut()>(label: &str, iters: usize, mut f: F) -> f64 {
     for _ in 0..iters {
         f();
     }
-    let us = t.elapsed().as_micros() as f64 / iters as f64;
-    println!("  {label:<30} {us:>8.1} us/call  ({iters} iters)");
+    let us = t.elapsed().as_secs_f64() * 1e6 / iters as f64;
+    println!("  {label:<30} {us:>8.3} us/call  ({iters} iters)");
     us
 }
 
@@ -87,41 +87,41 @@ fn main() {
     // ── 1. Component-level timing ────────────────────────────────
     println!("── Component Timing (initial position) ──────────────────────");
     {
+        // Build the board once: `Board::initial()` costs ~45 us (804 pieces,
+        // PSQT and royal lists), so rebuilding it inside the closure would
+        // measure construction, not the component under test.
         let board = Board::initial();
 
         // legal_moves (no check filtering — Taikyoku Shogi has no check rule)
         bench_component("legal_moves()", 200, || {
-            let b = Board::initial();
-            let _ = b.legal_moves();
+            let _ = board.legal_moves();
         });
 
         // evaluate
-        bench_component("evaluate()", 500, || {
-            let b = Board::initial();
-            let _ = b.evaluate();
+        bench_component("evaluate()", 2000, || {
+            let _ = board.evaluate();
         });
 
         // material_score
-        bench_component("material_score()", 500, || {
-            let b = Board::initial();
-            let _ = b.material_score();
+        bench_component("material_score()", 2000, || {
+            let _ = board.material_score();
         });
 
-        // apply + undo (single move)
+        // apply + undo (single move). Reuse one mutable board so only the
+        // apply/undo pair is timed.
         let moves = board.legal_moves();
         if let Some(first_move) = moves.first() {
             let fm = *first_move;
-            bench_component("apply() + undo()", 500, || {
-                let mut b = Board::initial();
+            let mut b = Board::initial();
+            bench_component("apply() + undo()", 2000, || {
                 b.apply(&fm);
                 b.undo();
             });
         }
 
         // Board clone (used to start Lazy SMP worker threads)
-        bench_component("Board::clone()", 1000, || {
-            let b = Board::initial();
-            let _ = b.clone();
+        bench_component("Board::clone()", 2000, || {
+            let _ = board.clone();
         });
     }
 

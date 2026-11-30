@@ -178,6 +178,7 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
         if tmpl.valid {
             crate::attack::fast_piece(board, sq, pt, color, tmpl, rt, moves);
             dedup_piece_range(moves, start);
+            continue;
         }
 
         // Fallback: special pieces need the original movement logic.

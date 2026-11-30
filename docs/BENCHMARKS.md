@@ -4,25 +4,51 @@
 
 Measured on the development machine (Intel Xeon E3-1230 V2, 4c/8t,
 16 GB RAM) with the release-mode benchmarks (`cargo run --release
---example bench_nps` and `--example bench_fixed 1 2 3 4`). All search
-rows are **single-threaded** (`threads = 1`). These are single-run
-measurements — expect roughly ±10–20 % run-to-run variance depending on
-machine load.
+--example bench_nps`, `--example microbench` and `--example bench_fixed
+1 2 3 4`). All search rows are **single-threaded** (`threads = 1`). These
+are single-run measurements — expect roughly ±10–20 % run-to-run variance
+depending on machine load (a busy sibling hyperthread can double a
+component row).
+
+Component timings come from `microbench` (best of five passes after a
+64-call warm-up) on a board built once, so they measure the operation
+itself rather than board construction. `Board::initial()` alone costs
+~45 µs (804 pieces, PSQT and royal lists), which is why earlier revisions
+— whose component closures rebuilt the board every iteration — reported
+~45–50 µs for every row. Those rows measured construction, not the
+operation.
 
 | Metric | Value |
 | --- | --- |
 | Legal moves from the initial position | 512 |
-| Move generation (`legal_moves`) | ~76 µs/call |
-| Static evaluation (`evaluate`) | ~51 µs/call |
-| `apply` + `undo` round trip | ~52 µs/call |
-| `Board::clone` (cost per Lazy-SMP worker) | ~62 µs/call |
-| Perft(2) | 260,917 nodes @ ~10–18 M nodes/s |
-| Search — depth 1 | ~13 ms (1,535 nodes) |
-| Search — depth 2 | ~81 ms (39,392 nodes, ~490 k nps) |
-| Search — depth 3 | ~100 ms (68,883 nodes, ~690 k nps) |
-| Search — depth 4 | ~1.25 s (668,122 nodes, ~530 k nps) |
-| Search — depth 5 | ~2.8 s (1,147,671 nodes, ~400 k nps) |
-| Search — depth 6 | ≥ 30 s (10,581,487 nodes at ~350 k nps — hits the 30 s benchmark budget) |
+| Move generation (`legal_moves`, initial position) | ~26 µs/call |
+| Move generation (`legal_moves`, midgame, ~730 pieces) | ~23–39 µs/call |
+| Static evaluation (`evaluate`, hand-crafted) | ~0.04 µs/call |
+| `apply` + `undo` round trip | ~0.21 µs/call |
+| `material_score` (incremental, O(1)) | < 0.01 µs/call |
+| `Board::clone` (cost per Lazy-SMP worker) | ~0.18 µs/call |
+| Perft(2) | 260,917 nodes @ ~10–14 M nodes/s |
+| Search — depth 1 | ~4 ms (1,535 nodes) |
+| Search — depth 2 | ~82 ms (39,392 nodes, ~480 k nps) |
+| Search — depth 3 | ~95–110 ms (68,911 nodes, ~640–730 k nps) |
+| Search — depth 4 | ~1.25 s (623,548 nodes, ~490 k nps) |
+| Search — depth 5 | ~2.0 s (734,448 nodes, ~360 k nps) |
+| Search — depth 6 | ≥ 30 s (11–12 M nodes at ~370–385 k nps — hits the 30 s benchmark budget) |
+
+### What made these numbers
+
+The component rows include the recent SIMD and movegen work:
+
+* Runtime-dispatched AVX-512/AVX2/AVX NNUE and occupancy `and`/`and_new`,
+  plus `vpopcntq`/POPCNT popcounts (details in [NNUE.md](NNUE.md)).
+* A fused `and_new` that writes its result directly, and a cached King
+  piece id, so `evaluate` no longer hashes `"K"` twice per node; the
+  hand-crafted evaluation fell from ~0.10 µs to ~0.04 µs.
+* Move generation no longer runs the special-piece fallback for the ~90 %
+  of pieces served by the flat attack templates. That fallback only
+  re-emitted the same destinations, which the per-piece dedup pass then
+  removed; skipping it cut initial-position move generation ~36 %
+  (≈40 µs → ≈26 µs) and raised perft(2) NPS ~40 %.
 
 Reproduce with:
 
@@ -108,6 +134,7 @@ All examples run with `cargo run --release --example <name>`:
 | --- | --- |
 | `bench_fixed` | Deterministic fixed-depth search benchmark (depths as args) |
 | `bench_nps` | NPS + component timing (movegen, eval, apply/undo) + bottleneck analysis |
+| `microbench` | Low-noise timing of one operation on a prebuilt board (best of five passes, warm-up; excludes board construction) |
 | `check_movecounts` | Legal move count from the initial position |
 | `stress_undo` | Apply/undo stress test (checks the board state round-trips) |
 | `bench`, `bench_deep`, `bench_depth1`, `bench_midgame`, `bench_thorough`, `bench_time` | Additional benchmarks |

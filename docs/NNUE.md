@@ -379,8 +379,12 @@ complying with its share-alike terms. The attribution notice is:
   the match harness showed a small A/B position bias. Train on far more and
   deeper data and run a long SPRT (`match_race … sprt=0:10`) before claiming
   anything.
-* Evaluation cost (release build, one core): about 1 µs per `evaluate()` with
-  an up-to-date accumulator, 60 µs for a full refresh, and about 0.6 µs extra
-  per apply+undo. The previous design documented about 3 ms per evaluation.
+* Evaluation cost (release build, one core, measured with
+  `cargo run --release --example nnue_speed`): about **0.5–0.9 µs** per
+  `evaluate()` with an up-to-date accumulator (≈0.53 µs for
+  `nets/gpu_nnue.tkn`, ≈0.88 µs for `nets/experimental-v1.tkn`) and about
+  **100 µs** for a full accumulator refresh. The accumulator update on
+  apply/undo is incremental. The first NNUE design documented about 3 ms per
+  evaluation.
 * Open question the tests cannot answer: whether 27 classes beat the 301
   individual types with a family factorisation. Test it with SPRT.

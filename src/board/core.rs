@@ -786,7 +786,7 @@ impl Board {
         // orders): the King piece when present among the royals, otherwise
         // the lowest square. `king_safety` therefore scores the same
         // position identically whether it was constructed or loaded.
-        let king_type = crate::pieces::find_by_abbrev("K");
+        let king_type = crate::pieces::king_id();
         let mut lowest = INVALID_SQ;
         for i in 0..n {
             let sq = self.royal_list[c][i];

@@ -75,6 +75,20 @@ Constants: `BOARD_SIZE` (36), `NUM_SQUARES` (1296), `VERSION` (the package versi
 
 Functions: `piece_info(abbrev)`, `piece_info_by_id(id)`, `all_pieces()`, `num_piece_types()`, `is_royal_piece_type(id)`, `set_hash_mb(mb)`, `hash_mb()`.
 
+### Build and runtime introspection
+
+| Function | Meaning |
+| -------- | ------- |
+| `compiler_info()` | Version, commit, build date, Rust compiler and target triple |
+| `nnue::simd_backend()` | Widest runtime-dispatched SIMD tier in use: `"avx512"`, `"avx2"`, `"avx"` or `"scalar"` |
+
+One binary stays portable across x86-64 CPU generations: the engine checks
+AVX-512, AVX2, AVX and POPCNT with cached CPUID flags
+(`is_x86_feature_detected!`) and selects the widest path per call, falling
+back to portable scalar code. `nnue::simd_backend()` reports the tier used by
+the NNUE forward pass and the occupancy bitboards; the CLI `about` command
+prints it next to `compiler_info()`.
+
 ## Search API (`taikyokushogi::search`)
 
 | Item | Meaning |
