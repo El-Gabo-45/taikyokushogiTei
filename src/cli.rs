@@ -24,62 +24,57 @@
 //!   - igui (capture without moving) is written `from`=`to` (e.g. `c5c5`)
 //!
 //! ## Commands
-//!   help                       command list
-//!   new | startpos             reset to the initial position
-//!   position <tsfen>           load a TSFEN position
-//!   board                      print the board
-//!   status                     side to move, material, result, legal count
-//!   legal [<square>]           list legal moves (optionally from one square)
-//!   move <mv>                  apply a move, e.g. `f19f20` or `f19f20+`
-//!   undo                       take back the last move
-//!   go [depth N | movetime MS | threads N]
-//!                        search and print the best move (no auto-apply)
-//!   play <black|white|both>    engine plays the given side after your moves
-//!   stop                       engine stops auto-playing
-//!   eval                       static evaluation (side-to-move perspective)
-//!   perft <N>                  node count from the current position
-//!   bench                      micro-benchmark: movegen / eval / apply+undo
-//!   bench search [D]           deterministic Stockfish-style bench (nodes +
-//!                        a `bench hash` regression line over fixed positions)
-//!   debug eval                 hand-crafted evaluation breakdown + backend
-//!   debug nnue                 NNUE forward-pass breakdown (bucket, accumulator,
-//!                        PSQT, dense, incremental==refresh parity)
-//!   debug search [D]           per-iteration deepening trace (score/nodes/time)
-//!   setoption depth <N>        engine search depth (default 3)
-//!   setoption movetime <MS>    engine time budget per move (0 = no limit)
-//!   setoption threads <N>      Lazy SMP workers (1..=64, default 1)
-//!   setoption hash <MiB>       transposition table size in MiB
-//!   setoption net <path|none>  load an NNUE network (or go back to hand-crafted)
-//!   fen                        print the current TSFEN
-//!   history                    list the moves played in this session
-//!   hint                       search and print the best move (= `go`)
-//!   save <file>                save the game (TSFEN + move list) as JSON
-//!   load <file>                load a saved game
-//!   selfplay [G D PLIES MS] [threadsA N] [threadsB N]
-//!                        engine-vs-engine games (per-side Lazy SMP workers)
-//!   match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N]
-//!                        [open K] [seed S]
-//!                        match between two configs + Elo estimate
-//!   sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N]
-//!                        [open K] [seed S]
-//!                        SPRT test between two configs
-//!   about                      engine version / build info
-//!   quit
+//!   help | ?                    command list
+//!   new | startpos | usinewgame reset to the initial position (clears the TT)
+//!   position <tsfen> [moves ...]
+//!                               load a TSFEN (or `startpos`) + optional moves
+//!   board | d | display         print the board
+//!   status                      side, material, counters, TT/net, result
+//!   legal [<square>]            list legal moves (optionally from one square)
+//!   move <mv>                   apply a move (`f19f20`, `f19f20+`, `c5=c5`, ...)
+//!   undo [N]                    take back the last N plies
+//!   go [depth N | movetime MS | threads N | multipv N]
+//!      [searchmoves <mv>...]    search and print the best move (no auto-apply)
+//!   root [N] | analysis [N]     root candidates from the last / a fresh search
+//!   play <black|white|both>     engine plays the given side after your moves
+//!   stop                        engine stops auto-playing
+//!   eval                        static evaluation (active backend)
+//!   perft <N> | divide <N>      node count / per-root-move breakdown
+//!   piece <abbrev> | pieces     piece database (one entry / filtered list)
+//!   bench | bench search [D]    micro-benchmark / deterministic regression bench
+//!   debug eval|nnue|search [D]  evaluation / NNUE / deepening breakdown
+//!   hashfull | tt               transposition-table size and occupancy
+//!   clear | clear-hash          reset TT, killers, history and root cache
+//!   preset <name>               production|minimal|classic search config
+//!   setoption <key> <value>     depth, movetime, threads, hash, net, config
+//!   fen | tsfen                 print the current TSFEN
+//!   history | moves             list the moves played in this session
+//!   hint                        search and print the best move (= `go`)
+//!   save <file> | load <file>   save/load the game (TSFEN + moves) as JSON
+//!   selfplay ...                engine-vs-engine games (threads/nets per side)
+//!   match ... | sprt ...        Elo estimate / SPRT between two configs
+//!   about | compiler | version  build and configuration info
+//!   quit | exit
 //!
 //! ## Command-line flags (non-interactive)
 //! ```
 //! taikyokushogi-cli [--depth N] [--movetime MS] [--threads N] [--hash MiB]
-//!                   [--position <tsfen>|startpos] [--go | --perft N] [COMMANDS...]
+//!                   [--net FILE] [--config production|minimal|classic]
+//!                   [--position <tsfen>|startpos] [--go | --perft N]
+//!                   [--no-<technique>]... [COMMANDS...]
 //! ```
-//! Remaining arguments are interactive commands (`&&`-chained), e.g.
-//! `taikyokushogi-cli --threads 4 "position <tsfen>" && go depth 6`.
+//! `TAIKYOKU_NET` supplies the default network (as in the server and USI
+//! front-end). Remaining arguments are interactive commands (`&&`-chained),
+//! e.g. `taikyokushogi-cli --threads 4 "position <tsfen>" && go depth 6`.
 //! Run `taikyokushogi-cli --help` for the full usage.
 //!
 //! Run: `taikyokushogi-cli` (REPL), or `taikyokushogi-cli perft 2` etc.
 
 use std::fmt::Write;
 use std::io::{BufRead, Write as IoWrite};
+use std::sync::Arc;
 use taikyokushogi::elo::{self, EngineConfig, MatchConfig, Sprt};
+use taikyokushogi::search::Searcher;
 use taikyokushogi::search::params::SearchConfig;
 use taikyokushogi::{Board, Color, Move};
 
@@ -94,12 +89,13 @@ enum EngineSide {
     Both,
 }
 
-#[derive(Clone)]
 struct Options {
     depth: u32,
     movetime: u64,
     /// NNUE network used by the engine (`None` = hand-crafted evaluator).
-    net: Option<std::sync::Arc<taikyokushogi::Network>>,
+    net: Option<Arc<taikyokushogi::Network>>,
+    /// Path the network was loaded from, for `status`/`about`/`save`.
+    net_path: Option<String>,
     engine_side: EngineSide,
     /// Lazy SMP workers used by `go` / the engine's own turns (1 = plain
     /// single-threaded search).
@@ -108,6 +104,13 @@ struct Options {
     /// enabled/disabled for testing, A/B experiments, or precise ablation
     /// studies. Defaults to production (all on).
     cfg: SearchConfig,
+    /// One persistent searcher for the whole session. Keeping it alive keeps
+    /// the transposition table and the ordering heuristics warm between moves
+    /// (the same design the USI front-end uses); `clear` resets them.
+    searcher: Searcher,
+    /// Requested transposition-table size, mirrored so switching presets does
+    /// not have to allocate the current table just to read its size.
+    hash_mb: usize,
 }
 
 impl Options {
@@ -117,15 +120,53 @@ impl Options {
             depth: 3,
             movetime: 0,
             net: None,
+            net_path: None,
             engine_side: EngineSide::None,
             threads: taikyokushogi::search::DEFAULT_THREADS,
             cfg,
+            searcher: Searcher::with_config(cfg),
+            hash_mb: taikyokushogi::search::params::TT_DEFAULT_MB,
         }
     }
 
-    /// Return a `Searcher` configured with this options' technique flags.
-    fn searcher(&self) -> taikyokushogi::search::Searcher {
-        taikyokushogi::search::Searcher::with_config(self.cfg)
+    /// Rebuild the persistent searcher with a different technique set,
+    /// preserving the transposition-table size.
+    fn set_config(&mut self, cfg: SearchConfig) {
+        let mb = self.hash_mb;
+        self.cfg = cfg;
+        self.searcher = Searcher::with_config(cfg);
+        let _ = self.searcher.set_hash_mb(mb);
+    }
+
+    /// Attach the session's evaluator to a (new or reloaded) board.
+    fn sync_network(&self, board: &mut Board) {
+        board.set_network(self.net.clone());
+    }
+
+    /// Load a network (or `none`) and attach it to the current board.
+    /// Returns an error message on failure, leaving the previous net in place.
+    fn set_network(&mut self, board: &mut Board, path: &str) -> Result<(), String> {
+        if matches!(
+            path.to_ascii_lowercase().as_str(),
+            "none" | "off" | "classic" | ""
+        ) {
+            self.net = None;
+            self.net_path = None;
+            self.sync_network(board);
+            return Ok(());
+        }
+        let net = taikyokushogi::Network::load(path).map_err(|e| e.to_string())?;
+        self.net = Some(Arc::new(net));
+        self.net_path = Some(path.to_string());
+        self.sync_network(board);
+        Ok(())
+    }
+
+    /// Resize the persistent searcher's transposition table.
+    fn set_hash_mb(&mut self, mb: usize) -> usize {
+        let actual = self.searcher.set_hash_mb(mb);
+        self.hash_mb = actual;
+        actual
     }
 }
 
@@ -196,6 +237,14 @@ fn move_name(m: &Move) -> String {
 }
 
 /// Match a user move string against the legal move list.
+///
+/// Accepts the same spellings as the USI front-end and the library parser:
+/// `f19f20`, `f19-f20`, `f19f20+`, the igui forms `c5c5` / `c5=c5`, and the
+/// numeric form `19,6-20,6`. When several legal moves share a from/to pair
+/// (lion mid-captures, igui victims, range captures) the most valuable
+/// combined capture is chosen — the same rule the engine uses when it prints
+/// `bestmove`.
+///
 /// Returns Err with a helpful message on failure.
 fn parse_move(board: &Board, s: &str) -> Result<Move, String> {
     let s = s.trim();
@@ -225,33 +274,38 @@ fn parse_move(board: &Board, s: &str) -> Result<Move, String> {
         }
         ((nums[0] - 1, nums[1] - 1), (nums[2] - 1, nums[3] - 1))
     } else {
-        // algebraic: letter + digits, letter + digits (dashes ignored)
-        let body = body.replace('-', "");
-        // algebraic: letter + digits, letter + digits
-        let mut segments = Vec::new();
-        let mut cur = String::new();
-        for ch in body.chars() {
-            if !cur.is_empty()
-                && parse_file(ch).is_some()
-                && cur.chars().last().is_some_and(|c| c.is_ascii_digit())
-            {
-                segments.push(cur.clone());
-                cur.clear();
+        // algebraic: letter + digits, letter + digits. `=` is an explicit
+        // igui separator; dashes are ignored.
+        let (a, b) = if let Some((a, b)) = body.split_once('=') {
+            (a.trim().to_string(), b.trim().to_string())
+        } else {
+            let body = body.replace('-', "");
+            let mut segments = Vec::new();
+            let mut cur = String::new();
+            for ch in body.chars() {
+                if !cur.is_empty()
+                    && parse_file(ch).is_some()
+                    && cur.chars().last().is_some_and(|c| c.is_ascii_digit())
+                {
+                    segments.push(cur.clone());
+                    cur.clear();
+                }
+                cur.push(ch);
             }
-            cur.push(ch);
-        }
-        segments.push(cur);
-        if segments.len() != 2 {
-            return Err(format!("cannot parse move `{s}` (expected e.g. `f19f20`)"));
-        }
+            segments.push(cur);
+            if segments.len() != 2 {
+                return Err(format!("cannot parse move `{s}` (expected e.g. `f19f20`)"));
+            }
+            (segments[0].clone(), segments[1].clone())
+        };
         (
-            parse_square(&segments[0]).ok_or_else(|| format!("bad square `{}`", segments[0]))?,
-            parse_square(&segments[1]).ok_or_else(|| format!("bad square `{}`", segments[1]))?,
+            parse_square(&a).ok_or_else(|| format!("bad square `{a}`"))?,
+            parse_square(&b).ok_or_else(|| format!("bad square `{b}`"))?,
         )
     };
 
     let legal = board.legal_moves();
-    let matching: Vec<&Move> = legal
+    let mut matching: Vec<Move> = legal
         .iter()
         .filter(|m| {
             let r = m.raw();
@@ -259,6 +313,7 @@ fn parse_move(board: &Board, s: &str) -> Result<Move, String> {
             let t = (r.to_sq as usize / 36, r.to_sq as usize % 36);
             f == from && t == to
         })
+        .copied()
         .collect();
 
     if matching.is_empty() {
@@ -283,42 +338,65 @@ fn parse_move(board: &Board, s: &str) -> Result<Move, String> {
             )
         });
     }
+
+    // from == to is an igui (capture without moving). Elsewhere a plain move
+    // wins over an igui variant if both somehow match.
+    if from == to {
+        matching.retain(|m| m.raw().is_igui);
+        if matching.is_empty() {
+            return Err(format!("no igui move matches `{s}`"));
+        }
+    } else {
+        let plain: Vec<Move> = matching
+            .iter()
+            .copied()
+            .filter(|m| !m.raw().is_igui)
+            .collect();
+        if !plain.is_empty() {
+            matching = plain;
+        }
+    }
+
+    // When both promoting and non-promoting variants exist the `+` decides.
     let promo_variants = matching.iter().filter(|m| m.raw().promotion).count();
     if promo_variants > 0 && promo_variants < matching.len() {
-        // both variants exist -> promotion is optional, suffix decides
-        let want = promo_suffix;
-        return matching
-            .into_iter()
-            .find(|m| m.raw().promotion == want)
-            .copied()
-            .ok_or_else(|| format!("`{s}`: add `+` to promote, remove it to keep the piece"));
+        matching.retain(|m| m.raw().promotion == promo_suffix);
+        if matching.is_empty() {
+            return Err(format!(
+                "`{s}`: add `+` to promote, remove it to keep the piece"
+            ));
+        }
     }
-    // single variant (or promo-only): accept as-is
-    Ok(*matching[0])
+
+    // Still ambiguous (lion mid square, igui victim, range capture): prefer
+    // the most valuable combined capture; ties keep generation order.
+    if matching.len() > 1 {
+        matching.sort_by_key(|m| {
+            let r = m.raw();
+            -(i64::from(r.caps_value)
+                + i64::from(taikyokushogi::piece_info_by_id(r.captured_piece).value)
+                + i64::from(taikyokushogi::piece_info_by_id(r.mid_piece).value))
+        });
+    }
+    Ok(matching[0])
 }
 
 // ── Command execution ───────────────────────────────────────────
-fn perft(board: &Board, depth: u32) -> u64 {
-    if depth == 0 {
-        return 1;
-    }
-    let moves = board.legal_moves();
-    if depth == 1 {
-        return moves.len() as u64;
-    }
-    let mut n = 0;
-    let mut b = board.clone();
-    for m in &moves {
-        b.apply(m);
-        n += perft(&b, depth - 1);
-        b.undo();
-    }
-    n
-}
-
-fn cmd_go(board: &mut Board, opt: &Options) {
-    let mut searcher = opt.searcher();
-    let r = board.search_with(&mut searcher, opt.depth, opt.movetime);
+/// Print a `bestmove` line for the position and return the raw result.
+///
+/// Uses the session's persistent [`Searcher`] (so the transposition table and
+/// ordering heuristics stay warm) and honours the requested Lazy-SMP worker
+/// count. The `bestmove ... score ... nodes ... time ...` prefix is kept
+/// stable: external harnesses (`examples/version_race`) parse it.
+fn cmd_go(
+    board: &mut Board,
+    opt: &mut Options,
+    depth: u32,
+    movetime: u64,
+    threads: usize,
+) -> taikyokushogi::SearchResult {
+    opt.sync_network(board);
+    let r = board.search_with_info(&mut opt.searcher, depth, movetime, threads, None);
     match &r.best_move {
         Some(m) => {
             // igui victims and lion mid-capture squares are not visible in
@@ -340,9 +418,24 @@ fn cmd_go(board: &mut Board, opt: &Options) {
         }
         None => println!("bestmove none (no legal moves) score {}", r.score),
     }
+    r
 }
 
-fn engine_turn(board: &mut Board, opt: &Options) -> Option<String> {
+/// Print the best root moves from the most recent search on the session
+/// searcher (same data the web UI's scored search tree shows).
+fn print_root_candidates(opt: &Options, n: usize) {
+    let roots = taikyokushogi::searcher_root_candidates(&opt.searcher, n);
+    if roots.is_empty() {
+        println!("no root candidates yet — run `go` first");
+        return;
+    }
+    println!("--- root candidates (last search) ---");
+    for (i, (mv, score)) in roots.iter().enumerate() {
+        println!("{:>3}. {} {:+}", i + 1, move_name(mv), score);
+    }
+}
+
+fn engine_turn(board: &mut Board, opt: &mut Options) -> Option<String> {
     let side = board.side_to_move();
     let engine_moves = match opt.engine_side {
         EngineSide::None => return None,
@@ -353,9 +446,14 @@ fn engine_turn(board: &mut Board, opt: &Options) -> Option<String> {
     if !engine_moves {
         return None;
     }
-    board.set_network(opt.net.clone());
-    let mut searcher = opt.searcher();
-    let r = board.search_with(&mut searcher, opt.depth, opt.movetime);
+    opt.sync_network(board);
+    let r = board.search_with_info(
+        &mut opt.searcher,
+        opt.depth,
+        opt.movetime,
+        opt.threads,
+        None,
+    );
     if let Some(m) = r.best_move {
         let name = move_name(&m);
         board.apply(&m);
@@ -376,6 +474,53 @@ fn engine_turn(board: &mut Board, opt: &Options) -> Option<String> {
         println!("[engine] no legal moves — side to move loses");
         None
     }
+}
+
+/// `perft n` plus the Stockfish-style `perft divide n` breakdown.
+fn run_perft(board: &mut Board, depth: u32) {
+    let t = std::time::Instant::now();
+    let n = board.perft(depth);
+    let secs = t.elapsed().as_secs_f64().max(1e-9);
+    println!(
+        "perft({}) = {}  ({:.1}ms, {:.1} Mnps)",
+        depth,
+        n,
+        secs * 1000.0,
+        display_f64(n) / secs / 1e6
+    );
+}
+
+fn run_perft_divide(board: &mut Board, depth: u32) {
+    if depth == 0 {
+        println!("perft(0) = 1");
+        return;
+    }
+    let moves = board.legal_moves();
+    if moves.is_empty() {
+        println!("perft({depth}) = 0 (no legal moves)");
+        return;
+    }
+    let t = std::time::Instant::now();
+    let mut total = 0u64;
+    for m in &moves {
+        let name = move_name(m);
+        board.apply(m);
+        let nodes = if depth == 1 {
+            1
+        } else {
+            board.perft(depth - 1)
+        };
+        board.undo();
+        total += nodes;
+        println!("{name}: {nodes}");
+    }
+    let secs = t.elapsed().as_secs_f64().max(1e-9);
+    println!(
+        "---\nperft({depth}) = {total}  ({:.1}ms, {:.1} Mnps, {} roots)",
+        secs * 1000.0,
+        display_f64(total) / secs / 1e6,
+        moves.len()
+    );
 }
 
 fn check_terminal(board: &Board) {
@@ -445,7 +590,9 @@ fn load_game(path: &str, board: &mut Board, hist: &mut Vec<String>) -> Result<()
 
 /// Keywords shared by the `selfplay`, `match` and `sprt` commands (from the
 /// point where their positional arguments end):
-/// `movetime <MS>`, `maxplies <N>`, `threadsA <N>`, `threadsB <N>`,
+/// `movetime <MS>` / `movetimeA <MS>` / `movetimeB <MS>`, `maxplies <N>`,
+/// `threadsA <N>`, `threadsB <N>`, `net <FILE>` / `netA <FILE>` /
+/// `netB <FILE>` (`.tkn` or `.tkn.zst`, `none` = hand-crafted),
 /// `open <K>` (random opening plies), `seed <S>` (opening randomizer seed) —
 /// all case-insensitive, unknown keywords warn and are ignored.
 ///
@@ -453,29 +600,46 @@ fn load_game(path: &str, board: &mut Board, hist: &mut Vec<String>) -> Result<()
 /// its own fallback. `threads*` default to 1 (plain single-threaded search).
 struct MatchKeywords {
     movetime: Option<u64>,
+    movetime_a: Option<u64>,
+    movetime_b: Option<u64>,
     max_plies: Option<u32>,
     threads_a: usize,
     threads_b: usize,
     opening: Option<u32>,
     seed: Option<u64>,
+    net_a: Option<String>,
+    net_b: Option<String>,
 }
 
 fn parse_match_keywords(tokens: &[&str]) -> MatchKeywords {
     let mut kw = MatchKeywords {
         movetime: None,
+        movetime_a: None,
+        movetime_b: None,
         max_plies: None,
         threads_a: 1,
         threads_b: 1,
         opening: None,
         seed: None,
+        net_a: None,
+        net_b: None,
     };
     let mut it = tokens.iter();
     while let Some(k) = it.next() {
         match k.to_ascii_lowercase().as_str() {
             "movetime" => kw.movetime = it.next().and_then(|v| v.parse().ok()),
+            "movetimea" => kw.movetime_a = it.next().and_then(|v| v.parse().ok()),
+            "movetimeb" => kw.movetime_b = it.next().and_then(|v| v.parse().ok()),
             "maxplies" => kw.max_plies = it.next().and_then(|v| v.parse().ok()),
             "open" => kw.opening = it.next().and_then(|v| v.parse().ok()),
             "seed" => kw.seed = it.next().and_then(|v| v.parse().ok()),
+            "net" => {
+                let path = it.next().map(|v| (*v).to_string());
+                kw.net_a.clone_from(&path);
+                kw.net_b = path;
+            }
+            "neta" => kw.net_a = it.next().map(|v| (*v).to_string()),
+            "netb" => kw.net_b = it.next().map(|v| (*v).to_string()),
             "threadsa" => match it.next().and_then(|v| v.parse::<usize>().ok()) {
                 Some(n) if n >= 1 => kw.threads_a = n,
                 Some(_) => println!("error: threads must be >= 1 (keeping {})", kw.threads_a),
@@ -490,6 +654,59 @@ fn parse_match_keywords(tokens: &[&str]) -> MatchKeywords {
         }
     }
     kw
+}
+
+/// Number of leading numeric tokens in a `selfplay`/`sprt` argument list.
+///
+/// Those commands take optional positional numbers; the keyword section starts
+/// at the first non-numeric token. Without this, writing `selfplay 2 3 200
+/// threadsA 4` would make the keyword scanner start one token too late and
+/// silently ignore `threadsA`.
+fn keyword_start(tokens: &[&str]) -> usize {
+    tokens
+        .iter()
+        .take_while(|t| t.parse::<f64>().is_ok())
+        .count()
+}
+
+/// Load a match-side network by path. `None`/`none` means hand-crafted;
+/// a load failure warns and falls back to hand-crafted instead of aborting
+/// a long match.
+fn load_match_net(side: &str, path: Option<&str>) -> Option<Arc<taikyokushogi::Network>> {
+    let path = path?;
+    if path.is_empty() || path.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    match taikyokushogi::Network::load(path) {
+        Ok(n) => Some(Arc::new(n)),
+        Err(e) => {
+            println!("warning: cannot load {side} network `{path}`: {e} (using hand-crafted)");
+            None
+        }
+    }
+}
+
+/// Human-readable evaluator label for match/SPRT headers.
+fn net_label(path: Option<&str>) -> &str {
+    match path {
+        None => "hand-crafted",
+        Some(p) if p.eq_ignore_ascii_case("none") => "hand-crafted",
+        Some(p) => p,
+    }
+}
+
+fn match_engine_config(
+    depth: u32,
+    time_ms: u64,
+    threads: usize,
+    net: Option<Arc<taikyokushogi::Network>>,
+) -> EngineConfig {
+    EngineConfig {
+        depth,
+        time_ms,
+        net,
+        threads,
+    }
 }
 
 // ── Debug & research commands ──────────────────────────────────
@@ -638,26 +855,27 @@ fn debug_nnue(board: &Board) {
     );
 }
 
-/// `debug search [depth]` — single-threaded deepening trace: one line per
-/// completed iteration, then the final result.
-fn debug_search(board: &mut Board, depth: u32, opt: &Options) {
+/// `debug search [depth]` — deepening trace: one line per completed
+/// iteration, then the final result.
+fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
     println!(
-        "=== deepening trace (depth ≤ {}, movetime {}ms, techniques: production set) ===",
-        depth, opt.movetime
+        "=== deepening trace (depth ≤ {}, movetime {}ms, {} threads, techniques: production set) ===",
+        depth, opt.movetime, opt.threads
     );
-    let mut searcher = opt.searcher();
+    opt.sync_network(board);
     let result = board.search_with_info(
-        &mut searcher,
+        &mut opt.searcher,
         depth,
         opt.movetime,
-        1,
+        opt.threads,
         Some(&mut |it| {
             println!(
-                "depth {:>2}  score {:+7}  nodes {:>10}  time {:>6}ms  best {}",
+                "depth {:>2}  score {:+7}  nodes {:>10}  time {:>6}ms  hashfull {:>4}  best {}",
                 it.depth,
                 it.score,
                 it.nodes,
                 it.time_ms,
+                it.hashfull,
                 it.best_move
                     .as_ref()
                     .map_or_else(|| "-".into(), std::string::ToString::to_string)
@@ -756,6 +974,7 @@ fn status(board: &Board, opt: &Options) {
     let stm = board.side_to_move();
     println!("side to move: {stm}");
     println!("move number:  {}", board.move_number());
+    println!("no-progress:  {} / 1000 plies", board.no_progress_plies());
     println!("material:     {} (black-white)", board.material_score());
     println!("legal moves:  {}", board.legal_moves().len());
     println!("eval:         {}", board.evaluate());
@@ -766,12 +985,13 @@ fn status(board: &Board, opt: &Options) {
             .map_or("ongoing".to_string(), |r| r.to_string())
     );
     println!(
-        "engine:       depth {} movetime {}ms threads {} net {} hash {}MiB plays {:?}",
+        "engine:       depth {} movetime {}ms threads {} net {} hash {}MiB ({}‰ full) plays {:?}",
         opt.depth,
         opt.movetime,
         opt.threads,
-        if opt.net.is_some() { "on" } else { "off" },
-        taikyokushogi::search::hash_mb(),
+        opt.net_path.as_deref().unwrap_or("hand-crafted"),
+        opt.searcher.hash_mb(),
+        opt.searcher.hashfull(),
         opt.engine_side
     );
     println!("tsfen:        {}", board.to_tsfen());
@@ -788,6 +1008,106 @@ fn display_f64(v: u64) -> f64 {
 #[allow(clippy::cast_precision_loss)]
 fn display_f64_u128(v: u128) -> f64 {
     v as f64
+}
+
+/// `position <tsfen>` / `position startpos [moves <mv>...]` — mirrors the USI
+/// command, including a move suffix. The session history is replaced by the
+/// moves actually played from the loaded position.
+fn load_position_command(
+    spec: &str,
+    board: &mut Board,
+    hist: &mut Vec<String>,
+) -> Result<(), String> {
+    let spec = spec.trim();
+    let (pos, moves) = match spec.find(" moves ") {
+        Some(i) => (&spec[..i], Some(&spec[i + " moves ".len()..])),
+        None => (spec, None),
+    };
+    let tsfen = pos.trim().strip_prefix("tsfen ").unwrap_or(pos.trim());
+    let mut loaded = if tsfen.is_empty() || tsfen.eq_ignore_ascii_case("startpos") {
+        Board::initial()
+    } else {
+        Board::from_tsfen(tsfen)?
+    };
+    let mut played = Vec::new();
+    if let Some(list) = moves {
+        for token in list.split_whitespace() {
+            let mv = parse_move(&loaded, token)
+                .map_err(|e| format!("after `{}`: {e}", played.join(" ")))?;
+            played.push(move_name(&mv));
+            loaded.apply(&mv);
+        }
+    }
+    *board = loaded;
+    *hist = played;
+    Ok(())
+}
+
+/// `piece <abbrev>` — one row from the public piece database.
+fn cmd_piece(abbrev: &str) {
+    let Some(p) = taikyokushogi::piece_info(abbrev) else {
+        println!("unknown piece `{abbrev}` — run `pieces [filter]` to list them");
+        return;
+    };
+    println!("{} — {}", p.abbrev, p.name);
+    println!("  value:       {}", p.value);
+    println!("  promotes to: {}", p.promotes_to.unwrap_or("-"));
+    println!(
+        "  movement:    {} slide direction(s), {} jump destination(s), area {}",
+        p.slide_directions, p.jump_destinations, p.area_steps
+    );
+    let mut flags = Vec::new();
+    if p.flags.has_hook() {
+        flags.push("hook");
+    }
+    if p.flags.has_range_capture() {
+        flags.push("range-capture");
+    }
+    if p.flags.has_igui() {
+        flags.push("igui");
+    }
+    if p.flags.is_royal() {
+        flags.push("royal");
+    }
+    println!(
+        "  flags:       {}",
+        if flags.is_empty() {
+            "-".to_string()
+        } else {
+            flags.join(", ")
+        }
+    );
+    if let Some(betza) = p.betza {
+        println!("  betza:       {betza}");
+    }
+}
+
+/// `pieces [filter]` — the 301 defined piece types (base + promoted).
+fn cmd_pieces(filter: &str) {
+    let filter = filter.to_ascii_lowercase();
+    let mut shown = 0usize;
+    for p in taikyokushogi::all_pieces() {
+        let haystack = format!("{} {}", p.abbrev, p.name).to_ascii_lowercase();
+        if !filter.is_empty() && !haystack.contains(&filter) {
+            continue;
+        }
+        println!(
+            "{:>4}  {:<38} value {:>6}  -> {}",
+            p.abbrev,
+            p.name,
+            p.value,
+            p.promotes_to.unwrap_or("-")
+        );
+        shown += 1;
+    }
+    println!(
+        "{shown} piece type(s){}",
+        if filter.is_empty() {
+            String::new()
+        } else {
+            format!(" matching `{filter}`")
+        }
+    );
 }
 
 fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<String>) -> bool {
@@ -809,12 +1129,13 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             println!("{}", taikyokushogi::compiler_info());
         }
         "export_net" => {
-            let path = rest.first().copied().unwrap_or("");
+            let path = rest.join(" ");
             if path.is_empty() {
                 println!("usage: export_net <output.tkn>");
             } else {
-                match board.network() {
-                    Some(net) => match net.save(path) {
+                let net = board.network().cloned().or_else(|| opt.net.clone());
+                match net {
+                    Some(net) => match net.save(&path) {
                         Ok(()) => println!("wrote {path} (raw TKN1 v2)"),
                         Err(e) => println!("cannot export network: {e}"),
                     },
@@ -825,23 +1146,33 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
         "quit" | "exit" => {
             return false;
         }
-        "new" | "startpos" => {
+        "new" | "startpos" | "usinewgame" => {
             *board = Board::initial();
+            opt.sync_network(board);
+            opt.searcher.clear();
             hist.clear();
             println!("new game");
         }
-        "position" => {
-            let tsfen = rest.join(" ");
-            let tsfen = tsfen.strip_prefix("tsfen ").unwrap_or(&tsfen);
-            match Board::from_tsfen(tsfen) {
-                Ok(b) => {
-                    *board = b;
-                    println!("position loaded");
-                }
-                Err(e) => println!("error: {e}"),
+        "position" => match load_position_command(&rest.join(" "), board, hist) {
+            Ok(()) => {
+                opt.sync_network(board);
+                println!(
+                    "position loaded{}{}",
+                    if hist.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({} moves)", hist.len())
+                    },
+                    if opt.net.is_some() {
+                        " — network attached"
+                    } else {
+                        ""
+                    }
+                );
             }
-        }
-        "board" => {
+            Err(e) => println!("error: {e}"),
+        },
+        "board" | "d" | "display" => {
             println!("{}", board.display());
         }
         "status" => {
@@ -872,11 +1203,15 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             for (i, m) in filtered.iter().enumerate() {
                 let r = m.raw();
                 let mut extra = String::new();
-                if r.captured_piece != 0 {
-                    let _ = write!(extra, " x{}", r.captured_piece);
+                if let Some(cap) = m.captured() {
+                    let _ = write!(extra, " x{cap}");
                 }
                 if r.mid_piece != 0 {
-                    let _ = write!(extra, " +mid{}", r.mid_piece);
+                    let _ = write!(
+                        extra,
+                        " +mid{}",
+                        taikyokushogi::piece_info_by_id(r.mid_piece).abbrev
+                    );
                 }
                 if r.range_cap && r.caps_value != 0 {
                     let _ = write!(extra, " rc({})", r.caps_value);
@@ -910,32 +1245,49 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             }
         }
         "undo" => {
-            if board.undo() {
+            let n: usize = rest
+                .first()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1)
+                .max(1);
+            let mut undone = 0;
+            for _ in 0..n {
+                if !board.undo() {
+                    break;
+                }
                 hist.pop();
-                println!("undone");
-            } else {
+                undone += 1;
+            }
+            if undone == 0 {
                 println!("nothing to undo");
+            } else {
+                println!("undone {undone} ply(s)");
             }
         }
-        "fen" => {
+        "fen" | "tsfen" => {
             println!("{}", board.to_tsfen());
         }
         "hint" => {
-            board.set_network(opt.net.clone());
-            cmd_go(board, opt);
+            let d = opt.depth;
+            let t = opt.movetime;
+            let th = opt.threads;
+            cmd_go(board, opt, d, t, th);
         }
-        "history" => {
+        "history" | "moves" => {
             if hist.is_empty() {
                 println!("no moves played yet");
-            }
-            for (i, mv) in hist.iter().enumerate() {
-                if i % 2 == 0 {
-                    print!("{}. {}", i / 2 + 1, mv);
-                } else {
-                    println!(" {mv}");
+            } else {
+                for (i, mv) in hist.iter().enumerate() {
+                    if i % 2 == 0 {
+                        print!("{:>3}. {}", i / 2 + 1, mv);
+                    } else {
+                        print!(" {mv}");
+                    }
+                    if i % 2 == 1 || i + 1 == hist.len() {
+                        println!();
+                    }
                 }
             }
-            println!();
         }
         "save" => match rest.first() {
             Some(p) => match save_game(p, board, hist) {
@@ -946,41 +1298,40 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
         },
         "load" => match rest.first() {
             Some(p) => match load_game(p, board, hist) {
-                Ok(()) => println!("loaded {} ({} moves)", p, hist.len()),
+                Ok(()) => {
+                    opt.sync_network(board);
+                    println!("loaded {} ({} moves)", p, hist.len());
+                }
                 Err(e) => println!("error: {e}"),
             },
             None => println!("error: usage `load <file.json>`"),
         },
         "selfplay" => {
-            // selfplay [games] [depth] [maxplies] [movetime] [threadsA N] [threadsB N]
-            let games: usize = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2);
-            let depth: u32 = rest
+            // selfplay [games] [depth] [maxplies] [movetime] [threadsA N] [threadsB N] [netA F] [netB F]
+            let split = keyword_start(&rest);
+            let positional = &rest[..split];
+            let kw = parse_match_keywords(&rest[split..]);
+            let games: usize = positional.first().and_then(|s| s.parse().ok()).unwrap_or(2);
+            let depth: u32 = positional
                 .get(1)
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(opt.depth);
-            let kw = parse_match_keywords(&rest[4.min(rest.len())..]);
             let max_plies: u32 = kw
                 .max_plies
-                .or_else(|| rest.get(2).and_then(|s| s.parse().ok()))
+                .or_else(|| positional.get(2).and_then(|s| s.parse().ok()))
                 .unwrap_or(200);
             let movetime: u64 = kw
                 .movetime
-                .or_else(|| rest.get(3).and_then(|s| s.parse().ok()))
+                .or_else(|| positional.get(3).and_then(|s| s.parse().ok()))
                 .unwrap_or(opt.movetime);
+            let movetime_a = kw.movetime_a.or(kw.movetime).unwrap_or(movetime);
+            let movetime_b = kw.movetime_b.or(kw.movetime).unwrap_or(movetime);
+            let net_a = load_match_net("side A", kw.net_a.as_deref());
+            let net_b = load_match_net("side B", kw.net_b.as_deref());
             let cfg = MatchConfig {
                 games,
-                a: EngineConfig {
-                    depth,
-                    time_ms: movetime,
-                    net: None,
-                    threads: kw.threads_a,
-                },
-                b: EngineConfig {
-                    depth,
-                    time_ms: movetime,
-                    net: None,
-                    threads: kw.threads_b,
-                },
+                a: match_engine_config(depth, movetime_a, kw.threads_a, net_a),
+                b: match_engine_config(depth, movetime_b, kw.threads_b, net_b),
                 max_plies,
                 opening_plies: kw.opening.unwrap_or(0),
                 opening_seed: kw.seed.unwrap_or(0x9E37_79B9_7F4A_7C15),
@@ -991,9 +1342,10 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
         }
         "match" => {
             // match <games> <depthA> <depthB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S]
+            //                   [netA FILE] [netB FILE] [movetimeA MS] [movetimeB MS]
             if rest.len() < 3 {
                 println!(
-                    "error: usage `match <games> <depthA> <depthB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S]`"
+                    "error: usage `match <games> <depthA> <depthB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S] [netA FILE] [netB FILE]`"
                 );
                 return true;
             }
@@ -1002,15 +1354,22 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             let db: u32 = rest[2].parse().unwrap_or(3);
             let kw = parse_match_keywords(&rest[3..]);
             let movetime = kw.movetime.unwrap_or(0);
+            let movetime_a = kw.movetime_a.unwrap_or(movetime);
+            let movetime_b = kw.movetime_b.unwrap_or(movetime);
             let max_plies = kw.max_plies.unwrap_or(400);
+            let net_a = load_match_net("side A", kw.net_a.as_deref());
+            let net_b = load_match_net("side B", kw.net_b.as_deref());
             println!(
-                "match: {} games — A depth {} ({} threads) vs B depth {} ({} threads) (movetime {}ms, max plies {}{}, seed {})",
+                "match: {} games — A depth {} ({} threads, {}ms, {}) vs B depth {} ({} threads, {}ms, {}) (max plies {}{}, seed {})",
                 games,
                 da,
                 kw.threads_a,
+                movetime_a,
+                net_label(kw.net_a.as_deref()),
                 db,
                 kw.threads_b,
-                movetime,
+                movetime_b,
+                net_label(kw.net_b.as_deref()),
                 max_plies,
                 if let Some(opening) = kw.opening {
                     format!(", {opening} random opening plies")
@@ -1021,18 +1380,8 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             );
             let cfg = MatchConfig {
                 games,
-                a: EngineConfig {
-                    depth: da,
-                    time_ms: movetime,
-                    net: None,
-                    threads: kw.threads_a,
-                },
-                b: EngineConfig {
-                    depth: db,
-                    time_ms: movetime,
-                    net: None,
-                    threads: kw.threads_b,
-                },
+                a: match_engine_config(da, movetime_a, kw.threads_a, net_a),
+                b: match_engine_config(db, movetime_b, kw.threads_b, net_b),
                 max_plies,
                 opening_plies: kw.opening.unwrap_or(0),
                 opening_seed: kw.seed.unwrap_or(0x9E37_79B9_7F4A_7C15),
@@ -1043,42 +1392,48 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
         }
         "sprt" => {
             // sprt <elo0> <elo1> [games] [depthA] [depthB] [movetime MS] [threadsA N] [threadsB N] [open K] [seed S]
-            let elo0: f64 = rest.first().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-            let elo1: f64 = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
-            let games: usize = rest.get(2).and_then(|s| s.parse().ok()).unwrap_or(50);
-            let da: u32 = rest.get(3).and_then(|s| s.parse().ok()).unwrap_or(2);
-            let db: u32 = rest.get(4).and_then(|s| s.parse().ok()).unwrap_or(3);
-            let kw = parse_match_keywords(&rest[6.min(rest.len())..]);
+            let split = keyword_start(&rest);
+            let positional = &rest[..split];
+            let kw = parse_match_keywords(&rest[split..]);
+            let elo0: f64 = positional
+                .first()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.0);
+            let elo1: f64 = positional
+                .get(1)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(10.0);
+            let games: usize = positional.get(2).and_then(|s| s.parse().ok()).unwrap_or(50);
+            let da: u32 = positional.get(3).and_then(|s| s.parse().ok()).unwrap_or(2);
+            let db: u32 = positional.get(4).and_then(|s| s.parse().ok()).unwrap_or(3);
             let movetime: u64 = kw
                 .movetime
-                .or_else(|| rest.get(5).and_then(|s| s.parse().ok()))
+                .or_else(|| positional.get(5).and_then(|s| s.parse().ok()))
                 .unwrap_or(0);
+            let movetime_a = kw.movetime_a.unwrap_or(movetime);
+            let movetime_b = kw.movetime_b.unwrap_or(movetime);
             let max_plies = kw.max_plies.unwrap_or(400);
+            let net_a = load_match_net("side A", kw.net_a.as_deref());
+            let net_b = load_match_net("side B", kw.net_b.as_deref());
             println!(
-                "SPRT: H0 ≤ {:+.0} vs H1 ≥ {:+.0}, max {} games (A depth {} {} threads, B depth {} {} threads, {} random opening plies)",
+                "SPRT: H0 ≤ {:+.0} vs H1 ≥ {:+.0}, max {} games (A depth {} {} threads {}ms {}, B depth {} {} threads {}ms {}, {} random opening plies)",
                 elo0,
                 elo1,
                 games,
                 da,
                 kw.threads_a,
+                movetime_a,
+                net_label(kw.net_a.as_deref()),
                 db,
                 kw.threads_b,
+                movetime_b,
+                net_label(kw.net_b.as_deref()),
                 kw.opening.unwrap_or(0)
             );
             let cfg = MatchConfig {
                 games,
-                a: EngineConfig {
-                    depth: da,
-                    time_ms: movetime,
-                    net: None,
-                    threads: kw.threads_a,
-                },
-                b: EngineConfig {
-                    depth: db,
-                    time_ms: movetime,
-                    net: None,
-                    threads: kw.threads_b,
-                },
+                a: match_engine_config(da, movetime_a, kw.threads_a, net_a),
+                b: match_engine_config(db, movetime_b, kw.threads_b, net_b),
                 max_plies,
                 opening_plies: kw.opening.unwrap_or(0),
                 opening_seed: kw.seed.unwrap_or(0x9E37_79B9_7F4A_7C15),
@@ -1094,53 +1449,120 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             r.print();
         }
         "about" => {
+            println!("{}", taikyokushogi::compiler_info());
             println!(
-                "taikyokushogi v{} — Taikyoku Shogi engine",
-                env!("CARGO_PKG_VERSION")
-            );
-            println!(
-                "  board: 36x36 (1296 squares), 804 pieces, {} piece types",
+                "board: 36x36 (1296 squares), 804 pieces, {} piece types",
                 taikyokushogi::num_piece_types()
             );
             println!(
-                "  evaluator: {} (setoption net <path|none>)",
+                "evaluator: {} (setoption net <path|none>){}{}",
                 if opt.net.is_some() {
                     "NNUE"
                 } else {
                     "hand-crafted"
-                }
+                },
+                if opt.net_path.is_some() { " — " } else { "" },
+                opt.net_path.as_deref().unwrap_or("")
             );
             println!(
-                "  search: threads {}..={} (setoption threads <N>), hash {}MiB (setoption hash <MiB>)",
+                "search: threads {}..={} (current {}, setoption threads <N>), hash {}MiB (setoption hash <MiB>)",
                 taikyokushogi::search::DEFAULT_THREADS,
                 taikyokushogi::search::MAX_THREADS,
-                taikyokushogi::search::hash_mb()
+                opt.threads,
+                opt.searcher.hash_mb()
+            );
+            println!(
+                "techniques: {} (setoption config production|minimal|classic; see --help for --no-*)",
+                if opt.cfg == SearchConfig::production() {
+                    "production (all on)"
+                } else if opt.cfg == SearchConfig::minimal() {
+                    "minimal (plain alpha-beta)"
+                } else if opt.cfg == SearchConfig::classic() {
+                    "classic"
+                } else {
+                    "custom"
+                }
             );
         }
         "go" => {
-            // inline overrides: `go depth 5` / `go movetime 1000` / `go threads 4`
+            // Inline overrides, Stockfish-like:
+            //   go depth 5 | movetime 1000 | threads 4 | multipv 5
+            //   go searchmoves <mv>...      (or `moves <mv>...`)
             let mut d = opt.depth;
             let mut t = opt.movetime;
             let mut th = opt.threads;
+            let mut multipv = 0usize;
+            let mut allowed: Vec<Move> = Vec::new();
             let mut args = rest.iter();
-            while let Some(k) = args.next() {
-                match *k {
+            while let Some(raw) = args.next() {
+                match raw.to_ascii_lowercase().as_str() {
                     "depth" => d = args.next().and_then(|v| v.parse().ok()).unwrap_or(d),
-                    "movetime" => t = args.next().and_then(|v| v.parse().ok()).unwrap_or(t),
-                    "threads" => th = args.next().and_then(|v| v.parse().ok()).unwrap_or(th),
-                    other => println!("warning: ignored `{other}`"),
+                    "movetime" | "time" => {
+                        t = args.next().and_then(|v| v.parse().ok()).unwrap_or(t);
+                    }
+                    "threads" => {
+                        th = args
+                            .next()
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(th)
+                            .clamp(1, taikyokushogi::search::MAX_THREADS);
+                    }
+                    "multipv" => {
+                        multipv = args.next().and_then(|v| v.parse().ok()).unwrap_or(5).max(1);
+                    }
+                    "searchmoves" | "moves" => {
+                        for token in args.by_ref() {
+                            match parse_move(board, token) {
+                                Ok(m) => allowed.push(m),
+                                Err(e) => println!("warning: ignoring searchmove `{token}`: {e}"),
+                            }
+                        }
+                        if allowed.is_empty() {
+                            println!("error: `searchmoves` needs at least one legal move");
+                            return true;
+                        }
+                    }
+                    _ => {
+                        // Bare move tokens after `go` are treated as root moves
+                        // too, so `go f19f20` works like `go searchmoves f19f20`.
+                        // Parse the original token: lowercasing it would lose the
+                        // upper-case file letters (columns 27..=36 are `A`..=`J`).
+                        match parse_move(board, raw) {
+                            Ok(m) => allowed.push(m),
+                            Err(_) => println!("warning: ignored `{raw}`"),
+                        }
+                    }
                 }
             }
-            board.set_network(opt.net.clone());
-            cmd_go(
-                board,
-                &Options {
-                    depth: d,
-                    movetime: t,
-                    threads: th,
-                    ..opt.clone()
-                },
-            );
+            if !allowed.is_empty() {
+                opt.searcher.set_root_moves(&allowed);
+            }
+            let r = cmd_go(board, opt, d, t, th);
+            let _ = r;
+            if multipv > 0 {
+                print_root_candidates(opt, multipv);
+            }
+        }
+        "root" | "candidates" | "pv" => {
+            let n: usize = rest
+                .first()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(5)
+                .max(1);
+            print_root_candidates(opt, n);
+        }
+        "analysis" | "analyze" => {
+            let n: usize = rest
+                .first()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(5)
+                .max(1);
+            let d = opt.depth;
+            let t = opt.movetime;
+            let th = opt.threads;
+            let r = cmd_go(board, opt, d, t, th);
+            let _ = r;
+            print_root_candidates(opt, n);
         }
         "play" => {
             opt.engine_side = match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -1163,6 +1585,7 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             println!("engine stopped");
         }
         "eval" => {
+            opt.sync_network(board);
             println!("eval = {}", board.evaluate());
         }
         "debug" => {
@@ -1189,23 +1612,62 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                 ),
             }
         }
-        "perft" => {
-            let depth: u32 = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2);
-            let t = std::time::Instant::now();
-            let n = perft(board, depth);
-            let secs = t.elapsed().as_secs_f64().max(1e-9);
-            println!(
-                "perft({}) = {}  ({:.1}ms, {:.1} Mnps)",
-                depth,
-                n,
-                secs * 1000.0,
-                display_f64(n) / secs / 1e6
-            );
-        }
+        "perft" => match rest.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("divide") => {
+                let depth = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+                run_perft_divide(board, depth);
+            }
+            Some("total") | None => {
+                let depth = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+                run_perft(board, depth);
+            }
+            Some(_) => {
+                let depth = rest.first().and_then(|s| s.parse().ok()).unwrap_or(2);
+                run_perft(board, depth);
+            }
+        },
+        "piece" | "piece-info" => match rest.first() {
+            Some(abbrev) => cmd_piece(abbrev),
+            None => println!("error: usage `piece <abbrev>` (e.g. `piece K`)"),
+        },
+        "pieces" => cmd_pieces(&rest.join(" ")),
         "piece-features" => {
             // Read-only movement-derived metadata (no code generation, no
             // change to the hard-coded piece table or movegen).
             print!("{}", taikyokushogi::piece_features::json_metadata());
+        }
+        "hashfull" | "tt" => {
+            let full = opt.searcher.hashfull();
+            println!(
+                "hash {}MiB, hashfull {full}‰ (≈{:.1}% of slots in use)",
+                opt.searcher.hash_mb(),
+                f64::from(full) / 10.0
+            );
+        }
+        "clear" | "clear-hash" => {
+            opt.searcher.clear();
+            println!("search tables cleared (TT, killers, history, root cache)");
+        }
+        "preset" | "config" => {
+            let name = rest
+                .first()
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            match name.as_str() {
+                "production" | "prod" => {
+                    opt.set_config(SearchConfig::production());
+                    println!("search preset = production (all techniques on)");
+                }
+                "minimal" => {
+                    opt.set_config(SearchConfig::minimal());
+                    println!("search preset = minimal (plain alpha-beta)");
+                }
+                "classic" => {
+                    opt.set_config(SearchConfig::classic());
+                    println!("search preset = classic");
+                }
+                _ => println!("error: `preset production|minimal|classic`"),
+            }
         }
         "bench" => {
             const ITERS: usize = 50;
@@ -1242,28 +1704,29 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
         "setoption" => {
             if rest.len() < 2 {
                 println!(
-                    "error: `setoption depth <N>` | `setoption movetime <MS>` | `setoption threads <N>` | `setoption hash <MiB>` | `setoption net <path|none>`"
+                    "error: `setoption depth <N>` | `setoption movetime <MS>` | `setoption threads <N>` | `setoption hash <MiB>` | `setoption net <path|none>` | `setoption config <production|minimal|classic>`"
                 );
                 return true;
             }
             let key = rest[0].to_ascii_lowercase();
-            let val = rest[1].to_ascii_lowercase();
+            let val = rest[1..].join(" ");
+            let val_lower = val.to_ascii_lowercase();
             match key.as_str() {
-                "depth" => match val.parse() {
+                "depth" => match val_lower.parse() {
                     Ok(d) => {
                         opt.depth = d;
                         println!("depth = {d}");
                     }
                     Err(_) => println!("error: bad depth"),
                 },
-                "movetime" => match val.parse() {
+                "movetime" => match val_lower.parse() {
                     Ok(t) => {
                         opt.movetime = t;
                         println!("movetime = {t}ms");
                     }
                     Err(_) => println!("error: bad movetime"),
                 },
-                "threads" => match val.parse::<usize>() {
+                "threads" => match val_lower.parse::<usize>() {
                     Ok(n) if n >= 1 => {
                         let capped = n.min(taikyokushogi::search::MAX_THREADS);
                         if capped != n {
@@ -1275,31 +1738,41 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                     Ok(_) => println!("error: threads must be >= 1"),
                     Err(_) => println!("error: bad threads"),
                 },
-                "hash" => match val.parse::<usize>() {
+                "hash" => match val_lower.parse::<usize>() {
                     Ok(mb) => {
-                        let actual = taikyokushogi::set_hash_mb(mb);
+                        let actual = opt.set_hash_mb(mb);
                         println!("hash = {actual}MiB");
                     }
                     Err(_) => println!("error: bad hash size"),
                 },
                 "net" => {
                     // Keep the original spelling of the path (case matters).
-                    let path = rest[1];
-                    if matches!(val.as_str(), "none" | "off" | "classic") {
-                        opt.net = None;
-                        board.set_network(None);
-                        println!("net = none (hand-crafted evaluator)");
-                    } else {
-                        match taikyokushogi::Network::load(path) {
-                            Ok(n) => {
-                                opt.net = Some(std::sync::Arc::new(n));
-                                board.set_network(opt.net.clone());
-                                println!("net = {path}");
+                    match opt.set_network(board, &val) {
+                        Ok(()) => {
+                            if opt.net.is_some() {
+                                println!("net = {val}");
+                            } else {
+                                println!("net = none (hand-crafted evaluator)");
                             }
-                            Err(e) => println!("error: cannot load `{path}`: {e}"),
                         }
+                        Err(e) => println!("error: cannot load `{val}`: {e}"),
                     }
                 }
+                "config" | "preset" => match val_lower.as_str() {
+                    "production" | "prod" => {
+                        opt.set_config(SearchConfig::production());
+                        println!("search preset = production (all techniques on)");
+                    }
+                    "minimal" => {
+                        opt.set_config(SearchConfig::minimal());
+                        println!("search preset = minimal (plain alpha-beta)");
+                    }
+                    "classic" => {
+                        opt.set_config(SearchConfig::classic());
+                        println!("search preset = classic");
+                    }
+                    _ => println!("error: `setoption config production|minimal|classic`"),
+                },
                 other => println!("error: unknown option `{other}`"),
             }
         }
@@ -1313,48 +1786,62 @@ fn print_help() {
         "Commands:
   help | ?                    this help
   new | startpos              initial position (new game)
-  position <tsfen>            load TSFEN position
-  board                       print board
-  status                      side, material, result, move count
+  position <tsfen> [moves ...]
+                              load TSFEN (or `startpos`) and optional moves
+  board | d | display         print board
+  status                      side, material, counters, hash, result
   legal [<square>]            legal moves (optionally from a square)
-  move <move>                 apply move (f19f20, f19-f20, f19f20+, 19,17-20,17)
-  undo                        undo last move
-  fen                         print current TSFEN
-  history                     session move list
-  go [depth N | movetime MS | threads N]
-                              search and show best move (does not apply it)
+  move <move>                 apply move (f19f20, f19-f20, f19f20+, c5=c5, 19,17-20,17)
+  undo [N]                    undo the last N plies (default 1)
+  fen | tsfen                 print current TSFEN
+  history | moves             session move list
+  go [depth N | movetime MS | threads N | multipv N]
+     [searchmoves <mv>...]    search and show best move (does not apply it)
+  root [N]                    best root candidates from the last search
+  analysis [N]                search, then show the top N root candidates
   hint                        same as `go`
   play <black|white|both>     engine plays that side after your moves
   stop                        engine stops playing
-  eval                        static evaluation
+  eval                        static evaluation (active backend)
   perft <N>                   node count from current position
+  perft divide <N>            per-root-move breakdown (Stockfish style)
+  piece <abbrev>              piece data (value, promotion, movement, flags)
+  pieces [filter]             list the 301 piece types (base + promoted)
+  piece-features              JSON movement metadata for every piece
   bench                       micro-benchmark (movegen/eval/apply+undo)
   bench search [D]            deterministic Stockfish-style bench (nodes + hash)
   debug eval                  classical eval breakdown (and NNUE if network loaded)
   debug nnue                  NNUE forward pass breakdown (bucket, acc, PSQT, parity)
   debug search [D]            iterative deepening trace (depth by depth)
+  hashfull | tt               transposition-table size and occupancy
+  clear | clear-hash          reset TT, killers, history and root cache
+  preset <name>               switch search config: production|minimal|classic
   save <file.json>            save game (TSFEN + moves, JSON)
   load <file.json>            load a saved game
-  selfplay [G D PLIES MS] [threadsA N] [threadsB N]
+  selfplay [G D PLIES MS] [threadsA N] [threadsB N] [netA F] [netB F]
                               engine vs engine games (SMP threads per side)
   match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N]
-                              [open K] [seed S]
+                              [open K] [seed S] [netA F] [netB F]
+                              [movetimeA MS] [movetimeB MS]
                               match between 2 configs + ELO estimate
   sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N]
-                              [open K] [seed S]
+                              [open K] [seed S] [netA F] [netB F]
                               SPRT test between 2 configs
   setoption depth <N>         engine depth (default 3)
   setoption movetime <MS>     time budget per move (0 = no limit)
   setoption threads <N>       Lazy SMP threads (1..=64, default 1)
   setoption hash <MiB>        transposition table size
   setoption net <path|none>   load NNUE network (or revert to classical evaluator)
+  setoption config <name>     production|minimal|classic search preset
   compiler                    build banner (version, commit, date, rustc, target)
   export_net <file.tkn>       save attached NNUE network as TKN1 raw (requires --net)
-  about                       engine version and info
+  about                       engine version, build and configuration
+  version                     short version line
   quit | exit                 exit
 
 Coordinates: files a-z (cols 1-26) and A-J (27-36); rank+1 from top (rank 0 = row 1).
-Notation matches TSFEN row order. Suffix '+' promotes."
+Notation matches TSFEN row order. Suffix '+' promotes. `TAIKYOKU_NET` sets the
+default network, exactly as in the server and USI front-end."
     );
 }
 
@@ -1372,12 +1859,20 @@ fn main() {
         println!("{}", usage());
         return;
     }
+    if args.version {
+        println!("taikyokushogi-cli version {}", taikyokushogi::VERSION);
+        return;
+    }
 
     let mut board = Board::initial();
 
-    // Build SearchConfig from CLI toggles: production default, then disable
-    // any technique the user explicitly turned off.
-    let mut cfg = SearchConfig::production();
+    // Build SearchConfig: pick the requested preset (production by default),
+    // then disable any technique the user explicitly turned off.
+    let mut cfg = match args.config.as_deref() {
+        Some("minimal") => SearchConfig::minimal(),
+        Some("classic") => SearchConfig::classic(),
+        _ => SearchConfig::production(),
+    };
     if args.no_razoring.unwrap_or(false) {
         cfg.razoring = false;
     }
@@ -1428,14 +1923,28 @@ fn main() {
     let mut hist: Vec<String> = Vec::new();
 
     if let Some(mb) = args.hash_mb {
-        println!("hash = {}MiB", taikyokushogi::set_hash_mb(mb));
+        println!("hash = {}MiB", opt.set_hash_mb(mb));
     }
-    if let Some(path) = &args.net {
-        match taikyokushogi::Network::load(path) {
-            Ok(n) => opt.net = Some(std::sync::Arc::new(n)),
-            Err(e) => {
-                eprintln!("error: cannot load network `{path}`: {e}");
-                std::process::exit(2);
+    // `--net` wins; otherwise honor TAIKYOKU_NET like the server and USI do.
+    let net_path = args
+        .net
+        .clone()
+        .or_else(|| std::env::var("TAIKYOKU_NET").ok())
+        .filter(|p| !p.trim().is_empty());
+    if let Some(path) = net_path {
+        if path.eq_ignore_ascii_case("none") {
+            opt.net = None;
+            opt.net_path = None;
+        } else {
+            match taikyokushogi::Network::load(&path) {
+                Ok(n) => {
+                    opt.net = Some(Arc::new(n));
+                    opt.net_path = Some(path);
+                }
+                Err(e) => {
+                    eprintln!("error: cannot load network `{path}`: {e}");
+                    std::process::exit(2);
+                }
             }
         }
     }
@@ -1453,7 +1962,7 @@ fn main() {
         opt.threads = capped;
     }
     if let Some(pos) = &args.position {
-        if pos == "startpos" {
+        if pos.eq_ignore_ascii_case("startpos") {
             board = Board::initial();
         } else {
             match Board::from_tsfen(pos) {
@@ -1465,6 +1974,7 @@ fn main() {
             }
         }
     }
+    opt.sync_network(&mut board);
 
     // Traditional command line: remaining tokens joined as one command line
     // (`&&` chains commands) — exactly the pre-flags behaviour.
@@ -1479,21 +1989,14 @@ fn main() {
     }
 
     if let Some(n) = args.perft {
-        let t = std::time::Instant::now();
-        let nodes = perft(&board, n);
-        let secs = t.elapsed().as_secs_f64().max(1e-9);
-        println!(
-            "perft({}) = {}  ({:.1}ms, {:.1} Mnps)",
-            n,
-            nodes,
-            secs * 1000.0,
-            display_f64(nodes) / secs / 1e6
-        );
+        run_perft(&mut board, n);
         return;
     }
     if args.go {
-        board.set_network(opt.net.clone());
-        cmd_go(&mut board, &opt);
+        let d = opt.depth;
+        let t = opt.movetime;
+        let th = opt.threads;
+        cmd_go(&mut board, &mut opt, d, t, th);
         return;
     }
     if ran_command {
@@ -1525,6 +2028,8 @@ struct CliArgs {
     /// NNUE network file (`--net PATH`), raw `.tkn` or zstd-compressed `.tkn.zst`.
     net: Option<String>,
     position: Option<String>,
+    /// Search presets: `production` (default), `minimal`, `classic`.
+    config: Option<String>,
     /// Print version and exit
     version: bool,
     go: bool,
@@ -1565,12 +2070,15 @@ OPTIONS:
     -t, --movetime <MS>    time budget per move in ms (0 = none)
     -j, --threads <N>      Lazy SMP workers, 1..=64 (default 1)
         --hash <MiB>       transposition table size in MiB
-        --net <FILE>       NNUE network (raw .tkn or zstd-compressed .tkn.zst)
+        --net <FILE>       NNUE network (raw .tkn or zstd-compressed .tkn.zst);
+                           `TAIKYOKU_NET` provides the default, `none` disables
     -p, --position <TSFEN> start from this position (`startpos` = initial board;
                            quote a TSFEN so it arrives as one argument)
+        --config <NAME>    search preset: production (default), minimal, classic
         --go               run one search, print `bestmove ...`, exit
         --perft <N>        print perft(N) for the position, exit
     -h, --help             show this help
+    -V, --version          print engine version and exit
 
 TECHNIQUE TOGGLES (ablation / testing — disable one or more):
         --no-razoring      disable razoring pruning
@@ -1595,7 +2103,12 @@ TECHNIQUE TOGGLES (ablation / testing — disable one or more):
 COMMANDS:
     Remaining arguments are interactive commands; `&&` chains them:
         taikyokushogi-cli --threads 4 \"position <tsfen>\" && go depth 6
-    With no arguments the CLI reads commands from stdin (REPL)."
+    With no arguments the CLI reads commands from stdin (REPL).
+
+    Inside the REPL: `position startpos moves <mv>...`, `go multipv 5`,
+    `go searchmoves <mv>...`, `perft divide 2`, `piece K`, `pieces pawn`,
+    `root 5`, `hashfull`, `clear`, `preset minimal`, and the debug/bench
+    commands listed by `help`. See docs/CLI.md for the full reference."
 }
 
 // ============================================================
@@ -1637,6 +2150,20 @@ fn parse_args(args: &[String]) -> Result<CliArgs, String> {
             "--net" => {
                 out.net = Some(take_value(&mut i, &tok)?);
             }
+            "--config" | "--preset" => {
+                let v = take_value(&mut i, &tok)?;
+                let v = v.to_ascii_lowercase();
+                match v.as_str() {
+                    "production" | "prod" | "minimal" | "classic" => out.config = Some(v),
+                    _ => {
+                        return Err(format!(
+                            "bad search preset `{v}` (expected production|minimal|classic)"
+                        ));
+                    }
+                }
+            }
+            "--minimal" => out.config = Some("minimal".to_string()),
+            "--classic" => out.config = Some("classic".to_string()),
             "--hash" => {
                 let v = take_value(&mut i, &tok)?;
                 let mb: usize = v.parse().map_err(|_| format!("bad hash size `{v}`"))?;
@@ -1688,6 +2215,7 @@ fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                 out.perft = Some(v.parse().map_err(|_| format!("bad perft depth `{v}`"))?);
             }
             "--help" | "-h" => out.help = true,
+            "--version" | "-V" => out.version = true,
             "--" => {
                 out.commands.extend_from_slice(&args[i + 1..]);
                 break;
@@ -2102,6 +2630,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_args_reads_version_and_presets() {
+        let a = parse_args(&argv(&["--version"])).expect("version flag parses");
+        assert!(a.version);
+        let a = parse_args(&argv(&["--config", "minimal"])).expect("preset parses");
+        assert_eq!(a.config.as_deref(), Some("minimal"));
+        let a = parse_args(&argv(&["--classic"])).expect("shortcut parses");
+        assert_eq!(a.config.as_deref(), Some("classic"));
+        assert!(parse_args(&argv(&["--config", "turbo"])).is_err());
+    }
+
+    #[test]
     fn setoption_threads_stores_and_caps() {
         let mut board = Board::initial();
         let mut opt = Options::default();
@@ -2142,12 +2681,12 @@ mod tests {
     }
 
     #[test]
-    fn setoption_hash_resizes_the_default_searcher() {
+    fn setoption_hash_resizes_the_session_searcher() {
         let mut board = Board::initial();
         let mut opt = Options::default();
         let mut hist = Vec::new();
         assert!(execute("setoption hash 8", &mut board, &mut opt, &mut hist));
-        let actual = taikyokushogi::search::hash_mb();
+        let actual = opt.searcher.hash_mb();
         assert!(actual >= 1, "the table must report a real size");
         // the reported size is the allocated one (round trip)
         assert!(execute(
@@ -2156,7 +2695,8 @@ mod tests {
             &mut opt,
             &mut hist
         ));
-        assert!(taikyokushogi::search::hash_mb() >= 1);
+        let actual = opt.searcher.hash_mb();
+        assert!(actual >= 1);
         // garbage rejected
         assert!(execute(
             "setoption hash huge",
@@ -2164,6 +2704,116 @@ mod tests {
             &mut opt,
             &mut hist
         ));
+        assert_eq!(opt.searcher.hash_mb(), actual, "bad value keeps the table");
+    }
+
+    #[test]
+    fn execute_undo_multiple_and_preset() {
+        let m1 = first_move_name();
+        let mut probe = Board::initial();
+        probe.apply(
+            &probe
+                .legal_moves()
+                .into_iter()
+                .next()
+                .expect("probe must have legal moves"),
+        );
+        let m2 = move_name(
+            &probe
+                .legal_moves()
+                .into_iter()
+                .next()
+                .expect("probe must have legal moves"),
+        );
+        let (board, opt, hist) = run_cmds(&[
+            &format!("move {m1}"),
+            &format!("move {m2}"),
+            "undo 2",
+            "preset minimal",
+        ]);
+        assert!(hist.is_empty(), "two moves undone, hist = {hist:?}");
+        assert_eq!(board.move_number(), 1);
+        assert_eq!(opt.cfg, SearchConfig::minimal());
+    }
+
+    #[test]
+    fn perft_divide_totals_match_perft() {
+        let mut board = Board::initial();
+        let legal = board.legal_moves().len() as u64;
+        // Depth 1: every root move contributes exactly one node.
+        let mut total = 0u64;
+        for m in board.legal_moves() {
+            board.apply(&m);
+            total += 1;
+            board.undo();
+        }
+        assert_eq!(total, legal);
+        assert_eq!(board.perft(1), legal);
+    }
+
+    #[test]
+    fn execute_position_accepts_move_suffix() {
+        let m1 = first_move_name();
+        let (board, _, hist) = run_cmds(&[&format!("position startpos moves {m1}")]);
+        assert_eq!(hist, vec![m1]);
+        assert_eq!(board.move_number(), 1);
+        assert_eq!(board.side_to_move(), Color::White);
+    }
+
+    #[test]
+    fn execute_go_multipv_exposes_root_candidates() {
+        let mut board = Board::initial();
+        let mut opt = Options::default();
+        let mut hist = Vec::new();
+        assert!(execute(
+            "go depth 1 multipv 3",
+            &mut board,
+            &mut opt,
+            &mut hist
+        ));
+        let roots = taikyokushogi::searcher_root_candidates(&opt.searcher, 3);
+        assert!(
+            !roots.is_empty(),
+            "a depth-1 search must fill root candidates"
+        );
+    }
+
+    #[test]
+    fn execute_go_searchmoves_keeps_uppercase_file_letters() {
+        // Columns 27..=36 are written `A`..=`J`; keyword matching lowercases
+        // the `go` arguments, so a bare move must be parsed from the original
+        // token or the uppercase spelling silently stops being legal.
+        let upper = Board::initial()
+            .legal_moves()
+            .into_iter()
+            .map(|m| move_name(&m))
+            .find(|n| n.chars().any(|c| c.is_ascii_uppercase()))
+            .expect("the initial position has moves in columns A-J");
+        let mut board = Board::initial();
+        let mut opt = Options::default();
+        let mut hist = Vec::new();
+        assert!(execute(
+            &format!("go depth 1 searchmoves {upper}"),
+            &mut board,
+            &mut opt,
+            &mut hist
+        ));
+        let roots = taikyokushogi::searcher_root_candidates(&opt.searcher, 8);
+        assert!(!roots.is_empty());
+        assert!(
+            roots.iter().all(|(m, _)| move_name(m) == upper),
+            "root candidates must all be `{upper}`, got {:?}",
+            roots.iter().map(|(m, _)| move_name(m)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn keyword_start_stops_at_first_non_numeric_token() {
+        assert_eq!(keyword_start(&[]), 0);
+        assert_eq!(keyword_start(&["2", "3", "200", "threadsA", "4"]), 3);
+        assert_eq!(keyword_start(&["0", "10", "100", "2", "3", "500"]), 6);
+        assert_eq!(keyword_start(&["-10", "+5", "50"]), 3);
+        assert_eq!(keyword_start(&["threadsA", "4"]), 0);
     }
 
     #[test]
@@ -2182,6 +2832,25 @@ mod tests {
         assert_eq!(kw.movetime, None);
         assert_eq!(kw.max_plies, None);
         assert_eq!((kw.threads_a, kw.threads_b), (1, 1));
+
+        // per-side time budgets and networks; `net` sets both sides
+        let kw = parse_match_keywords(&[
+            "movetimeA",
+            "100",
+            "movetimeB",
+            "200",
+            "netA",
+            "a.tkn",
+            "netB",
+            "b.tkn.zst",
+        ]);
+        assert_eq!(kw.movetime_a, Some(100));
+        assert_eq!(kw.movetime_b, Some(200));
+        assert_eq!(kw.net_a.as_deref(), Some("a.tkn"));
+        assert_eq!(kw.net_b.as_deref(), Some("b.tkn.zst"));
+        let kw = parse_match_keywords(&["net", "shared.tkn"]);
+        assert_eq!(kw.net_a.as_deref(), Some("shared.tkn"));
+        assert_eq!(kw.net_b.as_deref(), Some("shared.tkn"));
 
         // case-insensitive keys; bad values never override the previous one
         let kw = parse_match_keywords(&[

@@ -657,6 +657,21 @@ pub fn root_candidates(n: usize) -> Vec<RootCandidate> {
         .collect()
 }
 
+/// [`root_candidates`] for a [`search::Searcher`] you own: best root moves
+/// and their last-known scores from that searcher's most recent search.
+///
+/// The free function above reads the thread-local default searcher; this one
+/// lets a CLI, GUI or test inspect a searcher it created itself (for example
+/// one with a custom [`search::params::SearchConfig`]).
+#[must_use]
+pub fn searcher_root_candidates(searcher: &search::Searcher, n: usize) -> Vec<RootCandidate> {
+    searcher
+        .root_candidates(n)
+        .into_iter()
+        .map(|(m, score)| (Move { inner: m }, score))
+        .collect()
+}
+
 /// Whether the given `piece_type` ID is a royal piece (King, Crown Prince,
 /// or any other piece type whose capture ends the game). Exposed for
 /// external tooling that has to tell royals apart from other pieces.

@@ -328,6 +328,17 @@ impl Searcher {
         self.tt.hashfull()
     }
 
+    /// Best root moves with their last-known scores from the most recent
+    /// search run by this searcher (analysis/UI only).
+    ///
+    /// This is the searcher-owned counterpart of the free
+    /// [`root_candidates`] function: use it when the search ran through a
+    /// [`Searcher`] you own instead of the thread-local default one.
+    #[must_use]
+    pub fn root_candidates(&self, n: usize) -> Vec<ScoredMove> {
+        self.root.best_n(n)
+    }
+
     /// Drop everything this searcher learned — the "new game" hook: the
     /// transposition table, the killer/history tables and the cached root move
     /// list. Deterministic tests call it between runs.

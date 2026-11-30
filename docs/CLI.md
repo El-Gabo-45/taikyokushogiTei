@@ -8,7 +8,13 @@ cargo build --release --bin taikyokushogi-cli
 ./target/release/taikyokushogi-cli                 # interactive REPL
 ./target/release/taikyokushogi-cli perft 2         # one-shot commands (`&&` chains)
 ./target/release/taikyokushogi-cli --help          # full flag reference
+./target/release/taikyokushogi-cli --version       # engine version
 ```
+
+The session keeps **one persistent searcher**: the transposition table and the
+ordering heuristics stay warm between moves (the same design as the USI
+front-end), and `clear` resets them explicitly. `TAIKYOKU_NET` supplies the
+default NNUE network, exactly as in the server and USI front-ends.
 
 ## Command-line flags (non-interactive)
 
@@ -19,13 +25,21 @@ taikyokushogi-cli [OPTIONS] [COMMANDS...]
   -t, --movetime <MS>    time budget per move in ms (0 = none)
   -j, --threads <N>      Lazy SMP workers, 1..=64 (default 1)
       --hash <MiB>       transposition table size in MiB
+      --net <FILE>       NNUE network (raw .tkn or zstd-compressed .tkn.zst);
+                         `TAIKYOKU_NET` is the default, `none` disables it
   -p, --position <TSFEN> start from this position (`startpos` = initial board;
                          quote a TSFEN so it arrives as one argument)
+      --config <NAME>    search preset: production (default), minimal, classic
       --go               run one search, print `bestmove ...`, exit
       --perft <N>        print perft(N) for the position, exit
   -h, --help             show this help
-      --version          print engine version and exit
+  -V, --version          print engine version and exit
 ```
+
+`--threads` is honoured by `go`, engine turns (`play`), `analysis` and
+`debug search`; `--hash`/`setoption hash` resize the session searcher's table
+and `hashfull` reports its occupancy. The `--no-<technique>` toggles
+(`--no-tt`, `--no-lmr`, …) can be combined with any preset for ablation runs.
 
 Remaining arguments are interactive commands and `&&` chains them; with no
 arguments the CLI reads commands from stdin (REPL). Examples:
@@ -37,31 +51,41 @@ arguments the CLI reads commands from stdin (REPL). Examples:
 
 # Load a position, then search deeper from the REPL
 ./target/release/taikyokushogi-cli --threads 4 "position <tsfen>" && go depth 6
+
+# A/B an NNUE network against the hand-crafted evaluator (side A vs side B)
+./target/release/taikyokushogi-cli match 100 3 3 netA nets/experimental-v1.tkn.zst movetime 200
 ```
 
 ## Commands (REPL or one-shot)
 
 | Command | Description |
 | --------- | ------------- |
-| `new`, `startpos`, `position <tsfen>` | reset / load a TSFEN position |
-| `board`, `status`, `fen` | show board, status line, or TSFEN |
-| `legal [<square>]` | list legal moves |
-| `move <mv>` | apply a move (`f19f20`, `f19-f20`, `f19f20+`, `19,17-20,17`, igui `c5c5`) |
-| `undo`, `history` | take back / list the session's moves |
-| `go [depth N \| movetime MS \| threads N]`, `hint` | search and print the best move (does not apply it) |
+| `new`, `startpos`, `usinewgame` | reset to the initial position (clears the TT and history) |
+| `position <tsfen\|startpos> [moves <mv>...]` | load a TSFEN and optionally replay moves (USI-compatible suffix) |
+| `board`, `d`, `display`, `status`, `fen`, `tsfen` | show board, status line, or TSFEN |
+| `legal [<square>]` | list legal moves (captures shown by abbreviation, igui marked) |
+| `move <mv>` | apply a move (`f19f20`, `f19-f20`, `f19f20+`, `c5=c5`, `19,17-20,17`) |
+| `undo [N]`, `history`, `moves` | take back N plies / list the session's moves |
+| `go [depth N \| movetime MS \| threads N \| multipv N] [searchmoves <mv>...]` | search and print the best move (does not apply it); `searchmoves` restricts the root, `multipv` prints the top candidates after the result |
+| `root [N]`, `analysis [N]`, `hint` | show the last root candidates / search and show top N / alias of `go` |
 | `play <black\|white\|both>`, `stop` | engine plays a side automatically |
-| `eval`, `perft <N>`, `bench` | evaluation, node counts, micro-benchmarks |
-| `bench search [D]` | **deterministic Stockfish-style bench**: fixed positions, depths 1..=D, single-threaded, untimed — node counts and the final `bench hash` line are bit-reproducible regression tests (diff that line across commits) |
+| `eval` | static evaluation from the active backend |
+| `perft <N>`, `perft divide <N>` | node count, or a per-root-move breakdown (Stockfish style) |
+| `piece <abbrev>`, `pieces [filter]`, `piece-features` | piece database (value/promotion/movement/flags), list all 301 types, JSON metadata |
+| `bench`, `bench search [D]` | micro-benchmarks, and the deterministic regression bench |
+| `hashfull`, `tt` | transposition-table size and occupancy |
+| `clear`, `clear-hash` | reset TT, killers, history and root cache |
+| `preset <production\|minimal\|classic>` | switch the search technique set at runtime |
 | `debug eval` | evaluation breakdown: active backend + full hand-crafted decomposition (material / family / zones / royal-center / king-safety / per-piece), cross-checked against the engine score |
 | `debug nnue` | NNUE forward-pass breakdown of the current position (bucket, accumulator stats, PSQT, dense, incremental==refresh parity) — needs a network attached (`setoption net`) |
-| `debug search [D]` | per-iteration deepening trace (depth / score / nodes / time / best) |
+| `debug search [D]` | per-iteration deepening trace (depth / score / nodes / time / hashfull / best) |
 | `save <file.json>` / `load <file.json>` | save/load a game (TSFEN + move list) |
-| `selfplay [G D PLIES MS] [threadsA N] [threadsB N] [open K] [seed S]` | engine-vs-engine games (per-side Lazy-SMP workers) |
-| `match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S]` | match between two configs + **Elo estimate** |
-| `sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N] [open K] [seed S]` | SPRT test between two configs |
-| `setoption depth <N> \| movetime <MS> \| threads <N> \| hash <MiB> \| nnue <on\|off>` | engine options |
+| `selfplay [G D PLIES MS] [threadsA N] [threadsB N] [netA F] [netB F] [movetimeA MS] [movetimeB MS] [open K] [seed S]` | engine-vs-engine games (per-side Lazy-SMP workers, time budgets and networks) |
+| `match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S] [netA F] [netB F] [movetimeA MS] [movetimeB MS]` | match between two configs + **Elo estimate** |
+| `sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N] [open K] [seed S] [netA F] [netB F]` | SPRT test between two configs |
+| `setoption depth <N> \| movetime <MS> \| threads <N> \| hash <MiB> \| net <path\|none> \| config <preset>` | engine options |
 | `compiler` | Stockfish-style build banner: version, commit, date, rustc, target |
-| `export_net <file.tkn>` | save the attached NNUE network as raw TKN1 (needs `--net`) |
+| `export_net <file.tkn>` | save the attached NNUE network as raw TKN1 (needs `--net`/`setoption net`) |
 | `about`, `help`, `version`, `quit` | info, help, engine version, exit |
 
 Notes on behavior (so the docs match the engine):
@@ -71,11 +95,17 @@ Notes on behavior (so the docs match the engine):
   `--hash`/`setoption hash`.
 - `threads` is clamped to `1..=64` (`search::MAX_THREADS`); values below 1
   or unparseable values are rejected with an error/warning and leave the
-  previous setting untouched.
+  previous setting untouched. The persistent searcher means the TT survives
+  `position` (a match harness reuses it) but `new`/`usinewgame` clears it.
+- `position` replaces the session history with the moves it replayed; the
+  network stays attached across `new`, `position`, `load`, `go` and `eval`.
 - In `selfplay`/`match`/`sprt`, the keyword arguments (`movetime`,
-  `maxplies`, `threadsA`, `threadsB`, `open`, `seed`) are case-insensitive
-  and come **after** the positional arguments; a bad value warns and keeps
-  the previous/default value. `movetime` applies to **both** sides.
+  `movetimeA`, `movetimeB`, `maxplies`, `threadsA`, `threadsB`, `net`,
+  `netA`, `netB`, `open`, `seed`) are case-insensitive and come **after**
+  the positional arguments; a bad value warns and keeps the
+  previous/default value. `movetime` applies to **both** sides; the per-side
+  variants override it. `net` sets both sides, `netA`/`netB` one side each
+  (a load failure warns and falls back to hand-crafted).
 - `open K` plays `K` uniformly random legal moves before the engines take
   over (0 = default, the old deterministic initial position); `seed S`
   seeds the opening randomizer so a match is reproducible while its games
@@ -102,9 +132,10 @@ development, not for playing:
   clipped counts), PSQT term, dense output and the incremental-vs-refresh
   parity check (a mismatch there means an apply/undo bookkeeping bug).
   Without a network attached it explains how to attach one.
-- **`debug search [depth]`** runs one single-threaded search and prints
-  one line per completed deepening iteration — useful to watch aspiration
-  windows, time management and how the PV stabilizes.
+- **`debug search [depth]`** runs one search with the session's worker
+  count (`--threads` / `setoption threads`) and prints one line per
+  completed deepening iteration — useful to watch aspiration windows, time
+  management and how the PV stabilizes.
 - **`bench search [depth]`** is the regression bench: 4 fixed positions
   (`src/bench_data.rs` — start position + 3 seeded-walk midgames), depths
   `1..=D`, untimed, single-threaded. Node counts and the final
@@ -127,11 +158,14 @@ commands:
 
 Both commands accept keyword overrides **after** the positional arguments
 (case-insensitive; a bad value warns and keeps the previous value):
-`movetime MS` (per-move budget, applied to both sides), `maxplies N` (ply
-cap; games hitting it count as draws), `threadsA N` / `threadsB N` (Lazy-SMP
-workers per side, 1..=64), `open K` (random opening plies) and `seed S`
+`movetime MS` (per-move budget, applied to both sides), `movetimeA MS` /
+`movetimeB MS` (override it per side), `maxplies N` (ply cap; games hitting
+it count as draws), `threadsA N` / `threadsB N` (Lazy-SMP workers per side,
+1..=64), `net FILE` (both sides), `netA FILE` / `netB FILE` (one side each;
+`none` = hand-crafted), `open K` (random opening plies) and `seed S`
 (opening randomizer seed). That makes the SMP-vs-single-thread A/B test a
-one-liner:
+one-liner, and the same keywords measure NNUE against the hand-crafted
+evaluator:
 
 ```bash
 # Same depth (3) and same time budget (300 ms/move) for both sides:
@@ -140,6 +174,10 @@ one-liner:
 
 # With 8 seeded random opening plies (seed 42) so games diverge
 ./target/release/taikyokushogi-cli match 20 3 3 open 8 seed 42
+
+# NNUE (side A) vs the hand-crafted evaluator (side B), 200 ms/move
+./target/release/taikyokushogi-cli match 100 3 3 netA nets/experimental-v1.tkn.zst \
+    movetime 200 open 8 seed 42
 ```
 
 Because `threads` only changes how the same search is explored, Elo from
