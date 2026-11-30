@@ -158,10 +158,10 @@ impl GoParams {
                 // `go mate [N | in N | all]`: the keyword alone means mate.
                 "mate" => {
                     p.mate = true;
-                    if let Some(v) = tokens.get(i + 1) {
-                        if v.parse::<u64>().is_ok() {
-                            i += 1;
-                        }
+                    if let Some(v) = tokens.get(i + 1)
+                        && v.parse::<u64>().is_ok()
+                    {
+                        i += 1;
                     }
                 }
                 _ => {}

@@ -96,10 +96,10 @@ impl Ctx<'_> {
 
         // Reuse shallow leaf results: captures transpose constantly on 36×36.
         let q_hash = self.board.tt_key();
-        if qd > 0 {
-            if let Some(score) = probe_qtt(self, q_hash, alpha, beta) {
-                return score;
-            }
+        if qd > 0
+            && let Some(score) = probe_qtt(self, q_hash, alpha, beta)
+        {
+            return score;
         }
 
         // Stand pat

@@ -129,33 +129,35 @@ impl Ctx<'_> {
         in_check: bool,
     ) -> Option<i32> {
         // ── RAZORING (depth ≤ 2) ─────────────────────────────────
-        if self.cfg.razoring {
-            if let Some(margin) = params::razoring_margin(d) {
-                if !in_check && params::mate_gate_ok(alpha) && static_eval + margin <= alpha {
-                    return Some(alpha);
-                }
-            }
+        if self.cfg.razoring
+            && let Some(margin) = params::razoring_margin(d)
+            && !in_check
+            && params::mate_gate_ok(alpha)
+            && static_eval + margin <= alpha
+        {
+            return Some(alpha);
         }
         // ── REVERSE FUTILITY PRUNING (depth ≤ 3) ─────────────────
-        if self.cfg.reverse_futility {
-            if let Some(margin) = params::rfp_margin(d) {
-                if !in_check && params::mate_gate_ok(alpha) {
-                    if static_eval - margin >= beta {
-                        return Some(beta);
-                    }
-                    if static_eval + margin <= alpha {
-                        return Some(alpha);
-                    }
-                }
+        if self.cfg.reverse_futility
+            && let Some(margin) = params::rfp_margin(d)
+            && !in_check
+            && params::mate_gate_ok(alpha)
+        {
+            if static_eval - margin >= beta {
+                return Some(beta);
+            }
+            if static_eval + margin <= alpha {
+                return Some(alpha);
             }
         }
         // ── FUTILITY PRUNING (depth ≤ 2) ─────────────────────────
-        if self.cfg.futility {
-            if let Some(margin) = params::futility_margin(d) {
-                if !in_check && params::mate_gate_ok(alpha) && static_eval + margin <= alpha {
-                    return Some(alpha);
-                }
-            }
+        if self.cfg.futility
+            && let Some(margin) = params::futility_margin(d)
+            && !in_check
+            && params::mate_gate_ok(alpha)
+            && static_eval + margin <= alpha
+        {
+            return Some(alpha);
         }
         None
     }
@@ -193,10 +195,12 @@ impl Ctx<'_> {
         if !self.cfg.static_eval_prune {
             return None;
         }
-        if let Some(margin) = params::static_eval_prune_margin(d) {
-            if !in_check && params::mate_gate_ok(alpha) && static_eval + margin <= alpha {
-                return Some(alpha);
-            }
+        if let Some(margin) = params::static_eval_prune_margin(d)
+            && !in_check
+            && params::mate_gate_ok(alpha)
+            && static_eval + margin <= alpha
+        {
+            return Some(alpha);
         }
         None
     }

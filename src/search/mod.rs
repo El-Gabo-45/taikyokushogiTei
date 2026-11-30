@@ -163,10 +163,10 @@ fn report_iteration(
         best_move: result.best_move.map(|m| crate::Move { inner: m }),
         hashfull: state.hashfull,
     });
-    if let Some(shared) = publish {
-        if let Some(m) = result.best_move.as_ref() {
-            shared.publish(depth, result.score, ordering::m_pack(m));
-        }
+    if let Some(shared) = publish
+        && let Some(m) = result.best_move.as_ref()
+    {
+        shared.publish(depth, result.score, ordering::m_pack(m));
     }
 }
 

@@ -295,11 +295,11 @@ fn update_md(path: &str, payload: &str) {
 /// Create the parent directory of a path (e.g. `bench/` for
 /// `bench/elo.json`) so a fresh checkout can write the report directly.
 fn ensure_parent(path: &str) {
-    if let Some(dir) = std::path::Path::new(path).parent() {
-        if !dir.as_os_str().is_empty() {
-            std::fs::create_dir_all(dir)
-                .unwrap_or_else(|e| die(&format!("cannot create {}: {e}", dir.display())));
-        }
+    if let Some(dir) = std::path::Path::new(path).parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir)
+            .unwrap_or_else(|e| die(&format!("cannot create {}: {e}", dir.display())));
     }
 }
 

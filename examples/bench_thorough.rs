@@ -83,7 +83,7 @@ fn median(vals: &mut [f64]) -> f64 {
     }
     vals.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let mid = vals.len() / 2;
-    if vals.len() % 2 == 0 {
+    if vals.len().is_multiple_of(2) {
         f64::midpoint(vals[mid - 1], vals[mid])
     } else {
         vals[mid]

@@ -225,7 +225,7 @@ pub fn family_value(piece_type: u16) -> i32 {
     };
 
     // Blend the per-piece value and the family weight (50/50).
-    (base * promo_mult + weight * 50) / 2
+    i32::midpoint(base * promo_mult, weight * 50)
 }
 
 // ── Precomputed lookup tables ──────────────────────────────────
