@@ -21,18 +21,22 @@ Build and run from the repository root:
 ```bash
 make docker-config       # validate Compose without starting Docker containers
 make docker-build        # build the local image
-make docker-up           # build and start in the background
+make docker-update       # rebuild from this checkout and pull updated base images
+make docker-up           # refresh the image, then start in the background
 make docker-logs         # follow logs
 make docker-down
 ```
 
-The published image is `ghcr.io/el-gabo-45/taikyokushogitei`, tagged with the
-release (`vX.Y.Z`) and `latest`. To use it rather than build locally:
+The published image is `ghcr.io/el-gabo-45/taikyokushogitei`. Pushes to
+`main`/`master` update the `edge` tag; releases publish `vX.Y.Z` and `latest`.
+To use a published image rather than build locally:
 
 ```bash
 IMAGE_TAG=v3.4.2 docker compose pull
 IMAGE_TAG=v3.4.2 docker compose up -d --no-build
 ```
+
+For the most recent commit on `main`/`master`, use `IMAGE_TAG=edge` instead.
 
 `v3.4.2` is the current release tag; replace it with another published tag for
 which the container workflow has completed. The GHCR package

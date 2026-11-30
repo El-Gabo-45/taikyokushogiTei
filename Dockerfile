@@ -1,5 +1,5 @@
 # ── Stage 1: build everything (Rust server + Vite frontend) ──
-FROM rust:1.85-bookworm AS rust-build
+FROM rust:1.89-bookworm AS rust-build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

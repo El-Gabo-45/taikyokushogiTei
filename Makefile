@@ -185,6 +185,91 @@ python-setup:
 ci-local:
 	bash scripts/ci-check.sh
 
+# ── Fast Rust-only verification ─────────────────────────────────
+# Use on every save: fmt check, host clippy, aarch64 cross-clippy, MSRV check
+# and lib/integration/doc tests. The aarch64/MSRV steps are skipped with a
+# hint when the target/toolchain is not installed. `make ci-local` remains the
+# heavier full CI mirror (USI smoke, web, Python, Docker).
+#   make verify
+#   make fmt            # rewrite formatting
+#   make test           # lib + integration + doc only
+MSRV           ?= 1.89
+AARCH64_TARGET ?= aarch64-unknown-linux-gnu
+
+.PHONY: verify fmt fmt-check clippy clippy-aarch64 msrv test test-lib test-tests test-doc
+
+fmt:
+	cargo fmt --all
+
+fmt-check:
+	cargo fmt --all -- --check
+
+clippy:
+	cargo clippy --all-targets --features server -- -D warnings
+
+clippy-aarch64:
+	cargo clippy --target $(AARCH64_TARGET) --lib --no-default-features --features cpu -- -D warnings
+
+msrv:
+	cargo +$(MSRV) check --all-targets --features server
+
+test: test-lib test-tests test-doc
+
+test-lib:
+	cargo test --lib
+
+test-tests:
+	cargo test --tests
+
+test-doc:
+	cargo test --doc
+
+verify:
+	bash scripts/verify.sh
+
+# ── Benchmark statistics / A/B ──────────────────────────────────
+# Repeat a release example and report median/min/max per metric (a single run
+# can be 2x off on a busy machine), or A/B two binaries with the delta.
+#   make bench-stat                                  # microbench, 9 runs
+#   make bench-stat BENCH_RUNS=15 BENCH_CPU=2
+#   make bench-stat BENCH=nnue_speed BENCH_ARGS="nets/experimental-v1.tkn"
+#   make bench-stat BENCH=bench_nps BENCH_RUNS=5
+#   make bench-ab A=/tmp/before B=target/release/examples/microbench BENCH_CPU=2
+BENCH      ?= microbench
+BENCH_RUNS ?= 9
+BENCH_CPU  ?=
+BENCH_ARGS ?=
+
+.PHONY: bench-stat bench-ab
+
+bench-stat:
+	$(PY) scripts/bench_stat.py --example $(BENCH) --runs $(BENCH_RUNS) \
+		$(if $(BENCH_CPU),--cpu $(BENCH_CPU),) \
+		$(if $(BENCH_ARGS),-- $(BENCH_ARGS),)
+
+bench-ab:
+	@test -n "$(A)" -a -n "$(B)" || { \
+		echo "usage: make bench-ab A=<binary> B=<binary> [BENCH_RUNS=9] [BENCH_CPU=2] [BENCH_ARGS=...]" >&2; \
+		exit 2; \
+	}
+	$(PY) scripts/bench_stat.py --compare $(A) $(B) --runs $(BENCH_RUNS) \
+		$(if $(BENCH_CPU),--cpu $(BENCH_CPU),) \
+		$(if $(BENCH_ARGS),-- $(BENCH_ARGS),)
+
+# ── Protocol contract ───────────────────────────────────────────
+# Checks the `bestmove <mv> [mid <sq>] score <s> nodes <n> time <t>ms` line
+# that examples/version_race.rs parses.
+#   make contract
+.PHONY: build-cli contract
+
+build-cli:
+	cargo build --release --bin taikyokushogi-cli
+
+contract: build-cli
+	@printf 'position startpos\ngo depth 4\nquit\n' \
+		| ./target/release/taikyokushogi-cli \
+		| grep -E '^bestmove '
+
 # ── WebAssembly / GitHub Pages ──────────────────────────────────
 # Browser build excludes the native server, SQLite research tools and zstd.
 #   make wasm     -> web/wasm-pkg/
@@ -198,7 +283,7 @@ pages:
 	bash scripts/build-pages.sh
 
 # Container workflows (local build, run, and inspection).
-.PHONY: docker-config docker-build docker-up docker-down docker-logs
+.PHONY: docker-config docker-build docker-update docker-up docker-down docker-logs
 
 docker-config:
 	docker compose config
@@ -206,8 +291,11 @@ docker-config:
 docker-build:
 	docker compose build
 
-docker-up:
-	docker compose up --build -d
+docker-update:
+	docker compose build --pull
+
+docker-up: docker-update
+	docker compose up -d --no-build
 
 docker-down:
 	docker compose down
