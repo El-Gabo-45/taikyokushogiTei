@@ -11,6 +11,9 @@
       button, input { font: inherit; padding: 0.4rem 0.8rem; }
       pre { background: #f6f6f6; padding: 1rem; overflow: auto; white-space: pre-wrap; }
       .hint { color: #666; font-size: 0.9rem; }
+      .interface-preview { margin: 1.5rem 0 0; }
+      .interface-preview img { display: block; width: 100%; height: auto; border: 1px solid #ccc; }
+      .interface-preview figcaption { margin-top: 0.5rem; color: #666; font-size: 0.9rem; }
     </style>
   </head>
   <body>
@@ -28,6 +31,16 @@
       <button id="clear-net" disabled>Clear NNUE</button>
     </p>
     <pre id="out">Loading engine…</pre>
+    <figure class="interface-preview">
+      <img
+        src="./screenshots/full-view.png"
+        alt="Taikyoku Shogi in WebAssembly mode, showing the full 36 by 36 board and engine panels."
+        width="1890"
+        height="917"
+        loading="lazy"
+      />
+      <figcaption>Current browser interface running with the WebAssembly engine.</figcaption>
+    </figure>
 
     <script type="module">
       const out = document.getElementById('out');

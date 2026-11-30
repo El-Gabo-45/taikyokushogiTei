@@ -101,7 +101,10 @@ make pages
 ```
 
 `scripts/build-pages.sh` builds the wasm package, runs `npm run build`, then
-copies the wasm glue into `web/dist/wasm/`. A ready-to-use
+`scripts/build-pages.sh` builds the wasm package, runs `npm run build`, then
+copies the wasm glue into `web/dist/wasm/` and the current interface screenshot
+into `web/dist/screenshots/full-view.png`. The demo displays that screenshot.
+A ready-to-use
 `wasm-demo.html` is included in the static output: open `/wasm-demo.html`
 locally or on Pages to see perft and a search running client-side.
 
