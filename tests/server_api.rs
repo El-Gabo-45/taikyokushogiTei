@@ -225,6 +225,7 @@ async fn debug_endpoint_exposes_safe_runtime_diagnostics() {
     assert!(body["target_arch"].as_str().is_some());
     assert!(body["target_os"].as_str().is_some());
     assert!(body["simd_backend"].as_str().is_some());
+    assert!(body["compiled_features"].as_array().is_some());
     assert!(body["runtime_features"].as_array().is_some());
     assert!(
         body.get("environment").is_none(),

@@ -246,7 +246,7 @@ verify:
 #   make qa            -> full local QA, API/CLI checks and USI contract
 #   make debug-cli     -> runtime diagnostics with backtraces enabled
 
-.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps qa qa-fast qa-api qa-cli debug-cli
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-sse bench-avx bench-avx2 bench-avx512 bench-native qa qa-fast qa-api qa-cli debug-cli
 
 check:
 	$(MAKE) -s verify
@@ -323,6 +323,39 @@ bench-nnue:
 bench-nps:
 	bench-stat BENCH=bench_nps
 
+bench-api:
+	$(MAKE) bench-stat BENCH=server_bench BENCH_ARGS="$(API_BENCH_ITERS)"
+
+# Run the same benchmark matrix against each compiler CPU profile. The
+# benchmark prints the runtime-selected backend so a result is never confused
+# with a build flag (for example, an AVX-capable host still dispatches AVX in
+# an x86-64-v2/SSE build).
+API_BENCH_ITERS ?= 20
+BENCH_RUSTFLAGS ?=
+
+bench-sse:
+	$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=x86-64-v2"
+
+bench-avx:
+	$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=x86-64-v2 -C target-feature=+avx"
+
+bench-avx2:
+	@if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then \
+		$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=x86-64-v3"; \
+	else \
+		echo "SKIP: this CPU has no AVX2; use a matching host to run bench-avx2"; \
+	fi
+
+bench-avx512:
+	@if grep -qw avx512f /proc/cpuinfo 2>/dev/null; then \
+		$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=x86-64-v4"; \
+	else \
+		echo "SKIP: this CPU has no AVX-512F; use a matching host to run bench-avx512"; \
+	fi
+
+bench-native:
+	$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=native"
+
 # ── Benchmark statistics / A/B ──────────────────────────────────
 # Repeat a release example and report median/min/max per metric (a single run
 # can be 2x off on a busy machine), or A/B two binaries with the delta.
@@ -339,7 +372,7 @@ BENCH_ARGS ?=
 .PHONY: bench-stat bench-ab
 
 bench-stat:
-	$(PY) scripts/bench_stat.py --example $(BENCH) --runs $(BENCH_RUNS) \
+	RUSTFLAGS="$(RUSTFLAGS) $(BENCH_RUSTFLAGS)" $(PY) scripts/bench_stat.py --example $(BENCH) --runs $(BENCH_RUNS) \
 		$(if $(BENCH_CPU),--cpu $(BENCH_CPU),) \
 		$(if $(BENCH_ARGS),-- $(BENCH_ARGS),)
 

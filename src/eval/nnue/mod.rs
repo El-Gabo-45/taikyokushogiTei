@@ -148,6 +148,9 @@ pub fn simd_backend() -> &'static str {
         if crate::simd::avx() {
             return "avx";
         }
+        if crate::simd::sse41() {
+            return "sse4.1";
+        }
     }
     "scalar"
 }
@@ -322,9 +325,9 @@ impl Network {
     /// the final clamp; `total` is the evaluation from the side to move.
     ///
     /// On x86-64 the pass runs through the widest `#[target_feature]` build
-    /// the CPU supports (AVX-512, AVX2 or AVX1) so LLVM can vectorise it with
-    /// the wider registers; otherwise the portable scalar body is used. Every
-    /// variant does exactly the same integer arithmetic.
+    /// the CPU supports (AVX-512, AVX2, AVX1 or SSE4.1) so LLVM can vectorise
+    /// it with the widest available registers; otherwise the portable scalar
+    /// body is used. Every variant does exactly the same integer arithmetic.
     #[must_use]
     pub fn forward(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
         #[cfg(target_arch = "x86_64")]
@@ -342,6 +345,10 @@ impl Network {
             if crate::simd::avx() {
                 // SAFETY: `crate::simd::avx` verified the feature at runtime.
                 return unsafe { self.forward_avx(acc, stm, bucket) };
+            }
+            if crate::simd::sse41() {
+                // SAFETY: `crate::simd::sse41` verified the feature at runtime.
+                return unsafe { self.forward_sse41(acc, stm, bucket) };
             }
         }
         self.forward_scalar(acc, stm, bucket)
@@ -390,6 +397,15 @@ impl Network {
         forward_impl!(self, acc, stm, bucket)
     }
 
+    /// SSE4.1 build of [`forward`](Self::forward). This is the widest safe
+    /// integer path on x86 CPUs without AVX; it keeps the NNUE fallback from
+    /// dropping all the way to scalar code.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn forward_sse41(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
     /// Evaluation from the side to move, clamped to `±eval_limit`.
     #[inline]
     #[must_use]
@@ -408,6 +424,47 @@ macro_rules! feature_update_scalar {
             let row = &$net.ft[idx * L1..][..L1];
             for (a, &w) in $acc.acc[p as usize].iter_mut().zip(row) {
                 *a $scalar_op i32::from(w);
+            }
+            let prow = &$net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
+            for (a, &w) in $acc.psqt[p as usize].iter_mut().zip(prow) {
+                *a $scalar_op w;
+            }
+        }
+    }};
+}
+
+/// SSE4.1 feature-transformer updates: widen four `i16` weights at a time
+/// and update four `i32` accumulator lanes. Two halves cover eight lanes per
+/// iteration, matching the AVX2 path while using 128-bit registers.
+#[cfg(target_arch = "x86_64")]
+macro_rules! feature_update_sse41 {
+    ($acc:expr, $net:expr, $piece_type:expr, $color:expr, $sq:expr, $simd_op:path, $scalar_op:tt) => {{
+        use core::arch::x86_64::{
+            __m128i, _mm_cvtepi16_epi32, _mm_loadu_si128, _mm_srli_si128, _mm_storeu_si128,
+        };
+        for p in 0..2u8 {
+            let idx = $net.feature_index(p, $piece_type, $color, $sq);
+            let row = &$net.ft[idx * L1..][..L1];
+            let acc = &mut $acc.acc[p as usize];
+            let mut i = 0;
+            while i < L1 {
+                unsafe {
+                    let weights = _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>());
+                    let weights_hi = _mm_srli_si128(weights, 8);
+                    let a_lo = _mm_loadu_si128(acc.as_ptr().add(i).cast::<__m128i>());
+                    let a_hi = _mm_loadu_si128(acc.as_ptr().add(i + 4).cast::<__m128i>());
+                    let w_lo = _mm_cvtepi16_epi32(weights);
+                    let w_hi = _mm_cvtepi16_epi32(weights_hi);
+                    _mm_storeu_si128(
+                        acc.as_mut_ptr().add(i).cast::<__m128i>(),
+                        $simd_op(a_lo, w_lo),
+                    );
+                    _mm_storeu_si128(
+                        acc.as_mut_ptr().add(i + 4).cast::<__m128i>(),
+                        $simd_op(a_hi, w_hi),
+                    );
+                }
+                i += 8;
             }
             let prow = &$net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
             for (a, &w) in $acc.psqt[p as usize].iter_mut().zip(prow) {
@@ -507,6 +564,11 @@ impl Accumulator {
                 unsafe { self.add_avx(net, piece_type, color, sq) };
                 return;
             }
+            if crate::simd::sse41() {
+                // SAFETY: `crate::simd::sse41` verified the feature at runtime.
+                unsafe { self.add_sse41(net, piece_type, color, sq) };
+                return;
+            }
         }
         self.add_scalar(net, piece_type, color, sq);
     }
@@ -568,6 +630,22 @@ impl Accumulator {
         feature_update_scalar!(self, net, piece_type, color, sq, +=);
     }
 
+    /// SSE4.1 build of [`add`](Self::add).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn add_sse41(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_sse41!(
+            self,
+            net,
+            piece_type,
+            color,
+            sq,
+            core::arch::x86_64::_mm_add_epi32,
+            +=
+        );
+    }
+
     #[inline]
     pub fn sub(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         #[cfg(target_arch = "x86_64")]
@@ -585,6 +663,11 @@ impl Accumulator {
             if crate::simd::avx() {
                 // SAFETY: `crate::simd::avx` verified the feature at runtime.
                 unsafe { self.sub_avx(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::sse41() {
+                // SAFETY: `crate::simd::sse41` verified the feature at runtime.
+                unsafe { self.sub_sse41(net, piece_type, color, sq) };
                 return;
             }
         }
@@ -641,6 +724,22 @@ impl Accumulator {
     #[target_feature(enable = "avx")]
     unsafe fn sub_avx(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_scalar!(self, net, piece_type, color, sq, -=);
+    }
+
+    /// SSE4.1 build of [`sub`](Self::sub).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse4.1")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn sub_sse41(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_sse41!(
+            self,
+            net,
+            piece_type,
+            color,
+            sq,
+            core::arch::x86_64::_mm_sub_epi32,
+            -=
+        );
     }
 }
 

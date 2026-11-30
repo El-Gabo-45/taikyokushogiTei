@@ -219,8 +219,30 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
 /// Public runtime diagnostics for support bundles and the web debug panel.
 pub async fn get_debug() -> Json<DebugResponse> {
     let mut runtime_features = Vec::new();
+    let mut compiled_features = Vec::new();
     #[cfg(target_arch = "x86_64")]
     {
+        if cfg!(target_feature = "sse4.1") {
+            compiled_features.push("sse4.1");
+        }
+        if cfg!(target_feature = "sse4.2") {
+            compiled_features.push("sse4.2");
+        }
+        if cfg!(target_feature = "popcnt") {
+            compiled_features.push("popcnt");
+        }
+        if cfg!(target_feature = "avx") {
+            compiled_features.push("avx");
+        }
+        if cfg!(target_feature = "avx2") {
+            compiled_features.push("avx2");
+        }
+        if cfg!(target_feature = "avx512f") {
+            compiled_features.push("avx512f");
+        }
+        if std::is_x86_feature_detected!("sse4.1") {
+            runtime_features.push("sse4.1");
+        }
         if std::is_x86_feature_detected!("sse4.2") {
             runtime_features.push("sse4.2");
         }
@@ -248,6 +270,7 @@ pub async fn get_debug() -> Json<DebugResponse> {
         target_arch: std::env::consts::ARCH,
         target_os: std::env::consts::OS,
         simd_backend: crate::nnue::simd_backend(),
+        compiled_features,
         runtime_features,
         max_body_bytes: crate::server::MAX_BODY_BYTES,
         max_concurrent_searches: crate::server::MAX_CONCURRENT_SEARCHES,

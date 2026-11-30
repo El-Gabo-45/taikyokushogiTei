@@ -82,6 +82,15 @@ fn check_feature_updates(
 
 #[cfg(target_arch = "x86_64")]
 #[test]
+fn sse41_feature_updates_match_the_scalar_path() {
+    if !crate::simd::sse41() {
+        return;
+    }
+    check_feature_updates(Accumulator::add_sse41, Accumulator::sub_sse41);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
 fn avx_feature_updates_match_the_scalar_path() {
     if !crate::simd::avx() {
         return;
@@ -130,6 +139,15 @@ fn check_forward(fwd: unsafe fn(&Network, &Accumulator, u8, usize) -> (i32, i32,
             assert_eq!(scalar, simd, "bucket {bucket}, stm {stm}");
         }
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn sse41_forward_matches_the_scalar_path() {
+    if !crate::simd::sse41() {
+        return;
+    }
+    check_forward(Network::forward_sse41);
 }
 
 #[cfg(target_arch = "x86_64")]

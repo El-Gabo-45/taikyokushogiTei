@@ -26,6 +26,12 @@ pub(crate) fn avx() -> bool {
     std::is_x86_feature_detected!("avx")
 }
 
+/// SSE4.1 (128-bit integer widening/add/subtract used by the NNUE fallback).
+#[inline]
+pub(crate) fn sse41() -> bool {
+    std::is_x86_feature_detected!("sse4.1")
+}
+
 /// POPCNT scalar instruction.
 #[inline]
 pub(crate) fn popcnt() -> bool {

@@ -23,7 +23,7 @@
 )]
 
 use std::time::Instant;
-use taikyokushogi::Board;
+use taikyokushogi::{Board, nnue};
 
 /// Fastest of `runs` timings, in microseconds per call, after a warm-up.
 ///
@@ -47,6 +47,7 @@ fn bench<F: FnMut()>(runs: usize, iters: u32, mut f: F) -> f64 {
 }
 
 fn main() {
+    println!("simd backend: {}", nnue::simd_backend());
     let b0 = Board::initial();
     let moves = b0.legal_moves();
     println!("legal moves from start: {}", moves.len());

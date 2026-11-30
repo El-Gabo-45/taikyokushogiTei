@@ -41,6 +41,9 @@ The component rows include the recent SIMD and movegen work:
 
 * Runtime-dispatched AVX-512/AVX2/AVX NNUE and occupancy `and`/`and_new`,
   plus `vpopcntq`/POPCNT popcounts (details in [NNUE.md](NNUE.md)).
+* Runtime-dispatched SSE4.1 NNUE feature updates and occupancy intersections;
+  the SSE4.1 kernels are parity-tested against the scalar path and are selected
+  when AVX is unavailable.
 * A fused `and_new` that writes its result directly, and a cached King
   piece id, so `evaluate` no longer hashes `"K"` twice per node; the
   hand-crafted evaluation fell from ~0.10 µs to ~0.04 µs.
@@ -58,6 +61,11 @@ cargo run --release --example check_movecounts   # -> 512 legal moves
 ./target/release/taikyokushogi-cli perft 2       # -> 260917
 cargo run --release --example bench_fixed 1 2 3 4
 make bench-stat            # median/min/max of the chosen example (default microbench)
+make bench-api BENCH_RUNS=9 API_BENCH_ITERS=20  # in-process API + depth-1 search
+make bench-sse BENCH_RUNS=9                    # x86-64-v2/SSE build profile
+make bench-avx BENCH_RUNS=9                    # x86-64-v2 + AVX build profile
+make bench-avx2 BENCH_RUNS=9                   # skips safely without AVX2
+make bench-native BENCH_RUNS=9                 # host-tuned build profile
 make bench-ab A=/tmp/before B=/tmp/after   # A/B two binaries, per-metric delta
 make contract             # `bestmove <mv> [mid <sq>] score <s> nodes <n> time <t>ms` check
 cargo run --release --example bench_nps          # full component + NPS report
@@ -151,6 +159,7 @@ All examples run with `cargo run --release --example <name>`:
 | `perft`, `perft_breakdown` | Perft counts / perft(1) breakdown by piece type |
 | `oracle_walk` | Random-walk invariant oracle (apply/undo round-trip checks) |
 | `nnue_speed` | NNUE incremental `evaluate()` vs full refresh speed |
+| `server_bench` | In-process `/api/health`, `/api/debug` and `/api/search` latency |
 | `depth_quick`, `depth_time` | Midgame depth sweep with a 2 s budget / untimed depths 1–5 from the start position |
 
 Examples that take arguments: `bench_fixed <depths...>`, `perft [depth]`,
@@ -161,6 +170,9 @@ Examples that take arguments: `bench_fixed <depths...>`, `perft [depth]`,
 cargo run --release --example bench_fixed 4 5 6   # fixed-depth search at depths 4, 5, 6
 cargo run --release --example check_movecounts    # -> 512 legal moves
 cargo run --release --example bench_nps           # full benchmark report
+RUSTFLAGS='-C target-cpu=x86-64-v2' cargo run --release --example microbench
+RUSTFLAGS='-C target-cpu=x86-64-v2 -C target-feature=+avx' cargo run --release --example microbench
+RUSTFLAGS='-C target-cpu=x86-64-v2' cargo run --release --example server_bench -- 20
 ```
 
 See [../examples/README.md](../examples/README.md) for more details on

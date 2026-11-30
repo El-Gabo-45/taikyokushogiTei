@@ -191,6 +191,7 @@ pub struct DebugResponse {
     pub target_arch: &'static str,
     pub target_os: &'static str,
     pub simd_backend: &'static str,
+    pub compiled_features: Vec<&'static str>,
     pub runtime_features: Vec<&'static str>,
     pub max_body_bytes: usize,
     pub max_concurrent_searches: usize,
