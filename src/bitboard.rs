@@ -53,6 +53,12 @@ impl Bitboard1296 {
     /// Bitwise AND with another bitboard, store in self.
     pub fn and(&mut self, other: &Bitboard1296) {
         #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx512() {
+            // SAFETY: `crate::simd::avx512` checked the CPU at runtime.
+            unsafe { self.and_avx512(other) };
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
         if crate::simd::avx2() {
             // SAFETY: `crate::simd::avx2` checked the CPU at runtime.
             unsafe { self.and_avx2(other) };
@@ -66,6 +72,41 @@ impl Bitboard1296 {
         }
         for i in 0..U64_COUNT {
             self.words[i] &= other.words[i];
+        }
+    }
+
+    /// AVX-512 build of [`and`](Self::and): 2 × `__m512i` plus a five-word
+    /// tail.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX-512F.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_avx512(&mut self, other: &Bitboard1296) {
+        use core::arch::x86_64::{
+            __m512i, _mm512_and_si512, _mm512_loadu_si512, _mm512_storeu_si512,
+        };
+
+        let words = U64_COUNT - U64_COUNT % 8;
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 8 <= words <= U64_COUNT`; unaligned accesses are
+            // used because the type has no 64-byte alignment guarantee.
+            unsafe {
+                let a = _mm512_loadu_si512(self.words.as_ptr().add(i).cast::<__m512i>());
+                let b = _mm512_loadu_si512(other.words.as_ptr().add(i).cast::<__m512i>());
+                _mm512_storeu_si512(
+                    self.words.as_mut_ptr().add(i).cast::<__m512i>(),
+                    _mm512_and_si512(a, b),
+                );
+            }
+            i += 8;
+        }
+        while i < U64_COUNT {
+            self.words[i] &= other.words[i];
+            i += 1;
         }
     }
 
@@ -148,20 +189,190 @@ impl Bitboard1296 {
     }
 
     /// Return a new bitboard that is the AND of self and other.
+    ///
+    /// This writes straight into the result instead of copying `self` and
+    /// then AND-ing in place: the fused form touches each word once, which
+    /// matters because `king_safety` calls it twice per static evaluation.
     pub fn and_new(&self, other: &Bitboard1296) -> Bitboard1296 {
-        let mut result = *self;
-        result.and(other);
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx512() {
+            // SAFETY: `crate::simd::avx512` checked the CPU at runtime.
+            return unsafe { Self::and_new_avx512(self, other) };
+        }
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx2() {
+            // SAFETY: `crate::simd::avx2` checked the CPU at runtime.
+            return unsafe { Self::and_new_avx2(self, other) };
+        }
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx() {
+            // SAFETY: `crate::simd::avx` checked the CPU at runtime.
+            return unsafe { Self::and_new_avx(self, other) };
+        }
+        let mut result = Bitboard1296::new();
+        for i in 0..U64_COUNT {
+            result.words[i] = self.words[i] & other.words[i];
+        }
+        result
+    }
+
+    /// AVX-512 build of [`and_new`](Self::and_new).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX-512F.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_new_avx512(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        use core::arch::x86_64::{
+            __m512i, _mm512_and_si512, _mm512_loadu_si512, _mm512_storeu_si512,
+        };
+
+        let mut result = Bitboard1296::new();
+        let words = U64_COUNT - U64_COUNT % 8;
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 8 <= words <= U64_COUNT`; unaligned accesses are
+            // used because the type has no 64-byte alignment guarantee.
+            unsafe {
+                let va = _mm512_loadu_si512(a.words.as_ptr().add(i).cast::<__m512i>());
+                let vb = _mm512_loadu_si512(b.words.as_ptr().add(i).cast::<__m512i>());
+                _mm512_storeu_si512(
+                    result.words.as_mut_ptr().add(i).cast::<__m512i>(),
+                    _mm512_and_si512(va, vb),
+                );
+            }
+            i += 8;
+        }
+        while i < U64_COUNT {
+            result.words[i] = a.words[i] & b.words[i];
+            i += 1;
+        }
+        result
+    }
+
+    /// AVX2 build of [`and_new`](Self::and_new): reads both inputs once and
+    /// writes the result, with no intermediate copy of `self`.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_new_avx2(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        use core::arch::x86_64::{
+            __m256i, _mm256_and_si256, _mm256_loadu_si256, _mm256_storeu_si256,
+        };
+
+        let mut result = Bitboard1296::new();
+        let words = U64_COUNT - U64_COUNT % 4;
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 4 <= words <= U64_COUNT`; unaligned accesses are
+            // used because the type has no 32-byte alignment guarantee.
+            unsafe {
+                let va = _mm256_loadu_si256(a.words.as_ptr().add(i).cast::<__m256i>());
+                let vb = _mm256_loadu_si256(b.words.as_ptr().add(i).cast::<__m256i>());
+                _mm256_storeu_si256(
+                    result.words.as_mut_ptr().add(i).cast::<__m256i>(),
+                    _mm256_and_si256(va, vb),
+                );
+            }
+            i += 4;
+        }
+        while i < U64_COUNT {
+            result.words[i] = a.words[i] & b.words[i];
+            i += 1;
+        }
+        result
+    }
+
+    /// AVX1 build of [`and_new`](Self::and_new), using bitwise `vandps`.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_new_avx(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        use core::arch::x86_64::{_mm256_and_ps, _mm256_loadu_ps, _mm256_storeu_ps};
+
+        let mut result = Bitboard1296::new();
+        let words = U64_COUNT - U64_COUNT % 4;
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 4 <= words <= U64_COUNT`; the `f32` reinterpret is
+            // deliberate, as `vandps` is the AVX1 way to do a 256-bit AND.
+            unsafe {
+                let va = _mm256_loadu_ps(a.words.as_ptr().add(i).cast::<f32>());
+                let vb = _mm256_loadu_ps(b.words.as_ptr().add(i).cast::<f32>());
+                _mm256_storeu_ps(
+                    result.words.as_mut_ptr().add(i).cast::<f32>(),
+                    _mm256_and_ps(va, vb),
+                );
+            }
+            i += 4;
+        }
+        while i < U64_COUNT {
+            result.words[i] = a.words[i] & b.words[i];
+            i += 1;
+        }
         result
     }
 
     /// Count the number of set bits.
     pub fn count(&self) -> u32 {
         #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx512_vpopcntdq() {
+            // SAFETY: `crate::simd::avx512_vpopcntdq` checked the CPU at runtime.
+            return unsafe { self.count_avx512() };
+        }
+        #[cfg(target_arch = "x86_64")]
         if crate::simd::popcnt() {
             // SAFETY: `crate::simd::popcnt` checked the CPU at runtime.
             return unsafe { self.count_popcnt() };
         }
         self.words.iter().map(|&w| w.count_ones()).sum()
+    }
+
+    /// AVX-512 build of [`count`](Self::count) using `vpopcntq`: eight words
+    /// per instruction.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX-512F and VPOPCNTDQ.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx512vpopcntdq")]
+    #[allow(clippy::cast_ptr_alignment, clippy::cast_possible_truncation)]
+    unsafe fn count_avx512(&self) -> u32 {
+        use core::arch::x86_64::{
+            __m512i, _mm512_add_epi64, _mm512_loadu_si512, _mm512_popcnt_epi64,
+            _mm512_reduce_add_epi64, _mm512_setzero_si512,
+        };
+
+        let words = U64_COUNT - U64_COUNT % 8;
+        let mut total = _mm512_setzero_si512();
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 8 <= words <= U64_COUNT`, so the load stays inside
+            // the array; it is unaligned because the type has no alignment
+            // guarantee.
+            unsafe {
+                let v = _mm512_loadu_si512(self.words.as_ptr().add(i).cast::<__m512i>());
+                total = _mm512_add_epi64(total, _mm512_popcnt_epi64(v));
+            }
+            i += 8;
+        }
+        // Each lane counts at most 21 * 64 < 2^32, so the u64 sum fits in u32.
+        let mut sum = _mm512_reduce_add_epi64(total) as u32;
+        while i < U64_COUNT {
+            sum += self.words[i].count_ones();
+            i += 1;
+        }
+        sum
     }
 
     /// POPCNT build of [`count`](Self::count).
@@ -266,8 +477,10 @@ mod tests {
         let b = sample(2);
         let mut got = a;
         got.and(&b);
-        for ((g, &x), &y) in got.words.iter().zip(&a.words).zip(&b.words) {
-            assert_eq!(*g, x & y);
+        let got_new = a.and_new(&b);
+        for i in 0..super::U64_COUNT {
+            assert_eq!(got.words[i], a.words[i] & b.words[i]);
+            assert_eq!(got_new.words[i], a.words[i] & b.words[i]);
         }
         assert_eq!(a.count(), naive_count(&a));
         assert_eq!(Bitboard1296::new().count(), 0);
@@ -284,9 +497,11 @@ mod tests {
         let b = sample(4);
         let mut vector = a;
         // SAFETY: AVX2 was detected at runtime above.
+        let fresh = unsafe { Bitboard1296::and_new_avx2(&a, &b) };
         unsafe { vector.and_avx2(&b) };
         for i in 0..U64_COUNT {
             assert_eq!(vector.words[i], a.words[i] & b.words[i], "word {i}");
+            assert_eq!(fresh.words[i], a.words[i] & b.words[i], "word {i}");
         }
     }
 
@@ -301,10 +516,53 @@ mod tests {
         let b = sample(7);
         let mut vector = a;
         // SAFETY: AVX was detected at runtime above.
+        let fresh = unsafe { Bitboard1296::and_new_avx(&a, &b) };
         unsafe { vector.and_avx(&b) };
         for i in 0..U64_COUNT {
             assert_eq!(vector.words[i], a.words[i] & b.words[i], "word {i}");
+            assert_eq!(fresh.words[i], a.words[i] & b.words[i], "word {i}");
         }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx512_and_matches_the_scalar_path() {
+        use super::U64_COUNT;
+        if !crate::simd::avx512() {
+            return;
+        }
+        let a = sample(8);
+        let b = sample(9);
+        let mut vector = a;
+        // SAFETY: AVX-512F/BW were detected at runtime above.
+        let fresh = unsafe { Bitboard1296::and_new_avx512(&a, &b) };
+        unsafe { vector.and_avx512(&b) };
+        for i in 0..U64_COUNT {
+            assert_eq!(vector.words[i], a.words[i] & b.words[i], "word {i}");
+            assert_eq!(fresh.words[i], a.words[i] & b.words[i], "word {i}");
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx512_vpopcnt_count_matches_the_scalar_path() {
+        if !crate::simd::avx512_vpopcntdq() {
+            return;
+        }
+        for seed in 1..8 {
+            let bb = sample(seed);
+            // SAFETY: VPOPCNTDQ was detected at runtime above.
+            assert_eq!(
+                unsafe { bb.count_avx512() },
+                naive_count(&bb),
+                "seed {seed}"
+            );
+        }
+        assert_eq!(
+            // SAFETY: VPOPCNTDQ was detected at runtime above.
+            unsafe { Bitboard1296::new().count_avx512() },
+            0
+        );
     }
 
     #[cfg(target_arch = "x86_64")]

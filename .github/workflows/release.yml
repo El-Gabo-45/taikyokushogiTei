@@ -72,14 +72,27 @@ jobs:
             target: x86_64-unknown-linux-musl
             archive: tar.gz
             packages: 'musl-tools'
-          # Fully static + AVX2: same portability as the baseline musl
-          # archive, without giving up the wider ISA.
+          # Fully static variants of the microarchitecture levels above:
+          # same portability as the baseline musl archive, without giving
+          # up the wider ISA.
+          - os: ubuntu-latest
+            name: linux-x86_64-musl-v2
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+            packages: 'musl-tools'
+            rustflags: '-C target-cpu=x86-64-v2'
           - os: ubuntu-latest
             name: linux-x86_64-musl-v3
             target: x86_64-unknown-linux-musl
             archive: tar.gz
             packages: 'musl-tools'
             rustflags: '-C target-cpu=x86-64-v3'
+          - os: ubuntu-latest
+            name: linux-x86_64-musl-v4
+            target: x86_64-unknown-linux-musl
+            archive: tar.gz
+            packages: 'musl-tools'
+            rustflags: '-C target-cpu=x86-64-v4'
           - os: windows-latest
             name: windows-x86_64
             target: x86_64-pc-windows-msvc

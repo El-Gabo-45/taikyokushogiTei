@@ -86,13 +86,15 @@ for old CPUs. Extra tuned archives are published alongside them:
 | `-gnu-v2` | SSE4.2 + POPCNT (~2009+) | `-C target-cpu=x86-64-v2` |
 | `-gnu-v3` | AVX2 + FMA + BMI2 (Haswell / Excavator+) | `-C target-cpu=x86-64-v3` |
 | `-gnu-v4` | AVX-512 F/BW/CD/DQ/VL (Skylake-X+) | `-C target-cpu=x86-64-v4` |
-| `-musl-v3` | AVX2, fully static binary | `-C target-cpu=x86-64-v3` |
+| `-musl-v2` | SSE4.2 + POPCNT, fully static | `-C target-cpu=x86-64-v2` |
+| `-musl-v3` | AVX2 + FMA + BMI2, fully static | `-C target-cpu=x86-64-v3` |
+| `-musl-v4` | AVX-512 F/BW/CD/DQ/VL, fully static | `-C target-cpu=x86-64-v4` |
 
 Pick one only if your CPU supports that level; they are faster across the
 whole engine, not just NNUE. The baseline binaries still use runtime
-AVX-512/AVX2/AVX dispatch for NNUE and occupancy `and`, and POPCNT for
-bitboard popcounts, when the CPU has them (the `-gnu-avx` archive covers the
-AVX1 gap before AVX2). To build a tuned binary locally:
+AVX-512/AVX2/AVX dispatch for NNUE, occupancy `and`/`and_new`, and
+`vpopcntq`/POPCNT popcounts when the CPU has them (the `-gnu-avx` archive
+covers the AVX1 gap before AVX2). To build a tuned binary locally:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo build --release --features server

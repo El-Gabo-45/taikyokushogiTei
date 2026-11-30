@@ -31,3 +31,12 @@ pub(crate) fn avx() -> bool {
 pub(crate) fn popcnt() -> bool {
     std::is_x86_feature_detected!("popcnt")
 }
+
+/// AVX-512 vector popcount (`vpopcntq`, Ice Lake and later).
+///
+/// This is a separate extension from AVX-512F/BW, so it needs its own check;
+/// the bitboard `count` path falls back to scalar POPCNT when it is absent.
+#[inline]
+pub(crate) fn avx512_vpopcntdq() -> bool {
+    std::is_x86_feature_detected!("avx512vpopcntdq")
+}

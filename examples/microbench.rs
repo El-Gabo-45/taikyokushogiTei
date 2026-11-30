@@ -24,61 +24,63 @@
 
 use std::time::Instant;
 use taikyokushogi::Board;
+
+/// Fastest of `runs` timings, in microseconds per call, after a warm-up.
+///
+/// The warm-up matters: `evaluate` lazily builds the king-safety threat-zone
+/// table on first use, so timing the first call would fold ~1 ms of one-off
+/// setup into the per-call average.
+fn bench<F: FnMut()>(runs: usize, iters: u32, mut f: F) -> f64 {
+    for _ in 0..64 {
+        f();
+    }
+    let mut best = f64::INFINITY;
+    for _ in 0..runs {
+        let t = Instant::now();
+        for _ in 0..iters {
+            f();
+        }
+        let us = t.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+        best = best.min(us);
+    }
+    best
+}
+
 fn main() {
     let b0 = Board::initial();
     let moves = b0.legal_moves();
     println!("legal moves from start: {}", moves.len());
-    // legal_moves timing
-    let t = Instant::now();
-    let n = 50;
-    for _ in 0..n {
-        let _ = b0.legal_moves();
-    }
     println!(
-        "legal_moves: {:.1} us/call",
-        t.elapsed().as_micros() as f64 / f64::from(n)
+        "legal_moves: {:.2} us/call",
+        bench(5, 50, || {
+            let _ = b0.legal_moves();
+        })
     );
-    // evaluate timing
-    let t = Instant::now();
-    let n = 200;
-    for _ in 0..n {
-        let _ = b0.evaluate();
-    }
     println!(
-        "evaluate: {:.1} us/call",
-        t.elapsed().as_micros() as f64 / f64::from(n)
+        "evaluate: {:.3} us/call",
+        bench(5, 500, || {
+            let _ = b0.evaluate();
+        })
     );
-    // apply+undo timing
     let m = moves[0];
-    let t = Instant::now();
-    let n = 500;
     let mut b = Board::initial();
-    for _ in 0..n {
-        b.apply(&m);
-        b.undo();
-    }
     println!(
-        "apply+undo: {:.1} us/call",
-        t.elapsed().as_micros() as f64 / f64::from(n)
+        "apply+undo: {:.3} us/call",
+        bench(5, 500, || {
+            b.apply(&m);
+            b.undo();
+        })
     );
-    // material_score
-    let t = Instant::now();
-    let n = 200;
-    for _ in 0..n {
-        let _ = b0.material_score();
-    }
     println!(
-        "material_score: {:.1} us/call",
-        t.elapsed().as_micros() as f64 / f64::from(n)
+        "material_score: {:.3} us/call",
+        bench(5, 500, || {
+            let _ = b0.material_score();
+        })
     );
-    // clone
-    let t = Instant::now();
-    let n = 200;
-    for _ in 0..n {
-        let _ = b0.clone();
-    }
     println!(
-        "clone: {:.1} us/call",
-        t.elapsed().as_micros() as f64 / f64::from(n)
+        "clone: {:.3} us/call",
+        bench(5, 200, || {
+            let _ = b0.clone();
+        })
     );
 }
