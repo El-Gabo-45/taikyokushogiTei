@@ -34,6 +34,23 @@ jobs:
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
             packages: ''
+          # Same glibc target, rebuilt for newer x86-64 microarchitecture
+          # levels. The baseline `-gnu`/`-musl` archives remain the safe
+          # default for old CPUs; these only raise the compile target:
+          # v2 = SSE4.2 + POPCNT (~2009+), v3 = AVX2 + FMA + BMI2
+          # (Haswell / Excavator and later).
+          - os: ubuntu-latest
+            name: linux-x86_64-gnu-v2
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            packages: ''
+            rustflags: '-C target-cpu=x86-64-v2'
+          - os: ubuntu-latest
+            name: linux-x86_64-gnu-v3
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            packages: ''
+            rustflags: '-C target-cpu=x86-64-v3'
           # Fully static Linux binary: no glibc version requirements,
           # runs on any distro (and old ones).
           - os: ubuntu-latest
@@ -87,6 +104,10 @@ jobs:
           key: ${{ matrix.name }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build release binaries
+        # Empty for the baseline/macOS/Windows entries; the -v2/-v3 Linux
+        # entries raise the microarchitecture level for their whole archive.
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
         run: cargo build --release --bins --features server --target ${{ matrix.target }}
 
       # Rebuild the frontend instead of packaging the committed web/dist —

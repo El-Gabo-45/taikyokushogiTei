@@ -73,8 +73,23 @@ replace it with the next valid `X.Y.Z` version. The guarded flow checks the
 version and working tree, runs local CI, updates version files, commits and
 tags, pushes the branch, then publishes the tag after remote CI passes (when
 `gh` is available). Avoid pushing a tag manually when you want those release
-checks. The workflow builds packages for Linux x86_64 (glibc and a fully
-static musl build), Windows x86_64 (`.zip`) and macOS (Apple Silicon + Intel).
+checks. The workflow builds packages for Linux x86_64 (glibc, a fully static
+musl build, and two glibc builds tuned for newer CPUs), Windows x86_64
+(`.zip`) and macOS (Apple Silicon + Intel).
+
+On Linux x86_64 the baseline `-gnu`/`-musl` archives stay the portable default
+for old CPUs. Two extra glibc archives are compiled with
+`-C target-cpu=x86-64-v2` (`linux-x86_64-gnu-v2`: SSE4.2 + POPCNT, ~2009+) and
+`-C target-cpu=x86-64-v3` (`linux-x86_64-gnu-v3`: AVX2 + FMA + BMI2, Haswell /
+Excavator and later). Pick one only if your CPU supports that level; they are
+faster across the whole engine, not just NNUE. The baseline binaries still use
+runtime AVX2 dispatch for NNUE and POPCNT for bitboard popcounts when the CPU
+has them. To build a tuned binary locally:
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo build --release --features server
+```
+
 Each platform ships **three package
 variants**, all containing the six binaries (`taikyokushogi-server`,
 `taikyokushogi-cli`, `taikyokushogi-usi`, `nnue`, `debug-cli`, `selfplay`)
