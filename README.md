@@ -323,11 +323,15 @@ CI runs the Rust, web and Python checks in `.github/workflows/ci.yml`.
 Ruff. Local Pyright runs only when its training dependencies are installed.
 
 **Clippy** — `cargo clippy --all-targets --features server -- -D warnings` is
-a hard CI gate.
-Lint thresholds are customised in **`clippy.toml`** (cognitive complexity,
+a hard CI gate. Lint thresholds are customised in **`clippy.toml`** (cognitive complexity,
 max lines per file, max arguments, type complexity, boolean params/fields).
 See [docs/ARCHITECTURE.md#code-quality-gates](docs/ARCHITECTURE.md#code-quality-gates)
 for the full table.
+
+**Fast local gate** — `make check` (or `make verify`) runs the Rust-only subset
+you need during development: `fmt --check`, host clippy, aarch64 cross-clippy,
+MSRV check and the lib/integration/doc tests via **`scripts/verify.sh`**; the
+aarch64 and MSRV steps skip with a hint when those toolchains are missing.
 
 **Mutation testing (optional, manual)** — if `cargo-mutants` is installed,
 `cargo mutants` generates small syntactic mutations and runs tests against

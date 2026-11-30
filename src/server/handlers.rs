@@ -1191,7 +1191,7 @@ pub async fn sse_state(
     };
     let initial_json = serde_json::to_string(&initial).unwrap_or_default();
 
-    let stream = async_stream_impl(rx, initial_json);
+    let stream = async_stream_impl(rx, &initial_json);
 
     (
         [
@@ -1199,14 +1199,8 @@ pub async fn sse_state(
                 axum::http::header::CONTENT_TYPE,
                 "text/event-stream; charset=utf-8",
             ),
-            (
-                axum::http::header::CACHE_CONTROL,
-                "no-cache",
-            ),
-            (
-                axum::http::header::CONNECTION,
-                "keep-alive",
-            ),
+            (axum::http::header::CACHE_CONTROL, "no-cache"),
+            (axum::http::header::CONNECTION, "keep-alive"),
         ],
         axum::body::Body::from_stream(stream),
     )
@@ -1226,7 +1220,11 @@ impl SseStream {
         rx: tokio::sync::broadcast::Receiver<crate::server::types::SseEvent>,
         first: String,
     ) -> Self {
-        Self { rx, first: Some(first), done: false }
+        Self {
+            rx,
+            first: Some(first),
+            done: false,
+        }
     }
 }
 
@@ -1255,9 +1253,7 @@ impl futures_core::stream::Stream for SseStream {
         match this.rx.try_recv() {
             Ok(event) => {
                 let payload = serde_json::to_string(&event).unwrap_or_default();
-                std::task::Poll::Ready(Some(Ok(bytes::Bytes::from(
-                    format!("data: {payload}\n\n"),
-                ))))
+                std::task::Poll::Ready(Some(Ok(bytes::Bytes::from(format!("data: {payload}\n\n")))))
             }
             Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
                 cx.waker().wake_by_ref();
@@ -1278,7 +1274,7 @@ impl futures_core::stream::Stream for SseStream {
 
 fn async_stream_impl(
     rx: tokio::sync::broadcast::Receiver<crate::server::types::SseEvent>,
-    initial_json: String,
+    initial_json: &str,
 ) -> SseStream {
     SseStream::new(rx, format!("data: {initial_json}\n\n"))
 }

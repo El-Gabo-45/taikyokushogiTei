@@ -41,6 +41,10 @@ in the parent module's `mod.rs`.
 
 Before submitting a PR
 
+- Run `make check` (fast Rust gate: `cargo fmt --check`, host clippy, aarch64
+  cross-clippy, MSRV check and the lib/integration/doc tests — see
+  `scripts/verify.sh`). It is the interactive-loop replacement for typing all
+  of those commands by hand; `make ci-local` is the heavier full CI mirror.
 - Run `cargo build --release` and `cargo test` (the whole suite must stay
   green: unit + `src/correctness_tests.rs` + doc-tests).
 - Run `cargo build --all-targets` and keep it warning-free.
@@ -48,6 +52,16 @@ Before submitting a PR
   (README.md, docs/ARCHITECTURE.md, docs/MODULE_GUIDE.md,
   examples/README.md, training/README.md and the CLI `--help` / `help`
   texts must stay in sync with what the engine actually does).
+
+Performance work — use the automation instead of hand-typed timing loops:
+
+- `make bench-stat` / `make bench-micro` / `make bench-nnue` / `make bench-nps`:
+  repeat a release example and report median/min/max per metric
+  (`scripts/bench_stat.py`; `--cpu N` pins with `taskset`).
+- `make bench-ab A=<bin> B=<bin>`: A/B two binaries, print the per-metric delta
+  (%).
+- `make contract`: run the `bestmove <mv> [mid <sq>] score <s> nodes <n>
+  time <t>ms` protocol line.
 
 Commit & PR checklist
 

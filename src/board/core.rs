@@ -53,12 +53,12 @@ pub struct Board {
     history: Vec<UndoInfo>,
     /// Stack of Zobrist position hashes (one per applied position), for
     /// three-fold repetition detection and O(1) undo. The hash recorded
-    /// after each apply_move includes the side-to-move bit, so positions
+    /// after each `apply_move` includes the side-to-move bit, so positions
     /// with a different side to move never collide.
     pub repetition_history: Vec<u64>,
     /// How many times each position hash has occurred in the current game.
-    /// Used by repetition_count() and repetition_reached(). Kept in sync
-    /// with repetition_history by apply_move() and undo_move().
+    /// Used by `repetition_count()` and `repetition_reached()`. Kept in sync
+    /// with `repetition_history` by `apply_move()` and `undo_move()`.
     pub repetition_counts: HashMap<u64, u32>,
     /// Optional NNUE network plus its incrementally-maintained accumulator
     /// (`Board::set_network`). `None` on the hand-crafted-eval path, which

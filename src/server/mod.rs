@@ -954,7 +954,13 @@ async fn sessions_middleware(
         || !path.starts_with("/api/")
         || matches!(
             path,
-            "/api/health" | "/api/ready" | "/api/gpu" | "/api/logs" | "/api/config" | "/api/repetition" | "/api/sse/state"
+            "/api/health"
+                | "/api/ready"
+                | "/api/gpu"
+                | "/api/logs"
+                | "/api/config"
+                | "/api/repetition"
+                | "/api/sse/state"
         )
     {
         return next.run(req).await;

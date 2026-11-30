@@ -53,9 +53,13 @@ The component rows include the recent SIMD and movegen work:
 Reproduce with:
 
 ```bash
+make check                 # fast Rust gate (fmt, clippy x2, MSRV, tests)
 cargo run --release --example check_movecounts   # -> 512 legal moves
 ./target/release/taikyokushogi-cli perft 2       # -> 260917
 cargo run --release --example bench_fixed 1 2 3 4
+make bench-stat            # median/min/max of the chosen example (default microbench)
+make bench-ab A=/tmp/before B=/tmp/after   # A/B two binaries, per-metric delta
+make contract             # `bestmove <mv> [mid <sq>] score <s> nodes <n> time <t>ms` check
 cargo run --release --example bench_nps          # full component + NPS report
 ```
 

@@ -227,6 +227,40 @@ test-doc:
 verify:
 	bash scripts/verify.sh
 
+# ── Development-loop convenience shortcuts ─────────────────────
+# Everything the engine workflow needs frequently, as one-liners:
+#   make check        -> fast Rust gate (fmt, clippy x2, MSRV, tests)  [same as verify]
+#   make lint         -> clippy -D warnings (host)
+#   make build        -> release build of the engine binaries
+#   make bench        -> median/min/max stats of the benchmark tool (default microbench)
+#   make bench-micro  -> stats for `microbench`
+#   make bench-nnue   -> stats for the NNUE incremental eval (`nnue_speed`)
+#   make bench-nps    -> stats for the full report (`bench_nps`)
+#   make bench-ab     -> A/B two binaries, prints the per-metric delta
+
+.PHONY: check lint build bench bench-micro bench-nnue bench-nps
+
+check:
+	$(MAKE) -s verify
+
+lint:
+	$(MAKE) -s clippy
+
+build:
+	cargo build --release
+
+bench:
+	bench-stat
+
+bench-micro:
+	bench-stat BENCH=microbench
+
+bench-nnue:
+	bench-stat BENCH=nnue_speed
+
+bench-nps:
+	bench-stat BENCH=bench_nps
+
 # ── Benchmark statistics / A/B ──────────────────────────────────
 # Repeat a release example and report median/min/max per metric (a single run
 # can be 2x off on a busy machine), or A/B two binaries with the delta.
