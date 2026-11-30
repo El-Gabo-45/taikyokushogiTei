@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One-command release: CI gates -> version bump -> commit -> tag -> push.
 #
-#   bash scripts/release.sh 1.3.0                          # commit msg: "Release 1.3.0"
-#   bash scripts/release.sh 1.3.0 "Release 1.3.0: fixed X" # custom commit message
-#   bash scripts/release.sh 1.3.0 [MSG] --dry-run          # plan only, changes nothing
-#   bash scripts/release.sh 1.3.0 [MSG] --no-push          # stop right before pushing
-#   bash scripts/release.sh 1.3.0 [MSG] --no-wait-ci       # publish without waiting for remote CI
-#   make release VERSION=1.3.0 [MSG="..."]                 # same thing, via make
+#   bash scripts/release.sh 3.4.2                          # example after version 3.4.1
+#   bash scripts/release.sh 3.4.2 "Release 3.4.2: fixed X" # custom commit message
+#   bash scripts/release.sh 3.4.2 [MSG] --dry-run          # plan only, changes nothing
+#   bash scripts/release.sh 3.4.2 [MSG] --no-push          # stop right before pushing
+#   bash scripts/release.sh 3.4.2 [MSG] --no-wait-ci       # publish without waiting for remote CI
+#   make release VERSION=3.4.2 [MSG="..."]                 # same thing, via make
 #
 # What it does, in order — it aborts at the first problem, BEFORE touching
 # anything, so a failed release never leaves a half-bumped tree:
@@ -113,7 +113,7 @@ echo "    $CUR -> $VERSION on $BRANCH, tree clean, tag $TAG free"
 if [ "$DRY_RUN" -eq 1 ]; then
     step "--dry-run: plan (nothing has been changed)"
     cat <<PLAN
-  1. bash scripts/ci-check.sh          # fmt, clippy -D warnings, check, USI smoke, tests, web, ruff+pyright
+    1. bash scripts/ci-check.sh            # Rust/web checks, Ruff; Pyright when its deps are installed
   2. Cargo.toml:            version $CUR -> $VERSION  (source of truth)
      cargo update -w:       Cargo.lock refreshed and verified to say $VERSION (hard-fails otherwise)
      web/package.json:      version forced to $VERSION from Cargo.toml

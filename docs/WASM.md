@@ -105,8 +105,8 @@ copies the wasm glue into `web/dist/wasm/`. A ready-to-use
 `wasm-demo.html` is included in the static output: open `/wasm-demo.html`
 locally or on Pages to see perft and a search running client-side.
 
-The workflow `.github/workflows/wasm-pages.yml` does the same on every version
-tag and on manual dispatch, then deploys `web/dist` with the official
+The workflow `.github/workflows/wasm-pages.yml` does the same on every push to
+`main` and on manual dispatch, then deploys `web/dist` with the official
 `actions/deploy-pages` action. Enable Pages in the repository settings with
 **Source = GitHub Actions**. Once the UI imports `./wasm/taikyokushogi.js`, the
 engine will run client-side with no API server.

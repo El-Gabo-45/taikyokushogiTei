@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phone access in one command: build, serve on 0.0.0.0, print a scannable QR
 # code and the plain URL. No IP typing. Optional HTTPS tunnel via cloudflared,
-# ngrok or localtunnel when available.
+# ngrok when available (cloudflared can be downloaded as a fallback).
 #
 #   ./scripts/phone.sh            # LAN URL + QR (auto: tunnel if tool exists)
 #   ./scripts/phone.sh lan        # force LAN

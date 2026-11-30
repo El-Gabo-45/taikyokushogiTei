@@ -11,7 +11,8 @@
 #   5. USI protocol smoke test     -> 'test' job
 #   6. lib/doc/smoke/server_api    -> 'test' job
 #   7. web (vitest/build/lint)     -> 'web-build' job (skipped without node_modules)
-#   8. ruff + pyright              -> 'python-lint' job (skipped if not installed)
+#   8. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
+#                                     Pyright also needs training dependencies)
 #
 # Deliberately NOT run locally (delegated to CI, which has its own caches):
 #   - 'msrv' (needs a second Rust toolchain installed)

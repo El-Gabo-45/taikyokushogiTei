@@ -129,6 +129,9 @@ All external access goes through the public facade in `lib.rs`.
   (`wtime`/`btime`/`winc`/`byoyomi`/`movetime`), `stop`/`ponder` support
   and the `Threads`/`Hash`/`DepthLimit`/`NetworkFile` options. Public module
   (`taikyokushogi::usi`).
+- `src/atsi.rs` + `src/atsi_main.rs` → bin `taikyokushogi-atsi`: ATSI v0
+  adapter for `taikyoku-shogi.github.io/play`; public module
+  (`taikyokushogi::atsi`).
 - `src/debugging/` — `eval_debug/` and `search_debug/` sub-modules:
   Stockfish-style introspection utilities for engine development
   (eval breakdown, per-iteration deepening trace). Public module
@@ -142,8 +145,9 @@ All external access goes through the public facade in `lib.rs`.
 
 Tests: `src/correctness_tests.rs` plus per-module unit tests, doc-tests and
 the integration suites in `tests/`: `smoke.rs` (engine) and `server_api.rs`
-(full HTTP router in-process, `cargo test --features server --test
-server_api`) — all run with plain `cargo test`.
+(full HTTP router in-process). The default feature set includes `server`, so
+plain `cargo test` runs both integration suites; use `--features server` when
+building with `--no-default-features`.
 
 ## Code quality gates
 
@@ -165,9 +169,12 @@ customised in **`clippy.toml`** at the repository root:
 These are stricter than clippy's defaults and are part of the code-review
 bar: a PR that introduces a new clippy warning will not be merged.
 
-### Mutation testing (`cargo_mutants` / `mutants.out`)
+### Optional mutation testing (`cargo-mutants` / `mutants.out`)
 
-The engine is covered by mutation testing with [`cargo_mutants`](https://github.com/rust-secure-code/cargo-mutants).
+Mutation testing is an optional manual check, not a CI gate. With
+[`cargo-mutants`](https://github.com/rust-secure-code/cargo-mutants) installed,
+run `cargo mutants` to generate small syntactic mutations across the source and
+run the test suite against each one.
 Each run:
 
 1. Generates mutants (small syntactic changes: `==` → `!=`, `+` → `-`, etc.)
@@ -194,9 +201,8 @@ previous run):
 | `log/` | Per-mutant execution logs |
 
 An empty `missed.txt` means every generated mutant was caught by the test
-suite. The goal is to keep `missed.txt` empty by adding tests for any code
-that survives mutation. The `mutants.out/` directory is **not committed** to
-git (it's a local build artifact).
+suite. Review surviving mutants as possible test gaps. The `mutants.out/`
+directory is **not committed** to git (it's a local build artifact).
 
 Typical NNUE workflow (details and quality gates in `docs/NNUE.md`):
 
@@ -218,7 +224,8 @@ Integration notes:
   workers share one lock-free TT and results with `threads > 1` are not
   bit-reproducible.
 - Main binaries: `taikyokushogi-server`, `taikyokushogi-cli`,
-  `taikyokushogi-usi`, `debug-cli` and `selfplay`.
+  `taikyokushogi-usi`, `taikyokushogi-atsi`, `nnue`, `debug-cli` and
+  `selfplay`.
 
 ## Repository layout
 

@@ -21,7 +21,7 @@ Developed with AI assistance in some parts of the code and documentation.
 | Use the CLI | [docs/CLI.md](docs/CLI.md) |
 | Load it into a shogi GUI (USI) | [docs/USI.md](docs/USI.md) |
 | Play on taikyoku-shogi.github.io (ATSI v0) | [docs/ATSI.md](docs/ATSI.md) |
-| Benchmark it / measure strength | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · current Elo: [docs/STRENGTH.md](docs/STRENGTH.md) |
+| Benchmark it / measure strength | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · latest recorded Elo report: [docs/STRENGTH.md](docs/STRENGTH.md) |
 | Debug evals, NNUE and search | [docs/CLI.md](docs/CLI.md#debugging) · [docs/NNUE.md](docs/NNUE.md) |
 | Use it as a Rust crate | [docs/LIBRARY.md](docs/LIBRARY.md) |
 | Compile the engine to WebAssembly / GitHub Pages | [docs/WASM.md](docs/WASM.md) |
@@ -40,19 +40,28 @@ Developed with AI assistance in some parts of the code and documentation.
   Install Rust via [rustup](https://rustup.rs/) if you don't have it.
 - **Node.js + npm** only if you want to rebuild the `web/` frontend
   (TypeScript + Vite; a prebuilt `dist/` is committed).
-- **Python 3.11+** only for the NNUE training pipeline in `training/` (see
-  [training/README.md](training/README.md)).
+- **Python 3.11+** for the optional NNUE training pipeline in `training/` and
+  local Python linting. `make python-setup` installs Ruff into an ignored
+  `.venv/`; Python is not needed to build the Rust engine.
 
 ### Prebuilt binaries
 
-Every tagged version (`v*` tag, e.g. `git tag v1.0.0 && git push origin
-v1.0.0`) is built automatically by `.github/workflows/release.yml` on
-native runners and published on the repository's GitHub Releases page:
-Linux x86_64 (glibc and a fully static musl build), Windows x86_64 (`.zip`)
-and macOS (Apple Silicon + Intel). Each platform ships **three package
+A pushed `v*` tag is built automatically by `.github/workflows/release.yml` on
+native runners and published on the repository's GitHub Releases page. Use
+`make release VERSION=3.4.2` as the example for the current `3.4.1` release;
+replace it with the next valid `X.Y.Z` version. The guarded flow checks the
+version and working tree, runs local CI, updates version files, commits and
+tags, pushes the branch, then publishes the tag after remote CI passes (when
+`gh` is available). Avoid pushing a tag manually when you want those release
+checks. The workflow builds packages for Linux x86_64 (glibc and a fully
+static musl build), Windows x86_64 (`.zip`) and macOS (Apple Silicon + Intel).
+Each platform ships **three package
 variants**, all containing the six binaries (`taikyokushogi-server`,
 `taikyokushogi-cli`, `taikyokushogi-usi`, `nnue`, `debug-cli`, `selfplay`)
 plus `docs/`, `PIECES.md` and the license files:
+
+The ATSI adapter (`taikyokushogi-atsi`) is available when built from source;
+it is not currently included in the release archives.
 
 | Variant | Web frontend | Server game state |
 | --- | --- | --- |
@@ -261,18 +270,21 @@ with the `test` profile.
 
 ## Code quality gates
 
-The project enforces two hard quality gates in CI (`scripts/ci-check.sh`):
+CI runs the Rust, web and Python checks in `.github/workflows/ci.yml`.
+`make ci-local` runs the local mirror; run `make python-setup` first to enable
+Ruff. Local Pyright runs only when its training dependencies are installed.
 
-**Clippy** — `cargo clippy --all-targets --features server -- -D warnings`.
+**Clippy** — `cargo clippy --all-targets --features server -- -D warnings` is
+a hard CI gate.
 Lint thresholds are customised in **`clippy.toml`** (cognitive complexity,
 max lines per file, max arguments, type complexity, boolean params/fields).
 See [docs/ARCHITECTURE.md#code-quality-gates](docs/ARCHITECTURE.md#code-quality-gates)
 for the full table.
 
-**Mutation testing** — `cargo_mutants` generates small syntactic mutations
-across the source and runs the test suite against each one. Results are
-written to `mutants.out/` (`missed.txt` lists mutants that survived — i.e.
-untested code paths). The goal is to keep `missed.txt` empty.
+**Mutation testing (optional, manual)** — if `cargo-mutants` is installed,
+`cargo mutants` generates small syntactic mutations and runs tests against
+them. This is not a CI gate. Results go to the ignored `mutants.out/` directory;
+`missed.txt` lists surviving mutants that may point to test gaps.
 
 Full repository tree: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** ·
 module-by-module developer's guide:
@@ -280,8 +292,16 @@ module-by-module developer's guide:
 
 ## Cargo Features
 
-- `cpu` (default) — the pure-CPU build (no alternative backend is compiled
-  in today; the flag is a namespace for future ones).
+- Default features are `cpu`, `server`, `research-db` and `net-zstd`.
+- `cpu` — the pure-CPU build (no alternative backend is compiled in today;
+  the flag is a namespace for future ones).
+- `server` — Axum HTTP server and web GUI, enabled by default so plain
+  `cargo run` starts the server.
+- `research-db` — SQLite-backed self-play/research tools, enabled by default;
+  the `selfplay` binary requires it.
+- `net-zstd` — support for compressed `.tkn.zst` networks, enabled by default.
+- `wasm` — WebAssembly bindings for `wasm32-unknown-unknown`; build without
+  native defaults, as `scripts/build-wasm.sh` does.
 - `gpu-detect` — builds `src/gpu.rs`, which enumerates **all** graphics
   adapters through `wgpu`/WebGPU: Vulkan (AMD/Intel/NVIDIA), Metal, DirectX 12
   and OpenGL — not just CUDA/ROCm devices. Exposed through `/api/gpu`, the

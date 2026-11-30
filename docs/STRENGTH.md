@@ -1,6 +1,6 @@
-# Current strength (Elo ladder)
+# Recorded strength (Elo ladder)
 
-The engine has no external rating pool to anchor to, so "current Elo" is
+The engine has no external rating pool to anchor to, so its reported Elo is
 measured with a **self-referential depth ladder** — the same idea
 Stockfish uses to sanity-check search changes, minus the fish test pool:
 
@@ -11,14 +11,20 @@ Stockfish uses to sanity-check search changes, minus the fish test pool:
 - The ratings accumulate into one scale **anchored at depth 1 = 0**.
 
 The ladder is fully reproducible: the same invocation replays the same
-games (seeded openings, single-threaded search). The default depth the
-CLI plays is 3, so "current default strength ≈ the depth-3 cumulative
-number below".
+games (seeded openings, single-threaded search). The CLI's default depth is 3;
+the depth-3 value below is the latest recorded estimate, not necessarily a
+measurement of the current checkout.
 
 **Machine:** Intel Xeon E3-1230 V2 (4c/8t), 16 GB RAM, Linux, release
 build, single-threaded search. These numbers are self-referential — they
 describe how much stronger one depth is than another *under these exact
 conditions*; they are not comparable to external rating lists.
+
+The report below is historical: it was measured with engine version `1.0.2`
+on 2026-11-14. It does not characterize the current engine; `3.4.1` was the
+source version when this note was added. Refresh it with `make strength`
+before using it as an estimate of the current checkout; the full default run
+is intentionally more expensive than a smoke test.
 
 <!-- elo-report:begin -->
 Ladder measured 2026-11-14 (1.0.2) — 40 games per rung, movetime 300 ms, 8 opening plies, 1 thread(s), ply cap 250. Evaluator: hand-crafted. Depth 1 is the 0-Elo anchor.

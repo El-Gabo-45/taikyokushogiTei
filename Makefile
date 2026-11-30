@@ -199,7 +199,7 @@ pages:
 
 # Open the GUI from a phone: prints a QR code + URL, no IP typing.
 #   make phone          -> LAN URL (works on the same Wi-Fi)
-#   make phone-tunnel   -> public HTTPS URL (cloudflared/ngrok/localtunnel)
+#   make phone-tunnel   -> public HTTPS URL (cloudflared or ngrok)
 .PHONY: phone phone-tunnel
 phone:
 	bash scripts/phone.sh lan
@@ -211,9 +211,9 @@ phone-tunnel:
 # lockstep) -> commit -> annotated tag vX.Y.Z -> push. The tag push is what
 # publishes the GitHub Release (release.yml). Aborts at the first failed
 # guard, before touching anything; safe to re-run after a failed push.
-#   make release VERSION=1.3.0
-#   make release VERSION=1.3.0 MSG="Release 1.3.0: movegen + clippy fixes"
-#   Preview without changes:  bash scripts/release.sh 1.3.0 --dry-run
+#   make release VERSION=3.4.2                 # example after version 3.4.1
+#   make release VERSION=3.4.2 MSG="Release 3.4.2: movegen + clippy fixes"
+#   Preview without changes:  bash scripts/release.sh 3.4.2 --dry-run
 VERSION ?=
 MSG     ?=
 
@@ -221,6 +221,6 @@ MSG     ?=
 
 release:
 ifeq ($(VERSION),)
-	$(error usage: make release VERSION=1.3.0 [MSG="..."])
+	$(error usage: make release VERSION=X.Y.Z [MSG="..."])
 endif
 	bash scripts/release.sh $(VERSION) $(if $(MSG),"$(MSG)",)

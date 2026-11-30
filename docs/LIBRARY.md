@@ -4,7 +4,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-taikyokushogi = "1.4"
+taikyokushogi = "3.4"
 ```
 
 ```rust
@@ -71,7 +71,7 @@ The crate's public facade lives in `src/lib.rs` and re-exports these types:
 | `NnueError` | Errors from `Network::load` |
 | `eval_only(&board)` | Static evaluation, bypassing the `Board` method |
 
-Constants: `BOARD_SIZE` (36), `NUM_SQUARES` (1296), `VERSION` (crate version, e.g. `"1.4.6"`), `MATE_SCORE`.
+Constants: `BOARD_SIZE` (36), `NUM_SQUARES` (1296), `VERSION` (the package version from `Cargo.toml`), `MATE_SCORE`.
 
 Functions: `piece_info(abbrev)`, `piece_info_by_id(id)`, `all_pieces()`, `num_piece_types()`, `is_royal_piece_type(id)`, `set_hash_mb(mb)`, `hash_mb()`.
 
@@ -91,9 +91,12 @@ Functions: `piece_info(abbrev)`, `piece_info_by_id(id)`, `all_pieces()`, `num_pi
 The crate's internal code is split into module trees by concern. The public
 API in `lib.rs` exposes `Board`, `Move`, `Square`, `Piece`, `Color`,
 `GameResult`, `PieceInfo`, `SearchResult` and `Network`; the
-protocol/service modules `search`, `elo`, `selfplay`, `usi`, `server`,
+protocol/service modules `search`, `elo`, `selfplay`, `usi`, `atsi`, `server`,
 `debugging` and `research` are also `pub` (the binaries and external tooling
-drive them directly). Everything else is crate-internal.
+drive them directly). The optional `gpu`, `gpu_train` and `wasm` modules are
+also public only when their corresponding Cargo features are enabled. The
+`selfplay` and `server` modules are feature-gated as well. Everything else is
+crate-internal.
 
 | Directory | Responsibility |
 | ----------- | --------------- |
@@ -110,6 +113,10 @@ drive them directly). Everything else is crate-internal.
 | `src/elo.rs` | Engine-vs-engine matches, Elo + 95% CI, SPRT (`EngineConfig`, `MatchConfig`, `Sprt`) |
 | `src/selfplay.rs` | Self-play game generation for NNUE training (`SelfPlayCoordinator`, `SelfPlayConfig`) |
 | `src/usi.rs` | USI (Universal Shogi Interface) front-end for shogi GUIs / harnesses (bin `taikyokushogi-usi`) |
+| `src/atsi.rs` | ATSI v0 adapter for `taikyoku-shogi.github.io/play` (bin `taikyokushogi-atsi`) |
+| `src/gpu.rs` | GPU adapter detection (feature `gpu-detect`) |
+| `src/gpu_train.rs` | burn/Wgpu NNUE trainer (feature `gpu-wgpu`) |
+| `src/wasm.rs` | WebAssembly bindings (feature `wasm`) |
 | `src/debugging/` | Search/eval introspection utilities (`eval_debug/`, `search_debug/`) |
 | `src/research/` | Research toolkit (audit-2 kit): `ablate`, `critical`, `multipv`, `pieces`, `stability`, `tree` |
 | `src/nnue_main.rs` | NNUE tool: classes, verify, random-net, dump-positions, explain, bench (bin `nnue`) |

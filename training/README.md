@@ -202,7 +202,7 @@ flags:
   best-validation state. The TKN export always uses the best-validation
   epoch (a later epoch can overfit and validate strictly worse), so the
   shipped network is never a downgrade of an earlier epoch.
-- `--device cpu|cuda|auto` — training device (`auto` picks CUDA when
+- `--device cpu|cuda|mps|auto` — training device (`auto` picks CUDA when
   available). Use `--device-check` once on a new GPU box: it compares one
   batch on CPU vs CUDA and refuses to train on an inconsistent transfer.
 - `--allow-clip` — allow exporting a network whose weights saturate their

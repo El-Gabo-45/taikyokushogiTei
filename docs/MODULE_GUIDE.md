@@ -22,14 +22,19 @@ src/
   elo.rs          — Engine-vs-engine matches, Elo, SPRT
   selfplay.rs     — Self-play game generation for NNUE training
   usi.rs          — USI (Universal Shogi Interface) front-end
+  atsi.rs         — ATSI v0 protocol front-end
   python.rs       — PyO3 bindings (feature-gated)
   gpu.rs          — wgpu/WebGPU adapter detection (feature gpu-detect)
   gpu_train.rs    — burn/Wgpu autodiff NNUE trainer (feature gpu-wgpu)
+  wasm.rs         — WebAssembly bindings (feature wasm)
   debugging/      — Debug helpers for eval and search
+  research/       — NNUE/search research commands
   main.rs         — axum HTTP server (+ web GUI); flags: --sessions/--bind/--net
   server/         — axum router, handlers, JSON types (library module; shared or per-session games; driven by tests/server_api.rs)
     log.rs        — Structured log ring + optional JSONL file (GET /api/logs)
   nnue_main.rs    — NNUE tool entry point (bin nnue; see docs/NNUE.md)
+  usi_main.rs     — USI binary launcher
+  atsi_main.rs    — ATSI binary launcher
   cli.rs          — Interactive CLI REPL
   debug_cli.rs    — Minimal one-shot search harness
 ```
@@ -141,14 +146,18 @@ keep it in sync with the implementation.
   `JoinHandle<Searcher>`) so the TT stays warm between moves; `usinewgame`
   clears it
 
-**Note**: `usi` is one of the few `pub mod` declarations in `lib.rs`
-(alongside `search`, `elo`, `selfplay`, `server`) because the
-`taikyokushogi-usi` binary is a separate crate that calls
-`taikyokushogi::usi::run()`. Everything else stays crate-internal.
+**Note**: `usi` and `atsi` are public protocol modules because their binaries
+are separate crates that call `taikyokushogi::usi::run()` and
+`taikyokushogi::atsi::run()`. Other public service modules include `search`,
+`elo`, `selfplay`, `server`, `debugging` and `research`; `gpu`, `gpu_train` and
+`wasm` are additionally exposed only with their corresponding features.
+Implementation modules such as `board`, `movegen` and `types` remain
+crate-internal.
 
 ## `src/lib.rs` — Public API facade
 
-This is the **only** module visible to external users. It defines:
+This is the crate root and public API facade. It re-exports the core user-facing
+types and exposes selected public service modules. The facade defines:
 
 - `Board`, `Move`, `Square`, `Piece`, `Color`, `GameResult`, `PieceInfo`, `SearchResult`
 - Free functions: `piece_info()`, `set_hash_mb()`, `eval_only()`
@@ -173,9 +182,10 @@ pub struct Board {  // in src/board/core.rs
 All internal modules (`board`, `movegen`, `types`, `eval`, `bitboard`,
 `pieces`, `tsfen`, `attack`) are declared as plain `mod` in `lib.rs`, never
 `pub mod`. This ensures external crates cannot depend on implementation
-details. The exceptions — `search`, `elo`, `selfplay`, `usi` and
-`server` — expose stable, testable entry points (binaries live in separate
-crates, e.g. `usi_main.rs`, and external tooling drives `search`/`elo`).
+details. The public modules are intentionally selected: `search`, `elo`,
+`selfplay`, `usi`, `atsi`, `server`, `debugging` and `research`; feature-gated
+`gpu`, `gpu_train` and `wasm` expose optional support. Keep implementation
+modules private unless an external binary or supported API needs them.
 
 ## Adding a new file: checklist
 

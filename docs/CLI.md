@@ -175,10 +175,10 @@ Elo math follows the standard logistic model (`expected_score`,
 `elo_from_score`, `Wdl::elo` / `elo_interval95`), with SPRT bounds
 `±ln((1-β)/α)` in the Gaussian approximation used by fishtest.
 
-The engine's **current absolute strength** — a self-referential Elo depth
-ladder anchored at depth 1 = 0 — is published in
-[STRENGTH.md](STRENGTH.md) and can be refreshed with `make strength` or
-`cargo run --release --example elo_report`.
+The latest recorded absolute-strength estimate — a self-referential Elo depth
+ladder anchored at depth 1 = 0 — is in [STRENGTH.md](STRENGTH.md). It is dated;
+run `make strength` or `cargo run --release --example elo_report` to measure
+the current checkout.
 
 ## Other command-line tools
 
