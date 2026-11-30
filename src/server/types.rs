@@ -180,6 +180,22 @@ pub struct EngineInfoResponse {
     pub search_techniques: Vec<&'static str>,
 }
 
+/// Runtime diagnostics intended for operators, bug reports and the CLI/web
+/// debug panels. This deliberately contains only public build/runtime facts;
+/// it never exposes paths, environment variables or session identifiers.
+#[derive(Serialize)]
+pub struct DebugResponse {
+    pub ok: bool,
+    pub version: &'static str,
+    pub build_profile: &'static str,
+    pub target_arch: &'static str,
+    pub target_os: &'static str,
+    pub simd_backend: &'static str,
+    pub runtime_features: Vec<&'static str>,
+    pub max_body_bytes: usize,
+    pub max_concurrent_searches: usize,
+}
+
 #[derive(Serialize)]
 pub struct EvalResponse {
     /// Static evaluation from the side to move's perspective.

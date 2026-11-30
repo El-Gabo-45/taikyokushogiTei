@@ -42,7 +42,9 @@
 //!   perft <N> | divide <N>      node count / per-root-move breakdown
 //!   piece <abbrev> | pieces     piece database (one entry / filtered list)
 //!   bench | bench search [D]    micro-benchmark / deterministic regression bench
-//!   debug eval|nnue|search [D]  evaluation / NNUE / deepening breakdown
+//!   debug eval|nnue|search|runtime [D]
+//!                               evaluation / NNUE / search / CPU diagnostics
+//!   simd                        short SIMD dispatch/CPU diagnostic
 //!   hashfull | tt               transposition-table size and occupancy
 //!   clear | clear-hash          reset TT, killers, history and root cache
 //!   preset <name>               production|minimal|classic search config
@@ -997,6 +999,42 @@ fn status(board: &Board, opt: &Options) {
     println!("tsfen:        {}", board.to_tsfen());
 }
 
+/// Print stable, copy-pasteable runtime facts for bug reports and QA.
+fn debug_runtime() {
+    println!("version:       {}", taikyokushogi::VERSION);
+    println!(
+        "build:         {}",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+    println!(
+        "target:        {}-{}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
+    println!("simd_backend:  {}", taikyokushogi::nnue::simd_backend());
+    println!(
+        "compiled_features: sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        cfg!(target_feature = "sse4.2"),
+        cfg!(target_feature = "popcnt"),
+        cfg!(target_feature = "avx"),
+        cfg!(target_feature = "avx2"),
+        cfg!(target_feature = "avx512f")
+    );
+    #[cfg(target_arch = "x86_64")]
+    println!(
+        "cpu_features:  sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        std::is_x86_feature_detected!("sse4.2"),
+        std::is_x86_feature_detected!("popcnt"),
+        std::is_x86_feature_detected!("avx"),
+        std::is_x86_feature_detected!("avx2"),
+        std::is_x86_feature_detected!("avx512f")
+    );
+}
+
 /// Display-only `u64 -> f64` helper (node counts and microsecond timings are
 /// far below 2^53, so the cast is exact for every value produced here).
 #[allow(clippy::cast_precision_loss)]
@@ -1592,8 +1630,9 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             opt.sync_network(board);
             println!("eval = {}", board.evaluate());
         }
+        "simd" => debug_runtime(),
         "debug" => {
-            // debug eval | debug nnue | debug search [depth]
+            // debug eval | debug nnue | debug search [depth] | debug runtime
             match rest
                 .first()
                 .copied()
@@ -1611,8 +1650,9 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                         .min(8);
                     debug_search(board, d, opt);
                 }
+                "runtime" => debug_runtime(),
                 other => println!(
-                    "error: `debug eval` | `debug nnue` | `debug search [depth]` (got `{other}`)"
+                    "error: `debug eval` | `debug nnue` | `debug search [depth]` | `debug runtime` (got `{other}`)"
                 ),
             }
         }
@@ -1817,6 +1857,8 @@ fn print_help() {
   debug eval                  classical eval breakdown (and NNUE if network loaded)
   debug nnue                  NNUE forward pass breakdown (bucket, acc, PSQT, parity)
   debug search [D]            iterative deepening trace (depth by depth)
+  debug runtime                build, target and detected CPU/SIMD facts
+  simd                         short CPU/SIMD dispatch diagnostic
   hashfull | tt               transposition-table size and occupancy
   clear | clear-hash          reset TT, killers, history and root cache
   preset <name>               switch search config: production|minimal|classic

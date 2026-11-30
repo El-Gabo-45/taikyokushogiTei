@@ -242,8 +242,11 @@ verify:
 #   make bench-nnue   -> stats for the NNUE incremental eval (`nnue_speed`)
 #   make bench-nps    -> stats for the full report (`bench_nps`)
 #   make bench-ab     -> A/B two binaries, prints the per-metric delta
+#   make qa-fast       -> format + library/integration tests
+#   make qa            -> full local QA, API/CLI checks and USI contract
+#   make debug-cli     -> runtime diagnostics with backtraces enabled
 
-.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps qa qa-fast qa-api qa-cli debug-cli
 
 check:
 	$(MAKE) -s verify
@@ -291,6 +294,22 @@ build-avx512:
 
 build-native:
 	RUSTFLAGS="$(RUSTFLAGS) -C target-cpu=native" $(CARGO) build --release
+
+# ── QA / diagnostics ───────────────────────────────────────────
+# `qa-fast` is suitable for the edit loop; `qa` includes integration
+# contracts and the CLI/API smoke checks used before publishing a build.
+qa-fast: fmt-check test-lib test-tests
+
+qa-api:
+	$(CARGO) test --features server --test server_api
+
+qa-cli:
+	$(CARGO) test --bin taikyokushogi-cli
+
+debug-cli:
+	RUST_BACKTRACE=1 RPS_DEBUG=1 $(CARGO) run --bin taikyokushogi-cli -- debug runtime
+
+qa: fmt-check clippy test qa-api qa-cli contract
 
 bench:
 	bench-stat

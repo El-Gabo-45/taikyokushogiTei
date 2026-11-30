@@ -27,9 +27,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::{Board, Color, GameResult, Move as EngineMove};
 
 use crate::server::types::{
-    AiMoveBody, BoardResponse, ConfigResponse, EngineInfoResponse, EvalResponse, ForwardBody,
-    GotoBody, HealthResponse, HistoryResponse, LastMoveData, LoadBody, LogQuery, LogsResponse,
-    MoveBody, MoveData, MoveListResponse, MoveQuery, MoveResponse, NavigateResponse,
+    AiMoveBody, BoardResponse, ConfigResponse, DebugResponse, EngineInfoResponse, EvalResponse,
+    ForwardBody, GotoBody, HealthResponse, HistoryResponse, LastMoveData, LoadBody, LogQuery,
+    LogsResponse, MoveBody, MoveData, MoveListResponse, MoveQuery, MoveResponse, NavigateResponse,
     NewGameResponse, PerftResponse, PieceInfoResponse, PieceListResponse, PositionResponse,
     RepetitionResponse, SaveBody, SearchBody, SearchResponse, SearchStats, StatusResponse,
     UndoBody, UndoResponse,
@@ -213,6 +213,44 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
         anon_policy: app.anon_policy().as_str(),
         log_capacity: app.logs.capacity(),
         log_file_enabled: app.logs.file_enabled(),
+    })
+}
+
+/// Public runtime diagnostics for support bundles and the web debug panel.
+pub async fn get_debug() -> Json<DebugResponse> {
+    let mut runtime_features = Vec::new();
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("sse4.2") {
+            runtime_features.push("sse4.2");
+        }
+        if std::is_x86_feature_detected!("popcnt") {
+            runtime_features.push("popcnt");
+        }
+        if std::is_x86_feature_detected!("avx") {
+            runtime_features.push("avx");
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            runtime_features.push("avx2");
+        }
+        if std::is_x86_feature_detected!("avx512f") {
+            runtime_features.push("avx512f");
+        }
+    }
+    Json(DebugResponse {
+        ok: true,
+        version: crate::VERSION,
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+        target_arch: std::env::consts::ARCH,
+        target_os: std::env::consts::OS,
+        simd_backend: crate::nnue::simd_backend(),
+        runtime_features,
+        max_body_bytes: crate::server::MAX_BODY_BYTES,
+        max_concurrent_searches: crate::server::MAX_CONCURRENT_SEARCHES,
     })
 }
 

@@ -79,6 +79,8 @@ arguments the CLI reads commands from stdin (REPL). Examples:
 | `debug eval` | evaluation breakdown: active backend + full hand-crafted decomposition (material / family / zones / royal-center / king-safety / per-piece), cross-checked against the engine score |
 | `debug nnue` | NNUE forward-pass breakdown of the current position (bucket, accumulator stats, PSQT, dense, incremental==refresh parity) — needs a network attached (`setoption net`) |
 | `debug search [D]` | per-iteration deepening trace (depth / score / nodes / time / hashfull / best) |
+| `debug runtime` | safe build, target and runtime CPU/SIMD diagnostics for bug reports and QA |
+| `simd` | short form of `debug runtime`, including compiled versus detected SIMD features |
 | `save <file.json>` / `load <file.json>` | save/load a game (TSFEN + move list) |
 | `selfplay [G D PLIES MS] [threadsA N] [threadsB N] [netA F] [netB F] [movetimeA MS] [movetimeB MS] [open K] [seed S]` | engine-vs-engine games (per-side Lazy-SMP workers, time budgets and networks) |
 | `match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S] [netA F] [netB F] [movetimeA MS] [movetimeB MS]` | match between two configs + **Elo estimate** |
@@ -120,6 +122,8 @@ development, not for playing:
 ./target/release/taikyokushogi-cli "debug eval"      # eval breakdown + cross-check
 ./target/release/taikyokushogi-cli --net nets/experimental-v1.tkn.zst "debug nnue"
 ./target/release/taikyokushogi-cli "debug search 4"  # deepening trace
+./target/release/taikyokushogi-cli "debug runtime"    # CPU/SIMD diagnostics
+./target/release/taikyokushogi-cli simd                # compact SIMD diagnostic
 ```
 
 - **`debug eval`** prints the active evaluation backend and a full

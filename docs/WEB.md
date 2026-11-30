@@ -307,6 +307,7 @@ whole router in-process).
 | `/api/moves` | GET | Legal moves from a square (`?r=<row>&c=<col>`) |
 | `/api/legal-moves` | GET | Every legal move of the side to move (with origins) |
 | `/api/engine-info` | GET | Version, backend, hash size, threads, search techniques |
+| `/api/debug` | GET | Safe build/target/CPU/SIMD diagnostics for support and QA; no environment or path data |
 | `/api/gpu` | GET | GPU/graphics adapters detected by `wgpu` (Vulkan/Metal/DX12/GL; needs `gpu-detect`) |
 | `/api/evaluate` | GET | Static evaluation and material balance |
 | `/api/pieces` | GET | Full piece database (301 piece types) |

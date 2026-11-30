@@ -207,6 +207,32 @@ async fn engine_info_exposes_search_and_piece_database() {
 }
 
 #[tokio::test]
+async fn debug_endpoint_exposes_safe_runtime_diagnostics() {
+    let (_, app) = game();
+    let (status, body) = get(&app, "/api/debug").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    assert!(
+        body["version"]
+            .as_str()
+            .unwrap()
+            .starts_with(env!("CARGO_PKG_VERSION"))
+    );
+    assert!(matches!(
+        body["build_profile"].as_str(),
+        Some("debug" | "release")
+    ));
+    assert!(body["target_arch"].as_str().is_some());
+    assert!(body["target_os"].as_str().is_some());
+    assert!(body["simd_backend"].as_str().is_some());
+    assert!(body["runtime_features"].as_array().is_some());
+    assert!(
+        body.get("environment").is_none(),
+        "diagnostics must not leak env vars"
+    );
+}
+
+#[tokio::test]
 async fn perft_endpoint_counts_initial_moves() {
     let (_, app) = game();
     let (status, body) = get(&app, "/api/perft?depth=1").await;
@@ -1443,7 +1469,7 @@ async fn health_and_ready_bypass_session_policy() {
     );
     let app = build_router(state);
     // No X-Session-Id: a normal /api/state would be rejected, but probes must work.
-    for path in ["/api/health", "/api/ready"] {
+    for path in ["/api/health", "/api/ready", "/api/debug"] {
         let (status, _) = get(&app, path).await;
         assert_eq!(
             status,
