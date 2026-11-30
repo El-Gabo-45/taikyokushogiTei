@@ -370,6 +370,47 @@ impl Network {
     }
 }
 
+/// Body of the AVX2 feature-transformer updates: widen eight `i16` weights
+/// to `i32` with `vpmovsxwd` and add/subtract them with `vpaddd`/`vpsubd`.
+///
+/// The accumulator is `L1 = 256` wide (a multiple of 8), so the vector loop
+/// has no tail. PSQT is only [`OUT_BUCKETS`] values and stays scalar.
+#[cfg(target_arch = "x86_64")]
+macro_rules! feature_update_avx2 {
+    ($acc:expr, $net:expr, $piece_type:expr, $color:expr, $sq:expr, $simd_op:ident, $scalar_op:tt) => {{
+        use core::arch::x86_64::{
+            __m128i, __m256i, _mm256_cvtepi16_epi32, _mm256_loadu_si256,
+            _mm256_storeu_si256, _mm_loadu_si128,
+        };
+        for p in 0..2u8 {
+            let idx = $net.feature_index(p, $piece_type, $color, $sq);
+            let row = &$net.ft[idx * L1..][..L1];
+            let acc = &mut $acc.acc[p as usize];
+            let mut i = 0;
+            while i < L1 {
+                // SAFETY: `L1 % 8 == 0`, so `i + 8 <= L1`; `acc` and `row`
+                // are both exactly `L1` long. Loads are unaligned on purpose
+                // (the accumulator has no alignment guarantee).
+                unsafe {
+                    let a = _mm256_loadu_si256(acc.as_ptr().add(i).cast::<__m256i>());
+                    let w = _mm256_cvtepi16_epi32(
+                        _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>()),
+                    );
+                    _mm256_storeu_si256(
+                        acc.as_mut_ptr().add(i).cast::<__m256i>(),
+                        $simd_op(a, w),
+                    );
+                }
+                i += 8;
+            }
+            let prow = &$net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
+            for (a, &w) in $acc.psqt[p as usize].iter_mut().zip(prow) {
+                *a $scalar_op w;
+            }
+        }
+    }};
+}
+
 /// Feature-transformer state of a position: one accumulator and one set of
 /// PSQT sums per perspective (0 = Black, 1 = White).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -402,6 +443,17 @@ impl Accumulator {
 
     #[inline]
     pub fn add(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        #[cfg(target_arch = "x86_64")]
+        if avx2_supported() {
+            // SAFETY: `avx2_supported` checked the CPU at runtime.
+            unsafe { self.add_avx2(net, piece_type, color, sq) };
+            return;
+        }
+        self.add_scalar(net, piece_type, color, sq);
+    }
+
+    /// Portable build of [`add`](Self::add).
+    fn add_scalar(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         for p in 0..2u8 {
             let idx = net.feature_index(p, piece_type, color, sq);
             let row = &net.ft[idx * L1..][..L1];
@@ -415,8 +467,42 @@ impl Accumulator {
         }
     }
 
+    /// AVX2 build of [`add`](Self::add): `vpmovsxwd` + `vpaddd`.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    // `acc` is `[i32]` and `ft` is `[i16]`: neither is 32/16-byte aligned by
+    // contract, so the unaligned intrinsics are intentional.
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn add_avx2(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        use core::arch::x86_64::_mm256_add_epi32;
+        feature_update_avx2!(
+            self,
+            net,
+            piece_type,
+            color,
+            sq,
+            _mm256_add_epi32,
+            +=
+        );
+    }
+
     #[inline]
     pub fn sub(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        #[cfg(target_arch = "x86_64")]
+        if avx2_supported() {
+            // SAFETY: `avx2_supported` checked the CPU at runtime.
+            unsafe { self.sub_avx2(net, piece_type, color, sq) };
+            return;
+        }
+        self.sub_scalar(net, piece_type, color, sq);
+    }
+
+    /// Portable build of [`sub`](Self::sub).
+    fn sub_scalar(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         for p in 0..2u8 {
             let idx = net.feature_index(p, piece_type, color, sq);
             let row = &net.ft[idx * L1..][..L1];
@@ -428,6 +514,29 @@ impl Accumulator {
                 *a -= w;
             }
         }
+    }
+
+    /// AVX2 build of [`sub`](Self::sub): `vpmovsxwd` + `vpsubd`.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    // `acc` is `[i32]` and `ft` is `[i16]`: neither is 32/16-byte aligned by
+    // contract, so the unaligned intrinsics are intentional.
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn sub_avx2(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        use core::arch::x86_64::_mm256_sub_epi32;
+        feature_update_avx2!(
+            self,
+            net,
+            piece_type,
+            color,
+            sq,
+            _mm256_sub_epi32,
+            -=
+        );
     }
 }
 

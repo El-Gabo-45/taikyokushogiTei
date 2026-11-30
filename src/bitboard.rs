@@ -52,8 +52,52 @@ impl Bitboard1296 {
 
     /// Bitwise AND with another bitboard, store in self.
     pub fn and(&mut self, other: &Bitboard1296) {
+        #[cfg(target_arch = "x86_64")]
+        if avx2_supported() {
+            // SAFETY: `avx2_supported` checked the CPU at runtime.
+            unsafe { self.and_avx2(other) };
+            return;
+        }
         for i in 0..U64_COUNT {
             self.words[i] &= other.words[i];
+        }
+    }
+
+    /// AVX2 build of [`and`](Self::and): 5 × `__m256i` plus a one-word tail.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX2.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    // The unaligned loads/stores are the whole point: `Bitboard1296` has no
+    // 32-byte alignment guarantee, and `_mm256_loadu_*`/`_mm256_storeu_*`
+    // are defined to accept unaligned pointers.
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_avx2(&mut self, other: &Bitboard1296) {
+        use core::arch::x86_64::{
+            __m256i, _mm256_and_si256, _mm256_loadu_si256, _mm256_storeu_si256,
+        };
+
+        let words = U64_COUNT - U64_COUNT % 4;
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 4 <= words <= U64_COUNT`, so both reads and the
+            // write stay inside the arrays; unaligned loads are used because
+            // `Bitboard1296` has no alignment guarantee.
+            unsafe {
+                let a = _mm256_loadu_si256(self.words.as_ptr().add(i).cast::<__m256i>());
+                let b = _mm256_loadu_si256(other.words.as_ptr().add(i).cast::<__m256i>());
+                _mm256_storeu_si256(
+                    self.words.as_mut_ptr().add(i).cast::<__m256i>(),
+                    _mm256_and_si256(a, b),
+                );
+            }
+            i += 4;
+        }
+        while i < U64_COUNT {
+            self.words[i] &= other.words[i];
+            i += 1;
         }
     }
 
@@ -66,8 +110,41 @@ impl Bitboard1296 {
 
     /// Count the number of set bits.
     pub fn count(&self) -> u32 {
+        #[cfg(target_arch = "x86_64")]
+        if popcnt_supported() {
+            // SAFETY: `popcnt_supported` checked the CPU at runtime.
+            return unsafe { self.count_popcnt() };
+        }
         self.words.iter().map(|&w| w.count_ones()).sum()
     }
+
+    /// POPCNT build of [`count`](Self::count).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports the `popcnt` instruction.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "popcnt")]
+    unsafe fn count_popcnt(&self) -> u32 {
+        self.words.iter().map(|&w| w.count_ones()).sum()
+    }
+}
+
+/// Runtime AVX2 detection for the wide bitboard operations.
+///
+/// `is_x86_feature_detected!` caches the CPUID result, so this is a
+/// predictable load plus branch on the (once-per-eval) AND path.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn avx2_supported() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
+
+/// Runtime POPCNT detection for [`Bitboard1296::count`].
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn popcnt_supported() -> bool {
+    std::is_x86_feature_detected!("popcnt")
 }
 
 /// For each square, the union of:
@@ -131,4 +208,67 @@ static THREAT_ZONE: OnceLock<ThreatZoneTable> = OnceLock::new();
 
 pub fn threat_zone_table() -> &'static ThreatZoneTable {
     THREAT_ZONE.get_or_init(ThreatZoneTable::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Bitboard1296;
+
+    /// Deterministic full-width words, including all-ones and zero runs.
+    fn sample(seed: u64) -> Bitboard1296 {
+        let mut bb = Bitboard1296::new();
+        let mut x = seed | 1;
+        for w in &mut bb.words {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *w = x;
+        }
+        bb
+    }
+
+    fn naive_count(bb: &Bitboard1296) -> u32 {
+        bb.words.iter().map(|w| w.count_ones()).sum()
+    }
+
+    #[test]
+    fn dispatched_and_and_count_match_naive_loops() {
+        let a = sample(1);
+        let b = sample(2);
+        let mut got = a;
+        got.and(&b);
+        for ((g, &x), &y) in got.words.iter().zip(&a.words).zip(&b.words) {
+            assert_eq!(*g, x & y);
+        }
+        assert_eq!(a.count(), naive_count(&a));
+        assert_eq!(Bitboard1296::new().count(), 0);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_and_matches_the_scalar_path() {
+        use super::U64_COUNT;
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let a = sample(3);
+        let b = sample(4);
+        let mut vector = a;
+        // SAFETY: AVX2 was detected at runtime above.
+        unsafe { vector.and_avx2(&b) };
+        for i in 0..U64_COUNT {
+            assert_eq!(vector.words[i], a.words[i] & b.words[i], "word {i}");
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn popcnt_count_matches_the_scalar_path() {
+        if !std::is_x86_feature_detected!("popcnt") {
+            return;
+        }
+        let bb = sample(5);
+        // SAFETY: POPCNT was detected at runtime above.
+        assert_eq!(unsafe { bb.count_popcnt() }, naive_count(&bb));
+    }
 }

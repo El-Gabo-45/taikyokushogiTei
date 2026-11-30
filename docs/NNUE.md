@@ -161,6 +161,27 @@ accumulator from a fixed ring of 256 snapshots: memory does not depend on the
 game length, apply/undo never allocate, and an undo further back than the ring
 refreshes from the board. A board without a network pays nothing.
 
+## SIMD and CPU targets
+
+The portable x86_64 build (the default and the baseline release archives)
+contains a scalar feature transformer and forward pass plus runtime-dispatched
+AVX2 versions of both: `vpmovsxwd` + `vpaddd`/`vpsubd` for `add`/`sub` (and
+therefore `refresh`) and a vectorised forward pass. AVX2 is selected with
+`is_x86_feature_detected!`, so the same binary runs on old CPUs and speeds up
+automatically on AVX2 machines. `Bitboard1296::count` likewise uses POPCNT at
+runtime when available, with a portable fallback.
+
+Release archives for Linux x86_64 additionally include `-gnu-v2` and `-gnu-v3`
+builds (`-C target-cpu=x86-64-v2/v3`) that let the compiler use the wider ISA
+everywhere, including the parts without hand-written intrinsics. On aarch64
+(Apple Silicon and ARM Linux) NEON is part of the baseline target, so there is
+no runtime dispatch: the portable loops are auto-vectorised by LLVM for the
+target CPU. For a local build tuned to the current machine:
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo build --release --features server
+```
+
 ## Debugging a network
 
 Stockfish-style introspection of a single evaluation — for engine

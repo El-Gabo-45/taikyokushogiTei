@@ -22,11 +22,63 @@
 use super::*;
 use crate::Board as PubBoard;
 use crate::eval::nnue::format::{MAGIC, VERSION, ZSTD_MAGIC};
-use crate::types::WHITE;
 use crate::types::make_cell;
+use crate::types::{BLACK, EMPTY_CELL, WHITE, cell_color, cell_piece};
 
 fn net() -> Arc<Network> {
     Arc::new(Network::random(42))
+}
+
+/// The runtime-dispatched AVX2 feature-transformer updates and `refresh`
+/// must be bit-identical to the portable path. Skipped on CPUs without AVX2.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_feature_updates_match_the_scalar_path() {
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let n = Network::random(11);
+    let samples = [
+        (1u16, BLACK, 0usize),
+        (1, WHITE, 1295),
+        (2, BLACK, 648),
+        (7, WHITE, 37),
+        (803, BLACK, 1000),
+    ];
+
+    let mut scalar = Accumulator::zero();
+    let mut vector = Accumulator::zero();
+    for &(pt, color, sq) in &samples {
+        scalar.add_scalar(&n, pt, color, sq);
+        // SAFETY: AVX2 was detected at runtime above.
+        unsafe { vector.add_avx2(&n, pt, color, sq) };
+    }
+    assert_eq!(scalar, vector);
+
+    for &(pt, color, sq) in &samples[..3] {
+        scalar.sub_scalar(&n, pt, color, sq);
+        // SAFETY: AVX2 was detected at runtime above.
+        unsafe { vector.sub_avx2(&n, pt, color, sq) };
+    }
+    assert_eq!(scalar, vector);
+
+    // `refresh` rebuilds through the same update path; compare it with an
+    // explicit scalar rebuild of the initial position.
+    let mut board = Board::new();
+    board.setup_initial();
+    let mut refreshed = Accumulator::zero();
+    refreshed.refresh(&n, &board);
+    let mut manual = Accumulator::zero();
+    for p in 0..2 {
+        manual.acc[p].copy_from_slice(&n.ft_bias);
+        manual.psqt[p] = [0; OUT_BUCKETS];
+    }
+    for (sq, &cell) in board.cells.iter().enumerate() {
+        if cell != EMPTY_CELL {
+            manual.add_scalar(&n, cell_piece(cell), cell_color(cell), sq);
+        }
+    }
+    assert_eq!(refreshed, manual);
 }
 
 /// The runtime-dispatched AVX2 forward pass must be bit-identical to the
