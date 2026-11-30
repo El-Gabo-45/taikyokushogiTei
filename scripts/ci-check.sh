@@ -13,6 +13,7 @@
 #   7. web (vitest/build/lint)     -> 'web-build' job (skipped without node_modules)
 #   8. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
 #                                     Pyright also needs training dependencies)
+#   9. docker compose config       -> container-build job (skipped without Docker)
 #
 # Deliberately NOT run locally (delegated to CI, which has its own caches):
 #   - 'msrv' (needs a second Rust toolchain installed)
@@ -120,6 +121,14 @@ if command -v pyright >/dev/null 2>&1 && python3 -c 'import torch' >/dev/null 2>
     pyright
 else
     step "pyright SKIPPED (install training/requirements-lock.txt to enable it locally)"
+fi
+
+# 9) Validate the container definition locally; CI performs the actual image build.
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    step "docker compose config"
+    docker compose config --quiet
+else
+    step "docker checks SKIPPED (Docker Compose is not installed)"
 fi
 
 printf '\nALL GREEN — safe to push.\n'

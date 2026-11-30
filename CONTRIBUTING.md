@@ -36,6 +36,8 @@ in the parent module's `mod.rs`.
   locally and also needs the training dependencies from
   `training/requirements-lock.txt`; CI installs those dependencies itself.
   The virtual environment is ignored by Git and does not affect Cargo builds.
+- Docker is optional for Rust development. If changing the container setup,
+  run `make docker-config`; CI validates the Compose file and builds the image.
 
 Before submitting a PR
 

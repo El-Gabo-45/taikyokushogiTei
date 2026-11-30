@@ -1,9 +1,13 @@
 services:
   taikyokushogi:
+    image: ghcr.io/el-gabo-45/taikyokushogitei:${IMAGE_TAG:-latest}
     build: .
     ports:
-      - "8000:8000"
+      - "${TAIKYOKU_HOST:-127.0.0.1}:${TAIKYOKU_PORT:-8000}:8000"
     environment:
-      - TAIKYOKU_BIND=0.0.0.0:8000
-      - TAIKYOKU_DIST=/app/web/dist
+      TAIKYOKU_BIND: 0.0.0.0:8000
+      TAIKYOKU_DIST: /app/web/dist
+      TAIKYOKU_SESSIONS: "${TAIKYOKU_SESSIONS:-1}"
+      TAIKYOKU_CORS_ORIGIN: "${TAIKYOKU_CORS_ORIGIN:-http://localhost:8000}"
     restart: unless-stopped
+    stop_grace_period: 30s

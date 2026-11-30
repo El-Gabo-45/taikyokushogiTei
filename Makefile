@@ -173,7 +173,7 @@ strength:
 # toolchain sync (rustup update stable), fmt, clippy -D warnings, check,
 # USI smoke, tests, web (if web/node_modules exists) and python lint
 # (install Ruff with `make python-setup`; Pyright is optional). MSRV/PyO3/NNUE
-# jobs stay in CI.
+# jobs stay in CI. Docker Compose configuration is checked when Docker is installed.
 #   make ci-local
 .PHONY: python-setup ci-local
 
@@ -196,6 +196,24 @@ wasm:
 
 pages:
 	bash scripts/build-pages.sh
+
+# Container workflows (local build, run, and inspection).
+.PHONY: docker-config docker-build docker-up docker-down docker-logs
+
+docker-config:
+	docker compose config
+
+docker-build:
+	docker compose build
+
+docker-up:
+	docker compose up --build -d
+
+docker-down:
+	docker compose down
+
+docker-logs:
+	docker compose logs -f
 
 # Open the GUI from a phone: prints a QR code + URL, no IP typing.
 #   make phone          -> LAN URL (works on the same Wi-Fi)

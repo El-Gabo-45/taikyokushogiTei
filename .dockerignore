@@ -1,0 +1,18 @@
+# Keep .git in the build context: build.rs embeds the release tag and commit.
+target/
+web/node_modules/
+web/dist/
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.log
+data/
+training_data/
+nets/*.tkn
+nets/*.tkn.zst
+nets/*.sha256
+mutants.out/
+mutants.out.old/
+bench/

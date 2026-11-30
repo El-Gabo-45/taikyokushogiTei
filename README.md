@@ -43,6 +43,26 @@ Developed with AI assistance in some parts of the code and documentation.
 - **Python 3.11+** for the optional NNUE training pipeline in `training/` and
   local Python linting. `make python-setup` installs Ruff into an ignored
   `.venv/`; Python is not needed to build the Rust engine.
+- **Docker Engine + Compose v2** only if you want to run the container image.
+
+### Docker Compose
+
+From the repository root, build and start the app locally:
+
+```bash
+make docker-up
+# open http://localhost:8000
+make docker-logs
+make docker-down
+```
+
+Compose binds to localhost by default and enables per-visitor sessions. The
+same Dockerfile is built in CI; release tags publish
+`ghcr.io/el-gabo-45/taikyokushogitei:<version>` and `:latest`. To run a
+published image instead of building locally, pull the desired tag and start
+with `--no-build`. The first GHCR package may be private; authenticate with
+`docker login ghcr.io` or change the package visibility in GitHub Packages.
+See [docs/WEB.md](docs/WEB.md#docker) for LAN/public deployment settings.
 
 ### Prebuilt binaries
 

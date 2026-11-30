@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
-RUN cargo build --release --bin taikyokushogi-server
+RUN cargo build --release --features server --bin taikyokushogi-server
 
 FROM node:22-bookworm AS web-build
 WORKDIR /app/web
@@ -19,10 +19,14 @@ FROM debian:bookworm-slim
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    curl \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=rust-build /app/target/release/taikyokushogi-server /app/taikyokushogi-server
-COPY --from=web-build /app/web/dist /app/web/dist
+COPY --from=rust-build --chown=10001:10001 /app/target/release/taikyokushogi-server /app/taikyokushogi-server
+COPY --from=web-build --chown=10001:10001 /app/web/dist /app/web/dist
 ENV TAIKYOKU_DIST=/app/web/dist
 ENV TAIKYOKU_BIND=0.0.0.0:8000
 EXPOSE 8000
+USER 10001:10001
+HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
+    CMD curl --fail --silent --show-error http://127.0.0.1:8000/api/health || exit 1
 CMD ["./taikyokushogi-server"]

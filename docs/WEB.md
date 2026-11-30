@@ -10,6 +10,42 @@ The server (REST API + static web frontend, port 8000) lives behind the
 # Then open http://localhost:8000 in your browser
 ```
 
+## Docker
+
+Docker Compose builds the Rust server and the Vite frontend into a small
+runtime image. The runtime drops root privileges, exposes `/api/health` as a
+container healthcheck and handles `SIGTERM` for graceful shutdown.
+
+Build and run from the repository root:
+
+```bash
+make docker-config       # validate Compose without starting Docker containers
+make docker-build        # build the local image
+make docker-up           # build and start in the background
+make docker-logs         # follow logs
+make docker-down
+```
+
+The published image is `ghcr.io/el-gabo-45/taikyokushogitei`, tagged with the
+release (`vX.Y.Z`) and `latest`. To use it rather than build locally:
+
+```bash
+IMAGE_TAG=v3.4.2 docker compose pull
+IMAGE_TAG=v3.4.2 docker compose up -d --no-build
+```
+
+`v3.4.2` is an example of the next tag after the current `v3.4.1`; use any
+release tag for which the container workflow has completed. The GHCR package
+may be private by default; use `docker login ghcr.io` or change its visibility
+in GitHub Packages before pulling without authentication.
+
+Compose binds the host port to `127.0.0.1:8000` by default, uses isolated
+per-visitor sessions, and allows the local origin `http://localhost:8000`.
+For LAN access set `TAIKYOKU_HOST=0.0.0.0`; for a public deployment also set
+`TAIKYOKU_CORS_ORIGIN` to the exact allowed frontend origin and keep session
+mode enabled. If `TAIKYOKU_LOG_FILE` is set, mount a writable path owned by
+container UID `10001`.
+
 ### Testing from a phone
 
 `serve.sh` binds to `127.0.0.1`, so a phone cannot reach it. Use instead:
