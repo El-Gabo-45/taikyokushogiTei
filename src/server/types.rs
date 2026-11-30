@@ -52,6 +52,12 @@ pub struct BoardResponse {
     pub material_score: i32,
     /// Consecutive plies without capture or promotion (draw rule: 1,000).
     pub no_progress_plies: u32,
+    /// How many times the current position has occurred (repetition draw at 3).
+    pub repetition_count: u32,
+    /// The repetition limit (3 by default).
+    pub repetition_limit: u32,
+    /// True when three-fold repetition has been reached (draw).
+    pub repetition_reached: bool,
     pub mode: &'static str,
     pub move_log: Vec<String>,
     pub score_history: Vec<i32>,
@@ -220,6 +226,10 @@ pub struct StatusResponse {
     pub move_log: Vec<String>,
     pub tsfen: String,
     pub version: u64,
+    /// Repetition info for the current position.
+    pub repetition_count: u32,
+    pub repetition_limit: u32,
+    pub repetition_reached: bool,
 }
 
 /// Result of `POST /api/search` — pure analysis, board is never mutated.
@@ -373,4 +383,41 @@ pub struct NavigateResponse {
 pub struct PieceListResponse {
     pub count: usize,
     pub pieces: Vec<PieceInfoResponse>,
+}
+
+/// Repetition info returned by `GET /api/repetition`.
+#[derive(Serialize)]
+pub struct RepetitionResponse {
+    /// How many times the current position has occurred.
+    pub repetition_count: u32,
+    /// The repetition limit (3 by default).
+    pub repetition_limit: u32,
+    /// True when three-fold repetition has been reached (draw).
+    pub repetition_reached: bool,
+    /// Current position in TSFEN (for cross-checking).
+    pub tsfen: String,
+    /// Side to move (0 = Black, 1 = White).
+    pub side_to_move: u8,
+}
+
+/// One SSE event pushed to `/api/sse/state` subscribers.
+#[derive(Serialize, Clone)]
+pub struct SseEvent {
+    /// Event type: "move", "ai-move", "undo", "forward", "goto", "new-game",
+    /// "position", "repetition", "game-over".
+    pub event: String,
+    /// Monotonic state-change counter.
+    pub version: u64,
+    /// Position in TSFEN.
+    pub tsfen: String,
+    /// Side to move (0 = Black, 1 = White).
+    pub side_to_move: u8,
+    /// Repetition count after this event.
+    pub repetition_count: u32,
+    /// True when three-fold repetition has been reached.
+    pub repetition_reached: bool,
+    /// Game over flag.
+    pub game_over: bool,
+    /// Human-readable description.
+    pub message: String,
 }

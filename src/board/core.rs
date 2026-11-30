@@ -18,6 +18,7 @@ use crate::types::{
     MAX_ROYALS, Move, NUM_SQUARES, UndoInfo, WHITE, cell_color, cell_piece, make_cell, sq_index,
     zobrist_piece_key, zobrist_side_key,
 };
+use std::collections::HashMap;
 use std::fmt::Write;
 
 pub struct Board {
@@ -50,6 +51,15 @@ pub struct Board {
     pub psqt_score: i32,
     // Undo stack
     history: Vec<UndoInfo>,
+    /// Stack of Zobrist position hashes (one per applied position), for
+    /// three-fold repetition detection and O(1) undo. The hash recorded
+    /// after each apply_move includes the side-to-move bit, so positions
+    /// with a different side to move never collide.
+    pub repetition_history: Vec<u64>,
+    /// How many times each position hash has occurred in the current game.
+    /// Used by repetition_count() and repetition_reached(). Kept in sync
+    /// with repetition_history by apply_move() and undo_move().
+    pub repetition_counts: HashMap<u64, u32>,
     /// Optional NNUE network plus its incrementally-maintained accumulator
     /// (`Board::set_network`). `None` on the hand-crafted-eval path, which
     /// then pays nothing. apply/undo keep it in sync with O(L1) deltas per
@@ -82,6 +92,8 @@ impl Clone for Board {
             material_score: self.material_score,
             psqt_score: self.psqt_score,
             history: self.history.clone(),
+            repetition_history: self.repetition_history.clone(),
+            repetition_counts: self.repetition_counts.clone(),
             cap_stack: self.cap_stack.clone(),
             nnue: self.nnue.clone(),
             occupancy: self.occupancy,
@@ -111,6 +123,8 @@ impl Board {
             material_score: self.material_score,
             psqt_score: self.psqt_score,
             history: Vec::new(),
+            repetition_history: Vec::new(),
+            repetition_counts: HashMap::new(),
             cap_stack: Vec::new(),
             nnue: self.nnue.as_ref().map(|st| Box::new(st.without_history())),
             occupancy: self.occupancy,
@@ -188,6 +202,8 @@ impl Board {
             material_score: 0,
             psqt_score: 0,
             history: Vec::new(),
+            repetition_history: Vec::new(),
+            repetition_counts: HashMap::new(),
             cap_stack: Vec::with_capacity(256),
             nnue: None,
             occupancy: [Bitboard1296::new(), Bitboard1296::new()],
@@ -208,6 +224,8 @@ impl Board {
         self.material_score = 0;
         self.psqt_score = 0;
         self.history.clear();
+        self.repetition_history.clear();
+        self.repetition_counts.clear();
         self.cap_stack.clear();
         self.occupancy = [Bitboard1296::new(), Bitboard1296::new()];
 
@@ -234,6 +252,8 @@ impl Board {
             }
         }
         self.nnue_reset();
+        // Record the initial position for repetition detection.
+        self.record_repetition();
     }
 
     fn place_piece(&mut self, row: usize, col: usize, pt: u16, color: u8) {
@@ -354,6 +374,7 @@ impl Board {
             self.move_number += 1;
         }
         self.history.push(undo);
+        self.record_repetition();
     }
 
     /// Remove every piece along a range-capture ray (strictly between origin
@@ -469,6 +490,7 @@ impl Board {
             self.move_number += 1;
         }
         self.history.push(undo);
+        self.record_repetition();
     }
 
     /// Remove the moving piece from its origin square.
@@ -562,6 +584,14 @@ impl Board {
         let Some(undo) = self.history.pop() else {
             return false;
         };
+
+        // Pop repetition tracking for the position being undone.
+        if let Some(prev_hash) = self.repetition_history.pop() {
+            *self.repetition_counts.entry(prev_hash).or_insert(0) -= 1;
+            if self.repetition_counts[&prev_hash] == 0 {
+                self.repetition_counts.remove(&prev_hash);
+            }
+        }
 
         self.hash = undo.hash;
         self.side_to_move = undo.side;
@@ -814,7 +844,7 @@ impl Board {
         let w = self.royal_count[WHITE as usize] > 0;
         match (b, w) {
             (true, true) => {
-                if self.no_progress_plies >= DRAW_PLIES {
+                if self.no_progress_plies >= DRAW_PLIES || self.repetition_reached() {
                     Some(GameResult::Draw)
                 } else {
                     None
@@ -824,6 +854,32 @@ impl Board {
             (false, true) => Some(GameResult::WhiteWins),
             (false, false) => Some(GameResult::Draw),
         }
+    }
+
+    /// Record the current position hash for repetition detection. Called
+    /// at the end of `apply_move`, `apply_igui` and `null_move`, and once
+    /// during `setup_initial` for the starting position.
+    #[inline]
+    pub fn record_repetition(&mut self) {
+        self.repetition_history.push(self.hash);
+        *self.repetition_counts.entry(self.hash).or_insert(0) += 1;
+    }
+
+    /// How many times the current position (side to move included) has
+    /// occurred in this game, including the current occurrence.
+    #[must_use]
+    #[inline]
+    pub fn repetition_count(&self) -> u32 {
+        self.repetition_counts.get(&self.hash).copied().unwrap_or(0)
+    }
+
+    /// True when the current position has occurred `REPETITION_LIMIT` times
+    /// (three-fold repetition by default). The engine treats this as a draw
+    /// and should avoid moves that lead into it.
+    #[must_use]
+    #[inline]
+    pub fn repetition_reached(&self) -> bool {
+        self.repetition_count() >= crate::types::REPETITION_LIMIT
     }
 
     pub fn display(&self) -> String {
@@ -871,10 +927,18 @@ impl Board {
             self.move_number += 1;
         }
         self.history.push(undo);
+        self.record_repetition();
     }
 
     pub fn undo_null_move(&mut self) {
         if let Some(undo) = self.history.pop() {
+            // Pop repetition tracking for the null-move position.
+            if let Some(prev_hash) = self.repetition_history.pop() {
+                *self.repetition_counts.entry(prev_hash).or_insert(0) -= 1;
+                if self.repetition_counts[&prev_hash] == 0 {
+                    self.repetition_counts.remove(&prev_hash);
+                }
+            }
             self.hash = undo.hash;
             self.side_to_move = undo.side;
             self.move_number = undo.move_number;

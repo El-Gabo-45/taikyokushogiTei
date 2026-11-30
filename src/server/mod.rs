@@ -28,7 +28,7 @@ use axum::{Json, Router};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, broadcast};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
@@ -36,7 +36,7 @@ use tower_http::services::ServeDir;
 
 use crate::{Board, Color, GameResult, Network};
 
-use types::{BoardResponse, CellData, MoveData};
+use types::{BoardResponse, CellData, MoveData, SseEvent};
 
 // ============================================================
 // State
@@ -155,6 +155,10 @@ pub struct AppState {
     pub cors_origins: Vec<String>,
     /// Bounds how many searches may run at once (CPU safety belt).
     pub search_permits: Arc<Semaphore>,
+    /// Fan-out channel for Server-Sent Events: every state change broadcasts
+    /// an `SseEvent` so subscribers of `/api/sse/state` get live updates
+    /// without polling.
+    pub sse_broadcaster: broadcast::Sender<crate::server::types::SseEvent>,
     /// Structured logs: stderr + ring buffer + optional JSONL file.
     pub logs: Arc<log::LogBuffer>,
 }
@@ -283,6 +287,9 @@ pub fn new_state_with_config(net: Option<Arc<Network>>, cfg: AppStateConfig) -> 
         network: net,
         cors_origins: cfg.cors_origins,
         search_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES)),
+        // SSE broadcast channel: 256-slot buffer, slow subscribers are dropped
+        // (they can reconnect — SSE is best-effort for live UI updates).
+        sse_broadcaster: broadcast::channel(256).0,
         logs: Arc::new(
             log::LogBuffer::new(log_capacity(), log_file().as_deref())
                 .unwrap_or_else(|e| panic!("cannot open TAIKYOKU_LOG_FILE: {e}")),
@@ -579,6 +586,9 @@ pub fn board_to_response(state: &GameState) -> BoardResponse {
         eval_score: state.board.evaluate(),
         material_score: state.board.material_score(),
         no_progress_plies: state.board.no_progress_plies(),
+        repetition_count: state.board.repetition_count(),
+        repetition_limit: crate::types::REPETITION_LIMIT,
+        repetition_reached: state.board.repetition_reached(),
         mode: "human_vs_ai",
         move_log: state.move_log.clone(),
         score_history: state.score_history.clone(),
@@ -697,6 +707,27 @@ pub fn record_move(
     state.version = state.version.wrapping_add(1);
 }
 
+/// Broadcast an SSE event to all `/api/sse/state` subscribers. Best-effort:
+/// slow subscribers are dropped (channel is bounded at 256).
+pub fn broadcast_sse(app: &Arc<AppState>, event: &crate::server::types::SseEvent) {
+    let _ = app.sse_broadcaster.send(event.clone());
+}
+
+/// Build an `SseEvent` from the current game state.
+pub fn sse_event(_app: &Arc<AppState>, state: &GameState, kind: &str, message: &str) -> SseEvent {
+    let board = &state.board;
+    SseEvent {
+        event: kind.to_string(),
+        version: state.version,
+        tsfen: board.to_tsfen(),
+        side_to_move: u8::from(board.side_to_move() == Color::White),
+        repetition_count: board.repetition_count(),
+        repetition_reached: board.repetition_reached(),
+        game_over: state.game_over,
+        message: message.to_string(),
+    }
+}
+
 // ============================================================
 // Router
 // ============================================================
@@ -754,6 +785,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // ── Observability ──
         .route("/api/logs", get(handlers::get_logs))
         .route("/api/config", get(handlers::get_config))
+        // ── Repetition & SSE ──
+        .route("/api/repetition", get(handlers::get_repetition))
+        .route("/api/sse/state", get(handlers::sse_state))
         // Anonymous-request policy for `/api/*` while session mode is on.
         // CORS stays the outermost layer (added last): preflights carry no
         // session id, so they must be answered by CORS before the policy
@@ -920,7 +954,7 @@ async fn sessions_middleware(
         || !path.starts_with("/api/")
         || matches!(
             path,
-            "/api/health" | "/api/ready" | "/api/gpu" | "/api/logs" | "/api/config"
+            "/api/health" | "/api/ready" | "/api/gpu" | "/api/logs" | "/api/config" | "/api/repetition" | "/api/sse/state"
         )
     {
         return next.run(req).await;

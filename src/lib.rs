@@ -746,6 +746,28 @@ impl Board {
         self.inner.no_progress_plies
     }
 
+    /// How many times the current position (side to move included) has
+    /// occurred in this game, including the current occurrence.
+    #[must_use]
+    pub fn repetition_count(&self) -> u32 {
+        self.inner.repetition_count()
+    }
+
+    /// The three-fold repetition limit (3 by default). When the current
+    /// position has occurred this many times the game is drawn.
+    #[must_use]
+    pub fn repetition_limit() -> u32 {
+        crate::types::REPETITION_LIMIT
+    }
+
+    /// True when the current position has occurred `repetition_limit()` times
+    /// — the engine treats this as a draw and should avoid moves leading
+    /// into it.
+    #[must_use]
+    pub fn repetition_reached(&self) -> bool {
+        self.inner.repetition_reached()
+    }
+
     /// Get the piece at `(row, col)`, or `None` if empty or out of bounds.
     ///
     /// # Panics

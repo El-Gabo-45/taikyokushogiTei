@@ -48,6 +48,12 @@ pub const RANK_NORMAL: u8 = 4;
 /// with no capture and no promotion, the game is automatically drawn.
 pub const DRAW_PLIES: u32 = 1000;
 
+/// Three-fold repetition limit: the game is drawn when the same position
+/// (same side to move) occurs this many times. Setting this to 3 matches
+/// the standard shogi/chess repetition rule and prevents the engine from
+/// entering endless move loops.
+pub const REPETITION_LIMIT: u32 = 3;
+
 /// Maximum number of pieces per side (402 initial + promotions/captures).
 pub const MAX_PIECES_PER_SIDE: usize = 410;
 

@@ -21,6 +21,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
+use std::marker::Unpin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::{Board, Color, GameResult, Move as EngineMove};
@@ -30,7 +31,8 @@ use crate::server::types::{
     GotoBody, HealthResponse, HistoryResponse, LastMoveData, LoadBody, LogQuery, LogsResponse,
     MoveBody, MoveData, MoveListResponse, MoveQuery, MoveResponse, NavigateResponse,
     NewGameResponse, PerftResponse, PieceInfoResponse, PieceListResponse, PositionResponse,
-    SaveBody, SearchBody, SearchResponse, SearchStats, StatusResponse, UndoBody, UndoResponse,
+    RepetitionResponse, SaveBody, SearchBody, SearchResponse, SearchStats, StatusResponse,
+    UndoBody, UndoResponse,
 };
 use crate::server::{
     GameState as ServerGameState, SessionGame, UndoSnapshot, apply_move_to_board, record_move,
@@ -295,6 +297,9 @@ pub async fn get_status(SessionGame(game): SessionGame) -> Json<StatusResponse> 
         move_log: state.move_log.clone(),
         tsfen: state.board.to_tsfen(),
         version: state.version,
+        repetition_count: state.board.repetition_count(),
+        repetition_limit: crate::types::REPETITION_LIMIT,
+        repetition_reached: state.board.repetition_reached(),
     })
 }
 
@@ -638,6 +643,7 @@ pub async fn post_new_game(SessionGame(game): SessionGame) -> Json<NewGameRespon
 ///
 /// Returns an error for invalid input or conflicting game state.
 pub async fn post_move(
+    State(app): State<Arc<crate::server::AppState>>,
     SessionGame(game): SessionGame,
     Json(body): Json<MoveBody>,
 ) -> Result<Json<MoveResponse>, ApiError> {
@@ -686,6 +692,12 @@ pub async fn post_move(
     if !ok {
         return Ok(failed_move_response("Illegal move"));
     }
+
+    // Notify SSE subscribers of the human move.
+    crate::server::broadcast_sse(
+        &app,
+        &crate::server::sse_event(&app, &state, "move", "human move applied"),
+    );
 
     let resp = crate::server::board_to_response(&state);
     Ok(Json(MoveResponse {
@@ -914,6 +926,12 @@ pub async fn post_ai_move(
         state.game_over = true;
     }
 
+    // Notify SSE subscribers of the AI move.
+    crate::server::broadcast_sse(
+        &app,
+        &crate::server::sse_event(&app, &state, "ai-move", "AI move applied"),
+    );
+
     let resp = crate::server::board_to_response(&state);
     Ok(Json(MoveResponse {
         ok: true,
@@ -1124,4 +1142,143 @@ pub async fn post_goto(
         ply,
         timeline_len: ply,
     })
+}
+
+/// Returns repetition information for the current position: how many times
+/// it has occurred, the repetition limit (3 by default), and whether the
+/// three-fold repetition draw has been reached.
+///
+/// # Panics
+/// Panics if the game mutex is poisoned.
+pub async fn get_repetition(SessionGame(game): SessionGame) -> Json<RepetitionResponse> {
+    let state = game
+        .lock()
+        .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
+    Json(RepetitionResponse {
+        repetition_count: state.board.repetition_count(),
+        repetition_limit: crate::types::REPETITION_LIMIT,
+        repetition_reached: state.board.repetition_reached(),
+        tsfen: state.board.to_tsfen(),
+        side_to_move: state.board.side_to_move() as u8,
+    })
+}
+
+// ============================================================
+// GET /api/sse/state — Server-Sent Events stream
+// ============================================================
+
+/// Server-Sent Events stream. Subscribes to the app's broadcast channel and
+/// emits `data: {json}\n\n` frames for every game state change.
+///
+/// Clients connect once and receive live updates (moves, AI moves, undo,
+/// forward, goto, new-game, position, repetition, game-over) without
+/// polling. The connection stays open until the client disconnects.
+///
+/// # Panics
+/// Panics if the game mutex is poisoned when taking the initial snapshot.
+pub async fn sse_state(
+    State(app): State<Arc<crate::server::AppState>>,
+    SessionGame(game): SessionGame,
+) -> axum::response::Response {
+    let rx = app.sse_broadcaster.subscribe();
+
+    // Take an initial snapshot so the client starts in sync.
+    let initial = {
+        let state = game
+            .lock()
+            .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
+        crate::server::sse_event(&app, &state, "state", "initial snapshot")
+    };
+    let initial_json = serde_json::to_string(&initial).unwrap_or_default();
+
+    let stream = async_stream_impl(rx, initial_json);
+
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/event-stream; charset=utf-8",
+            ),
+            (
+                axum::http::header::CACHE_CONTROL,
+                "no-cache",
+            ),
+            (
+                axum::http::header::CONNECTION,
+                "keep-alive",
+            ),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// Minimal SSE stream implementation (avoids adding the `async-stream` crate).
+/// Pulls events from the broadcast receiver and formats them as SSE frames.
+struct SseStream {
+    rx: tokio::sync::broadcast::Receiver<crate::server::types::SseEvent>,
+    first: Option<String>,
+    done: bool,
+}
+
+impl SseStream {
+    fn new(
+        rx: tokio::sync::broadcast::Receiver<crate::server::types::SseEvent>,
+        first: String,
+    ) -> Self {
+        Self { rx, first: Some(first), done: false }
+    }
+}
+
+impl Unpin for SseStream {}
+
+impl futures_core::stream::Stream for SseStream {
+    type Item = Result<bytes::Bytes, std::io::Error>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+
+        // Yield the initial snapshot first.
+        if let Some(frame) = this.first.take() {
+            return std::task::Poll::Ready(Some(Ok(bytes::Bytes::from(frame))));
+        }
+
+        if this.done {
+            return std::task::Poll::Ready(None);
+        }
+
+        // Non-blocking receive; SSE is best-effort so we never block the
+        // async executor — we register for wakeup and return Pending instead.
+        match this.rx.try_recv() {
+            Ok(event) => {
+                let payload = serde_json::to_string(&event).unwrap_or_default();
+                std::task::Poll::Ready(Some(Ok(bytes::Bytes::from(
+                    format!("data: {payload}\n\n"),
+                ))))
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_n)) => {
+                // Fell behind — treat like empty and wait for more data.
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                this.done = true;
+                std::task::Poll::Ready(None)
+            }
+        }
+    }
+}
+
+fn async_stream_impl(
+    rx: tokio::sync::broadcast::Receiver<crate::server::types::SseEvent>,
+    initial_json: String,
+) -> SseStream {
+    SseStream::new(rx, format!("data: {initial_json}\n\n"))
 }
