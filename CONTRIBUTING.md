@@ -50,8 +50,9 @@ Before submitting a PR
 - Run `cargo build --all-targets` and keep it warning-free.
 - Update documentation if your change affects the public API or behavior
   (README.md, docs/ARCHITECTURE.md, docs/MODULE_GUIDE.md,
-  examples/README.md, training/README.md and the CLI `--help` / `help`
-  texts must stay in sync with what the engine actually does).
+  examples/README.md, training/README.md, docs/WEB.md, the CLI
+  `--help` / `help` texts and the web frontend must stay in sync with what the
+  engine actually does).
 
 Performance work — use the automation instead of hand-typed timing loops:
 

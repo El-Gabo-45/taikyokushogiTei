@@ -27,6 +27,19 @@ state machine (init/play/undo/AI/analysis/auto-play guard), the pure view
 helpers (flip, zoom clamp, score formatting/chart), the kanji table and the
 game-file exporters (JSON shape/CLI compatibility and PGN tags/move text).
 
+## Tooling (lint / type check / tests / format)
+
+- Type check: `npx tsc --noEmit` (also run by `npm run build` as part of
+  `tsc && vite build`).
+- Lint: `npm run lint` (ESLint 9 flat config, `eslint.config.js`, over `src`).
+- Tests: `npm test` (Vitest, `vitest.config.ts`).
+- From the repository root these are wrapped by the Makefile:
+  `make web-lint`, `make web-typecheck`, `make web-test`, `make web-check`
+  (lint + typecheck + test).
+- **Formatting**: no dedicated TypeScript formatter is installed/configured
+  (no prettier). Formatting is verified via the TypeScript/ESLint toolchain
+  above.
+
 ## Game export
 
 The **Export JSON** button below the move log downloads the current game

@@ -10,6 +10,26 @@ The server (REST API + static web frontend, port 8000) lives behind the
 # Then open http://localhost:8000 in your browser
 ```
 
+## Frontend tooling (TypeScript / web/)
+
+The browser GUI is TypeScript (Vite + TypeScript + vitest + ESLint, no
+framework, no bundler beyond Vite). Tooling and commands:
+
+| Check | Command | Notes |
+| --- | --- | --- |
+| Install | `cd web && npm install` | Node.js 20.19+ / 22.12+ and `npm` required (Vite 8). npm is the configured package manager (no pnpm/yarn/bun wrapper). |
+| Dev server | `cd web && npm run dev` | Vite dev server; the Rust server serves the built `web/dist`. |
+| Build | `cd web && npm run build` | Runs `tsc && vite build`. |
+| Type check | `cd web && npx tsc --noEmit` (or `make web-typecheck`) | Verifier of the TypeScript code. |
+| Lint | `cd web && npm run lint` (or `make web-lint`) | ESLint 9 flat config (`eslint.config.js`) over `src/**` with `@eslint/js` + `typescript-eslint` recommended and `@typescript-eslint/no-explicit-any: error`. |
+| Tests | `cd web && npm test` (or `make web-test`) | Vitest (`vitest.config.ts`), 103 tests as of the last run. |
+| All checks | `make web-check` | lint + typecheck + test in one command. |
+
+**Formatter**: there is **no dedicated TypeScript formatter** in the project
+(prettier is not a dependency and no formatter script exists). Formatting
+is enforced through the ESLint/TS toolchain above; run `cd web && npx tsc
+--noEmit` and `npm run lint` before pushing web changes.
+
 ## Docker
 
 Docker Compose builds the Rust server and the Vite frontend into a small

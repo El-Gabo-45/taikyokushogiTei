@@ -333,6 +333,11 @@ you need during development: `fmt --check`, host clippy, aarch64 cross-clippy,
 MSRV check and the lib/integration/doc tests via **`scripts/verify.sh`**; the
 aarch64 and MSRV steps skip with a hint when those toolchains are missing.
 
+**Web frontend gate** — `make web-check` runs the TypeScript side of the local
+gate (`web`: ESLint, `tsc --noEmit` and the Vitest suite via `npm run lint`,
+`npx tsc --noEmit`, `npm test`). The frontend has **no dedicated formatter**
+beyond that toolchain (no prettier is configured).
+
 **Mutation testing (optional, manual)** — if `cargo-mutants` is installed,
 `cargo mutants` generates small syntactic mutations and runs tests against
 them. This is not a CI gate. Results go to the ignored `mutants.out/` directory;

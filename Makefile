@@ -10,6 +10,11 @@ NET    ?= nets/tk.tkn
 EPOCHS ?= 10
 PY     ?= python3
 ZSTD   ?= zstd
+CARGO   ?= cargo
+# Extra LLVM CPU flags are opt-in so the default release build remains
+# runnable on every supported x86-64 CPU.  Use one of the SIMD profiles below
+# for local strength/speed testing, or override SIMD_RUSTFLAGS directly.
+SIMD_RUSTFLAGS ?=
 # Training device: auto (cuda -> mps -> cpu), or force cpu/cuda/mps.
 DEVICE ?= auto
 # CUDA wheel index used by `make nnue-gpu-setup` (override for your driver).
@@ -238,7 +243,7 @@ verify:
 #   make bench-nps    -> stats for the full report (`bench_nps`)
 #   make bench-ab     -> A/B two binaries, prints the per-metric delta
 
-.PHONY: check lint build bench bench-micro bench-nnue bench-nps
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps
 
 check:
 	$(MAKE) -s verify
@@ -247,7 +252,45 @@ lint:
 	$(MAKE) -s clippy
 
 build:
-	cargo build --release
+	$(CARGO) build --release
+
+# ── CPU/ISA-tuned release builds ────────────────────────────────
+# The engine already dispatches its hand-written SIMD kernels at runtime.
+# These targets additionally let LLVM optimize the rest of the engine for a
+# known CPU level.  `build` above deliberately stays portable.
+#
+# SSE profile: x86-64-v2 = SSE4.2 + POPCNT (about 2009+).
+# AVX profile: x86-64-v2 plus AVX1.
+# AVX2 profile: x86-64-v3 = AVX2 + FMA + BMI2.
+# AVX-512 profile: x86-64-v4 = AVX-512F/BW/CD/DQ/VL.
+# Native profile: every feature supported by the build machine; do not ship
+# this binary to another machine unless its CPU is known to match.
+check-x86:
+	@case "$$(uname -m)" in \
+		x86_64|amd64) ;; \
+		*) echo "SIMD x86-64 profiles require an x86_64 host (found $$(uname -m))" >&2; exit 2 ;; \
+	esac
+
+build-simd: check-x86
+	@test -n "$(SIMD_RUSTFLAGS)" || { \
+		echo "usage: make build-simd SIMD_RUSTFLAGS='-C target-cpu=...'" >&2; exit 2; \
+	}
+	RUSTFLAGS="$(RUSTFLAGS) $(SIMD_RUSTFLAGS)" $(CARGO) build --release
+
+build-sse:
+	$(MAKE) build-simd SIMD_RUSTFLAGS="-C target-cpu=x86-64-v2"
+
+build-avx:
+	$(MAKE) build-simd SIMD_RUSTFLAGS="-C target-cpu=x86-64-v2 -C target-feature=+avx"
+
+build-avx2:
+	$(MAKE) build-simd SIMD_RUSTFLAGS="-C target-cpu=x86-64-v3"
+
+build-avx512:
+	$(MAKE) build-simd SIMD_RUSTFLAGS="-C target-cpu=x86-64-v4"
+
+build-native:
+	RUSTFLAGS="$(RUSTFLAGS) -C target-cpu=native" $(CARGO) build --release
 
 bench:
 	bench-stat
@@ -315,6 +358,34 @@ wasm:
 
 pages:
 	bash scripts/build-pages.sh
+
+# ── Web frontend (TypeScript) ───────────────────────────────────
+# The browser GUI lives in web/ (Vite + TypeScript + vitest + eslint).
+# Requirements: Node.js 20.19+ or 22.12+ (Vite 8) and npm. The package manager
+# is npm (no pnpm/yarn/bun wrapper is configured).
+#   make web-lint       -> eslint src
+#   make web-typecheck  -> npx tsc --noEmit
+#   make web-test       -> vitest run
+#   make web-build      -> npm run build (tsc && vite build)
+#   make web-check      -> lint + typecheck + test
+.PHONY: web-build web-lint web-typecheck web-test web-check
+
+web-build:
+	cd web && npm run build
+
+web-lint:
+	cd web && npm run lint
+
+web-typecheck:
+	cd web && npx tsc --noEmit
+
+web-test:
+	cd web && npm test
+
+web-check:
+	$(MAKE) -s web-lint
+	$(MAKE) -s web-typecheck
+	$(MAKE) -s web-test
 
 # Container workflows (local build, run, and inspection).
 .PHONY: docker-config docker-build docker-update docker-up docker-down docker-logs
