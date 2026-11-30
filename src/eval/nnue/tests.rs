@@ -29,6 +29,36 @@ fn net() -> Arc<Network> {
     Arc::new(Network::random(42))
 }
 
+/// The runtime-dispatched AVX2 forward pass must be bit-identical to the
+/// portable build. Skipped (not failed) on CPUs without AVX2, where the
+/// AVX2 code cannot legally execute.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_forward_matches_the_scalar_path() {
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let n = Network::random(7);
+    let mut acc = Accumulator::zero();
+    for p in 0..2usize {
+        for (i, a) in acc.acc[p].iter_mut().enumerate() {
+            // Varied values, including negative ones and values that clip.
+            *a = (i as i32 * 97 + p as i32 * 31) % 400 - 200;
+        }
+        for (b, q) in acc.psqt[p].iter_mut().enumerate() {
+            *q = ((p * OUT_BUCKETS + b) as i32) * 7 - 21;
+        }
+    }
+    for bucket in 0..OUT_BUCKETS {
+        for stm in 0..2u8 {
+            let scalar = n.forward_scalar(&acc, stm, bucket);
+            // SAFETY: AVX2 was detected at runtime above.
+            let avx2 = unsafe { n.forward_avx2(&acc, stm, bucket) };
+            assert_eq!(scalar, avx2, "bucket {bucket}, stm {stm}");
+        }
+    }
+}
+
 #[test]
 fn explain_reports_the_forward_pass_and_refresh_parity() {
     let n = net();

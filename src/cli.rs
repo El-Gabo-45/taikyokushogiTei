@@ -1455,6 +1455,10 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                 taikyokushogi::num_piece_types()
             );
             println!(
+                "simd: NNUE forward = {} (runtime-detected; other code uses the build target)",
+                taikyokushogi::nnue::simd_backend()
+            );
+            println!(
                 "evaluator: {} (setoption net <path|none>){}{}",
                 if opt.net.is_some() {
                     "NNUE"
@@ -2799,7 +2803,7 @@ mod tests {
             &mut hist
         ));
         let roots = taikyokushogi::searcher_root_candidates(&opt.searcher, 8);
-        assert!(!roots.is_empty());
+        assert_ne!(roots.len(), 0, "root candidates should not be empty");
         assert!(
             roots.iter().all(|(m, _)| move_name(m) == upper),
             "root candidates must all be `{upper}`, got {:?}",

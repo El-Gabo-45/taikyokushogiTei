@@ -134,6 +134,90 @@ impl SplitMix {
     }
 }
 
+/// Runtime AVX2 detection for the NNUE forward pass.
+///
+/// `is_x86_feature_detected!` caches the CPUID result in an atomic, so the
+/// check is a predictable load + branch. On non-x86-64 targets the AVX2 path
+/// does not exist and this function is not compiled.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn avx2_supported() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
+
+/// Name of the runtime SIMD backend used by the NNUE forward pass.
+#[must_use]
+pub fn simd_backend() -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if avx2_supported() {
+            return "avx2";
+        }
+    }
+    "scalar"
+}
+
+/// Body of the NNUE forward pass, shared by the scalar and AVX2 entry points.
+///
+/// It is *expanded* rather than called so that the AVX2 build of the forward
+/// pass lets LLVM vectorise every loop with the wider registers even though
+/// the rest of the crate targets the portable baseline. The arithmetic is
+/// integer-only, so both builds produce bit-identical results.
+macro_rules! forward_impl {
+    ($net:expr, $acc:expr, $stm:expr, $bucket:expr) => {{
+        let net = $net;
+        let acc = $acc;
+        let stm = $stm;
+        let bucket = $bucket;
+
+        let us = &acc.acc[stm as usize];
+        let them = &acc.acc[(stm ^ 1) as usize];
+
+        let mut pw = [0i32; L1];
+        for i in 0..L1 {
+            pw[i] = (clip(us[i]) * clip(them[i])) >> 7;
+        }
+
+        let w0 = &net.fc0_w[bucket * L1 * H1..][..L1 * H1];
+        let mut s0 = [0i32; H1];
+        s0.copy_from_slice(&net.fc0_b[bucket * H1..][..H1]);
+        for i in 0..L1 {
+            let p = pw[i];
+            if p != 0 {
+                let row = &w0[i * H1..][..H1];
+                for j in 0..H1 {
+                    s0[j] += p * i32::from(row[j]);
+                }
+            }
+        }
+        let mut h0 = [0i32; H1];
+        for j in 0..H1 {
+            h0[j] = (s0[j] >> 6).clamp(0, 127);
+        }
+
+        let w1 = &net.fc1_w[bucket * H1 * H2..][..H1 * H2];
+        let mut s1 = [0i32; H2];
+        s1.copy_from_slice(&net.fc1_b[bucket * H2..][..H2]);
+        for i in 0..H1 {
+            let p = h0[i];
+            let row = &w1[i * H2..][..H2];
+            for j in 0..H2 {
+                s1[j] += p * i32::from(row[j]);
+            }
+        }
+
+        let w2 = &net.fc2_w[bucket * H2..][..H2];
+        let mut out = net.fc2_b[bucket];
+        for j in 0..H2 {
+            out += (s1[j] >> 6).clamp(0, 127) * i32::from(w2[j]);
+        }
+
+        // `/` truncates toward zero (as the Python reference does explicitly).
+        let ps = (acc.psqt[stm as usize][bucket] - acc.psqt[(stm ^ 1) as usize][bucket]) / 2;
+        (ps, out, (ps + out) / FV_SCALE)
+    }};
+}
+
 impl Network {
     /// Number of feature planes (`2 * classes`).
     #[must_use]
@@ -241,53 +325,40 @@ impl Network {
 
     /// Integer forward pass. Returns `(psqt_term, dense_out, total)` before
     /// the final clamp; `total` is the evaluation from the side to move.
+    ///
+    /// When the CPU supports AVX2 (and the target is x86-64) the whole pass
+    /// runs through a `#[target_feature]` build so LLVM can vectorise it with
+    /// the wider registers; otherwise the portable scalar body is used. Both
+    /// variants do exactly the same integer arithmetic.
     #[must_use]
     pub fn forward(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
-        let us = &acc.acc[stm as usize];
-        let them = &acc.acc[(stm ^ 1) as usize];
-
-        let mut pw = [0i32; L1];
-        for i in 0..L1 {
-            pw[i] = (clip(us[i]) * clip(them[i])) >> 7;
-        }
-
-        let w0 = &self.fc0_w[bucket * L1 * H1..][..L1 * H1];
-        let mut s0 = [0i32; H1];
-        s0.copy_from_slice(&self.fc0_b[bucket * H1..][..H1]);
-        for i in 0..L1 {
-            let p = pw[i];
-            if p != 0 {
-                let row = &w0[i * H1..][..H1];
-                for j in 0..H1 {
-                    s0[j] += p * i32::from(row[j]);
-                }
+        #[cfg(target_arch = "x86_64")]
+        {
+            if avx2_supported() {
+                // SAFETY: the branch above verified AVX2 support at runtime;
+                // the function performs no memory-unsafe work beyond what the
+                // safe body already does, and needs no extra preconditions.
+                return unsafe { self.forward_avx2(acc, stm, bucket) };
             }
         }
-        let mut h0 = [0i32; H1];
-        for j in 0..H1 {
-            h0[j] = (s0[j] >> 6).clamp(0, 127);
-        }
+        self.forward_scalar(acc, stm, bucket)
+    }
 
-        let w1 = &self.fc1_w[bucket * H1 * H2..][..H1 * H2];
-        let mut s1 = [0i32; H2];
-        s1.copy_from_slice(&self.fc1_b[bucket * H2..][..H2]);
-        for i in 0..H1 {
-            let p = h0[i];
-            let row = &w1[i * H2..][..H2];
-            for j in 0..H2 {
-                s1[j] += p * i32::from(row[j]);
-            }
-        }
+    /// Portable (baseline-target) build of the forward pass.
+    #[inline]
+    fn forward_scalar(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
 
-        let w2 = &self.fc2_w[bucket * H2..][..H2];
-        let mut out = self.fc2_b[bucket];
-        for j in 0..H2 {
-            out += (s1[j] >> 6).clamp(0, 127) * i32::from(w2[j]);
-        }
-
-        // `/` truncates toward zero (as the Python reference does explicitly).
-        let ps = (acc.psqt[stm as usize][bucket] - acc.psqt[(stm ^ 1) as usize][bucket]) / 2;
-        (ps, out, (ps + out) / FV_SCALE)
+    /// AVX2 build of [`forward`](Self::forward). Identical integer math.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX2 (see `avx2_supported`).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn forward_avx2(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
     }
 
     /// Evaluation from the side to move, clamped to `±eval_limit`.
