@@ -60,10 +60,10 @@ pub struct Board {
     // pushes, undo_move pops back to the move's `cap_base`. Never cleared
     // during the search → zero heap allocations per apply/undo.
     cap_stack: Vec<(u16, Cell)>,
-    // ── BITBOARD OCCUPANCY ────────────────────────────────────────
-    // Occupancy per color: fast attack generation and check detection
+    // ── OCCUPANCY ─────────────────────────────────────────────────
+    // Friendly occupancy per color, used by the hand-crafted king-safety
+    // term (`eval::king_safety`). Move generation uses `cells`/piece lists.
     pub occupancy: [Bitboard1296; 2], // [0]=BLACK, [1]=WHITE
-    pub all_occupancy: Bitboard1296,
 }
 
 impl Clone for Board {
@@ -85,7 +85,6 @@ impl Clone for Board {
             cap_stack: self.cap_stack.clone(),
             nnue: self.nnue.clone(),
             occupancy: self.occupancy,
-            all_occupancy: self.all_occupancy,
         }
     }
 }
@@ -115,7 +114,6 @@ impl Board {
             cap_stack: Vec::new(),
             nnue: self.nnue.as_ref().map(|st| Box::new(st.without_history())),
             occupancy: self.occupancy,
-            all_occupancy: self.all_occupancy,
         }
     }
 }
@@ -193,7 +191,6 @@ impl Board {
             cap_stack: Vec::with_capacity(256),
             nnue: None,
             occupancy: [Bitboard1296::new(), Bitboard1296::new()],
-            all_occupancy: Bitboard1296::new(),
         }
     }
 
@@ -213,7 +210,6 @@ impl Board {
         self.history.clear();
         self.cap_stack.clear();
         self.occupancy = [Bitboard1296::new(), Bitboard1296::new()];
-        self.all_occupancy = Bitboard1296::new();
 
         // Place Black's pieces (rows 24-35)
         for (rank_idx, rank_str) in pieces::SETUP_RANKS.iter().enumerate() {
@@ -250,9 +246,8 @@ impl Board {
         self.piece_list[c][idx] = sq as u16;
         self.piece_list_len[c] = idx + 1;
 
-        // Update bitboards
+        // Update occupancy
         self.occupancy[c].set_usize(sq);
-        self.all_occupancy.set_usize(sq);
 
         // Update incremental material score
         let val = pieces::value(pt);
@@ -488,7 +483,6 @@ impl Board {
             self.psqt_score += from_psq;
         }
         self.occupancy[c].clear_usize(from);
-        self.all_occupancy.clear_usize(from);
         if pieces::is_royal(pt) {
             self.remove_sq_from_royal_list(from, c);
         }
@@ -551,7 +545,6 @@ impl Board {
         self.cells[to] = make_cell(final_pt, color);
         self.add_sq_to_piece_list(to, c);
         self.occupancy[c].set_usize(to);
-        self.all_occupancy.set_usize(to);
         if pieces::is_royal(final_pt) {
             let ri = self.royal_count[c];
             self.royal_list[c][ri] = to as u16;
@@ -619,7 +612,6 @@ impl Board {
             let dest_c = cell_color(dest_cell) as usize;
             self.remove_sq_from_piece_list(to, dest_c);
             self.occupancy[dest_c].clear_usize(to);
-            self.all_occupancy.clear_usize(to);
             if pieces::is_royal(dest_pt) {
                 self.remove_sq_from_royal_list(to, dest_c);
             }
@@ -632,7 +624,6 @@ impl Board {
         self.cells[from] = undo.from_cell;
         self.add_sq_to_piece_list(from, orig_c);
         self.occupancy[orig_c].set_usize(from);
-        self.all_occupancy.set_usize(from);
         if pieces::is_royal(orig_pt) {
             self.royal_list[orig_c][self.royal_count[orig_c]] = from as u16;
             self.royal_count[orig_c] += 1;
@@ -649,14 +640,13 @@ impl Board {
         }
     }
 
-    /// Re-insert a saved cell into the piece lists, bitboards and royal list.
+    /// Re-insert a saved cell into the piece lists, occupancy and royal list.
     fn restore_piece(&mut self, sq: usize, cell: Cell) {
         let pt = cell_piece(cell);
         let c = cell_color(cell) as usize;
         self.cells[sq] = cell;
         self.add_sq_to_piece_list(sq, c);
         self.occupancy[c].set_usize(sq);
-        self.all_occupancy.set_usize(sq);
         if pieces::is_royal(pt) {
             self.royal_list[c][self.royal_count[c]] = sq as u16;
             self.royal_count[c] += 1;
@@ -682,7 +672,6 @@ impl Board {
         self.piece_list_len = [0; 2];
         self.royal_count = [0; 2];
         self.occupancy = [Bitboard1296::new(), Bitboard1296::new()];
-        self.all_occupancy = Bitboard1296::new();
         self.material_score = 0;
         self.psqt_score = 0;
 
@@ -699,7 +688,6 @@ impl Board {
                 self.piece_list[c][idx] = sq as u16;
                 self.piece_list_len[c] = idx + 1;
                 self.occupancy[c].set_usize(sq);
-                self.all_occupancy.set_usize(sq);
                 // Rebuild material score
                 let val = pieces::value(pt);
                 if color == BLACK {
@@ -731,9 +719,8 @@ impl Board {
         }
         let pt = cell_piece(cell);
         let color = cell_color(cell) as usize;
-        // Update bitboards BEFORE removing from list (we need cell info)
+        // Update occupancy BEFORE removing from list (we need cell info)
         self.occupancy[color].clear_usize(sq);
-        self.all_occupancy.clear_usize(sq);
         self.remove_sq_from_piece_list(sq, color);
         if pieces::is_royal(pt) {
             self.remove_sq_from_royal_list(sq, color);

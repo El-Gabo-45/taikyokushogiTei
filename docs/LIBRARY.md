@@ -106,8 +106,8 @@ crate-internal.
 | `src/types/` | Constants, cell encoding, square math, `Move`/`UndoInfo`, tables |
 | `src/eval/` | Hand-crafted evaluator + NNUE evaluator (`nnue/` sub-tree) |
 | `src/search/` | PVS, Lazy SMP, transposition table, heuristics, ordering, `Searcher`, `SearchConfig` |
-| `src/attack.rs` | Bitboard attack generation |
-| `src/bitboard.rs` | 36×36 wide bitboards (21 u64 words) |
+| `src/attack.rs` | Precomputed ray/jump attack templates |
+| `src/bitboard.rs` | Occupancy + king threat-zone bitboards (21 u64 words) |
 | `src/pieces.rs` | 301 piece definitions, Betza parser, promotions, setup |
 | `src/tsfen.rs` | TSFEN position encoding/decoding |
 | `src/elo.rs` | Engine-vs-engine matches, Elo + 95% CI, SPRT (`EngineConfig`, `MatchConfig`, `Sprt`) |

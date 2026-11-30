@@ -103,12 +103,50 @@ pub(crate) fn king_safety(board: &Board, color: u8) -> i32 {
         return 0;
     }
 
-    // Use the precomputed 5x5 threat zone around the king and intersect
-    // with friendly occupancy — O(1) bitboard AND + popcount instead of
-    // a 5x5 loop with bounds checks.
+    // Intersect the precomputed threat zone (8 rays + radius-3 box) with
+    // friendly occupancy — one AND + popcount instead of walking every
+    // friendly piece.
     let zone = crate::bitboard::threat_zone_table().zone(king_sq as usize);
     let friendly = board.occupancy[color as usize].and_new(zone);
     let defenders = friendly.count() as i32;
 
     defenders * 5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Board, INVALID_SQ, NUM_SQUARES, WHITE, king_safety};
+    use crate::types::{BLACK, EMPTY_CELL, cell_color, sq_col, sq_row};
+
+    /// The bitboard path must count exactly the friendly pieces that lie on
+    /// one of the king's eight rays or in its radius-3 box.
+    #[test]
+    fn king_safety_matches_a_brute_force_scan() {
+        let mut board = Board::new();
+        board.setup_initial();
+
+        for color in [BLACK, WHITE] {
+            let king = board.king_square(color) as usize;
+            if king == INVALID_SQ as usize || king >= NUM_SQUARES {
+                continue;
+            }
+            let (kr, kc) = (sq_row(king) as i32, sq_col(king) as i32);
+            let mut expected = 0;
+            for (sq, &cell) in board.cells.iter().enumerate() {
+                if cell == EMPTY_CELL || cell_color(cell) != color {
+                    continue;
+                }
+                let (dr, dc) = (sq_row(sq) as i32 - kr, sq_col(sq) as i32 - kc);
+                if dr == 0 && dc == 0 {
+                    continue;
+                }
+                let on_ray = dr == 0 || dc == 0 || dr.abs() == dc.abs();
+                let near = dr.abs() <= 3 && dc.abs() <= 3;
+                if on_ray || near {
+                    expected += 1;
+                }
+            }
+            assert_eq!(king_safety(&board, color), expected * 5, "color {color}");
+        }
+    }
 }

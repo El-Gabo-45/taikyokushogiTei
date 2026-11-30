@@ -259,8 +259,8 @@ taikyokushogiTei/
       core.rs           #   Board struct, apply_move/undo_move, game_result(), NNUE accumulator
     movegen/            # Legal move generation (no check filtering — variant has no check)
       core.rs           #   sliding, jumping, range capture, igui, promotion, dedup
-    attack.rs           # Attack / ray bitboards
-    bitboard.rs         # Bitboard helpers
+    attack.rs           # Precomputed ray/jump attack templates
+    bitboard.rs         # Occupancy and king threat-zone bitboards
     search/             # PVS + TT + move ordering + pruning + quiescence + Lazy SMP
       mod.rs            #   Entry point: iterative deepening + aspiration windows + search_threads
       params.rs         #   Every tunable constant in one place (incl. DEFAULT_THREADS/MAX_THREADS)

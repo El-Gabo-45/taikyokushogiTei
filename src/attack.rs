@@ -29,7 +29,7 @@
 //! `pieces::movement` for correctness.
 //!
 //! Reference: docx §5.3 "Bitboards y Estructuras de Datos Incrementales" —
-//! bitboard-based generation scales with the board perimeter, not the area.
+//! template-based generation scales with the board perimeter, not the area.
 
 use crate::board::Board;
 use crate::pieces;
@@ -181,7 +181,7 @@ pub fn templates() -> &'static [[Template; 2]] {
 /// Generate tactical (capture / promotion / igui / mid-capture) moves into a
 /// caller-owned buffer, in one pass over the moving side's pieces.
 ///
-/// This is the fast bitboard generator used by the search (root and interior
+/// This is the fast template generator used by the search (root and interior
 /// nodes): for each piece it walks the flat attack template, checking
 /// occupancy for slides and enemy occupancy for jumps. Hooks,
 /// range-capturers **and** lion mid-captures are all handled natively here

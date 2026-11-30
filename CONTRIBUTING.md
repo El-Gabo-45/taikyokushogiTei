@@ -12,7 +12,7 @@ The crate is organized into layers with strict visibility rules:
 | Internal core | `src/board/`, `src/movegen/`, `src/types/` | `mod` (private) | Board state, move generation, core types and tables |
 | Evaluation | `src/eval/` | `mod` (private) | Hand-crafted + NNUE evaluators |
 | Search | `src/search/` | `mod` (private) | PVS, Lazy SMP, TT, heuristics, ordering |
-| Supporting | `src/attack.rs`, `src/bitboard.rs`, `src/pieces.rs`, `src/tsfen.rs` | `mod` (private) | Bitboards, attack tables, piece definitions, TSFEN |
+| Supporting | `src/attack.rs`, `src/bitboard.rs`, `src/pieces.rs`, `src/tsfen.rs` | `mod` (private) | Occupancy/threat-zone bitboards, attack templates, piece definitions, TSFEN |
 | Binaries | `src/main.rs`, `src/cli.rs`, `src/debug_cli.rs`, `src/selfplay_main.rs`, `src/nnue_main.rs`, `src/usi_main.rs`, `src/atsi_main.rs` | `[[bin]]` | Server, CLI, debug harness, self-play, NNUE tools, USI and ATSI front-ends |
 | Libraries | `src/elo.rs`, `src/selfplay.rs`, `src/python.rs` | `pub mod` / `mod` | Elo measurement, self-play engine, Python bindings |
 | GPU detect | `src/gpu.rs` | `pub mod` (feature `gpu-detect`) | Enumerate Vulkan/Metal/DX12/GL adapters via `wgpu` |

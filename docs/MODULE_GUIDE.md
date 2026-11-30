@@ -15,8 +15,8 @@ src/
   types/          — Core types, constants, cell encoding, tables
   eval/           — Hand-crafted + NNUE evaluators
   search/         — PVS, Lazy SMP, TT, heuristics, ordering
-  attack.rs       — Bitboard attack generation
-  bitboard.rs     — 36×36 wide bitboards (21 u64 words)
+  attack.rs       — Precomputed ray/jump attack templates
+  bitboard.rs     — Occupancy + king threat-zone bitboards (21 u64 words)
   pieces.rs       — 301 piece definitions, Betza parser, setup
   tsfen.rs        — TSFEN position encoding/decoding
   elo.rs          — Engine-vs-engine matches, Elo, SPRT
@@ -43,7 +43,7 @@ src/
 
 | File | Contents |
 | ------ | ---------- |
-| `core.rs` | `Board` struct (~50 fields), `Clone`, `new()`, `setup_initial()`, `place_piece()`, `at()`, `clone_without_history()`, `apply_move()`, `undo_move()`, `null_move()`, `undo_null_move()`, `king_square()`, `game_result()`, `display()`, bitboard occupancy maintenance, `set_network()`, NNUE accumulator updates |
+| `core.rs` | `Board` struct (~50 fields), `Clone`, `new()`, `setup_initial()`, `place_piece()`, `at()`, `clone_without_history()`, `apply_move()`, `undo_move()`, `null_move()`, `undo_null_move()`, `king_square()`, `game_result()`, `display()`, occupancy maintenance, `set_network()`, NNUE accumulator updates |
 | `mod.rs` | Re-exports `Board` as `crate::board::Board` |
 
 ### When to touch `board/`

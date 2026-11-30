@@ -69,7 +69,7 @@ pub fn dedup_piece_range(moves: &mut Vec<Move>, start: usize) {
     moves.truncate(write);
 }
 
-/// Push `m` without any dedup bookkeeping. Public so the fast bitboard path
+/// Push `m` without any dedup bookkeeping. Public so the fast template path
 /// in attack.rs builds promotion variants with identical rules in both
 /// generators; the per-piece `dedup_piece_range` pass removes duplicates after.
 #[inline]
@@ -131,11 +131,11 @@ fn jump_table() -> &'static [[[[u16; 8]; 2]; NUM_SQUARES]] {
 
 /// Generate pseudo-legal moves (fast, no legality filtering).
 ///
-/// Uses the flat bitboard attack templates (attack.rs) for the ~90% of
+/// Uses the flat attack templates (attack.rs) for the ~90% of
 /// pieces that are pure jumps/steps/slides/area/igui, avoiding heap-Vec
 /// `Movement` reads. When a special piece (hook, range-capturer, lion
 /// mid-capture) is present, falls back to the full `pieces::movement`
-/// path. Reference: docx §5.3 — bitboard generation scales with the
+/// path. Reference: docx §5.3 — template generation scales with the
 /// board perimeter.
 pub fn generate_pseudo_legal_moves(board: &Board) -> Vec<Move> {
     let mut moves = Vec::with_capacity(512);
@@ -207,7 +207,7 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
 /// Used by the search's quiet stage (Stage 2 in pvs.rs) so it does not
 /// regenerate captures already searched in Stage 1 (`generate_captures_bb_into`).
 ///
-/// For `tmpl.valid` pieces (the ~90% that use the fast bitboard path),
+/// For `tmpl.valid` pieces (the ~90% that use the fast template path),
 /// `fast_piece_quiets` emits each destination at most once, so no dedup pass
 /// is needed. For special pieces we generate all moves then compact to quiets
 /// only — special pieces are rare on the board so the cost is negligible.
@@ -523,7 +523,7 @@ fn can_promote(pt: u16) -> bool {
     pieces::promotes_to(pt).is_some()
 }
 
-/// Add a move with promotion-variant handling (public: the fast bitboard
+/// Add a move with promotion-variant handling (public: the fast template
 /// path in attack.rs delegates here so promotion rules are identical in
 /// both generators).
 #[allow(clippy::too_many_arguments)]
