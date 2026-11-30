@@ -9,19 +9,6 @@ downloads a new binary if available. (Download step is a stub.)
 """
 import argparse
 
-MANIFEST_URL = "https://example.com/taikyokushogiTei/manifest.json"
-
-
-def check_updates():
-    print(f"==> Checking manifest: {MANIFEST_URL}")
-    print("    (network fetch stub — implement with urllib/requests)")
-    return False
-
-
-def apply_update():
-    print("==> Applying engine update")
-    print("    (download and install stub — implement as needed)")
-
 
 def main():
     ap = argparse.ArgumentParser(description="Engine update checker.")
@@ -30,13 +17,11 @@ def main():
     args = ap.parse_args()
 
     if args.check:
-        has_update = check_updates()
-        print("✓ update available" if has_update else "✓ engine is up to date")
+        ap.error("automatic updates are unavailable: configure a real update manifest first")
     elif args.apply:
-        apply_update()
-        print("✓ update applied")
+        ap.error("automatic updates are unavailable: download and install are not implemented")
     else:
-        print("use --check or --apply")
+        ap.error("choose --check or --apply")
 
 
 if __name__ == "__main__":

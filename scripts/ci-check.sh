@@ -60,6 +60,21 @@ fi
 rustc --version
 cargo clippy --version
 
+# Keep deploy/ and scripts/ automation parseable even when optional linters
+# are not installed locally.
+step "automation syntax: shell and Python scripts"
+for script in scripts/*.sh deploy/*.sh; do
+    bash -n "$script"
+done
+python3 - <<'PY'
+import ast
+from pathlib import Path
+
+for directory in ("scripts", "deploy"):
+    for path in Path(directory).glob("*.py"):
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+PY
+
 # 2-6) Rust gates, exactly as the CI 'test' job runs them.
 step "cargo fmt --check"
 cargo fmt --check

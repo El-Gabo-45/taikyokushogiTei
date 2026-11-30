@@ -68,8 +68,8 @@ See [docs/WEB.md](docs/WEB.md#docker) for LAN/public deployment settings.
 
 A pushed `v*` tag is built automatically by `.github/workflows/release.yml` on
 native runners and published on the repository's GitHub Releases page. Use
-`make release VERSION=3.4.2` as the example for the current `3.4.1` release;
-replace it with the next valid `X.Y.Z` version. The guarded flow checks the
+The current engine release is `3.4.2`. Use `make release VERSION=X.Y.Z` with
+the next valid version. The guarded flow checks the
 version and working tree, runs local CI, updates version files, commits and
 tags, pushes the branch, then publishes the tag after remote CI passes (when
 `gh` is available). Avoid pushing a tag manually when you want those release

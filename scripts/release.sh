@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # One-command release: CI gates -> version bump -> commit -> tag -> push.
 #
-#   bash scripts/release.sh 3.4.2                          # example after version 3.4.1
-#   bash scripts/release.sh 3.4.2 "Release 3.4.2: fixed X" # custom commit message
-#   bash scripts/release.sh 3.4.2 [MSG] --dry-run          # plan only, changes nothing
-#   bash scripts/release.sh 3.4.2 [MSG] --no-push          # stop right before pushing
-#   bash scripts/release.sh 3.4.2 [MSG] --no-wait-ci       # publish without waiting for remote CI
-#   make release VERSION=3.4.2 [MSG="..."]                 # same thing, via make
+#   bash scripts/release.sh X.Y.Z                          # bump to the next version
+#   bash scripts/release.sh X.Y.Z "Release X.Y.Z: fixed X" # custom commit message
+#   bash scripts/release.sh X.Y.Z [MSG] --dry-run          # plan only, changes nothing
+#   bash scripts/release.sh X.Y.Z [MSG] --no-push          # stop right before pushing
+#   bash scripts/release.sh X.Y.Z [MSG] --no-wait-ci       # publish without waiting for remote CI
+#   make release VERSION=X.Y.Z [MSG="..."]                 # same thing, via make
 #
 # What it does, in order — it aborts at the first problem, BEFORE touching
 # anything, so a failed release never leaves a half-bumped tree:
 #   0. guards: X.Y.Z format, strictly greater than Cargo.toml, tag unused,
 #      on main/master, clean tree (untracked files are fine), not behind origin
 #   1. full CI gates: scripts/ci-check.sh (never tag red code again)
-#   2. bump in lockstep: Cargo.toml + Cargo.lock (verified!) + web/package.json
-#      + web/package-lock.json + web HTML (footer + JSON-LD version)
+#   2. bump in lockstep: Cargo.toml + Cargo.lock (verified!) + web package
+#      metadata + every tracked text file that mentions the old engine version
 #      (pyproject.toml needs nothing: version is dynamic, from Cargo.toml)
-#   3. commit ONLY the version files (including the HTML), with your message
+#   3. commit only the version-bearing files, with your message
 #   4. annotated tag vX.Y.Z (softprops/action-gh-release generates the notes)
 #   5. push main, WAIT for the remote CI run on that commit to be green
 #      (gh CLI; skips gracefully without it), then push the tag — the tag push
@@ -109,6 +109,12 @@ if git remote get-url origin >/dev/null 2>&1; then
 fi
 echo "    $CUR -> $VERSION on $BRANCH, tree clean, tag $TAG free"
 
+# Find every tracked text reference to the current engine version. The package
+# manifests are updated through their native tooling and lockfiles are excluded.
+mapfile -t VERSION_REF_FILES < <(git grep -IlF -e "$CUR" -- . \
+    ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' \
+    ':(exclude)web/package.json' ':(exclude)**/package-lock.json' || true)
+
 # ── dry run: show the plan and stop ────────────────────────────────────────
 if [ "$DRY_RUN" -eq 1 ]; then
     step "--dry-run: plan (nothing has been changed)"
@@ -118,13 +124,18 @@ if [ "$DRY_RUN" -eq 1 ]; then
      cargo update -w:       Cargo.lock refreshed and verified to say $VERSION (hard-fails otherwise)
      web/package.json:      version forced to $VERSION from Cargo.toml
      web/package-lock.json: version forced to $VERSION from Cargo.toml
-  3. git add Cargo.toml Cargo.lock web/package.json web/package-lock.json
+      tracked text references: every exact $CUR mention -> $VERSION
+  3. git add Cargo.toml Cargo.lock web/package.json web/package-lock.json + references above
      git commit -m "$MSG"
   4. git tag -a $TAG -m "$TAG"
   5. git push origin $BRANCH
      wait for the remote CI run on that commit to be green (gh CLI)
      git push origin $TAG                              # tag push publishes the GitHub Release
 PLAN
+    if [ "${#VERSION_REF_FILES[@]}" -gt 0 ]; then
+        printf '    version references to update:\n'
+        printf '      %s\n' "${VERSION_REF_FILES[@]}"
+    fi
     exit 0
 fi
 
@@ -133,7 +144,8 @@ step "CI gates (scripts/ci-check.sh)"
 bash scripts/ci-check.sh
 
 # ── 2) bump version files ──────────────────────────────────────────────────
-step "bump: Cargo.toml $CUR -> $VERSION (+ Cargo.lock + web, lockstep)"
+# ── 2) bump version files and every tracked text reference ─────────────────
+step "bump: $CUR -> $VERSION (Cargo + web + tracked text references)"
 
 [ "$(grep -c '^version = ' Cargo.toml)" = "1" ] \
     || die "unexpected Cargo.toml layout (not exactly one '^version =' line) — bump manually"
@@ -160,33 +172,27 @@ grep -q "\"version\": \"$VERSION\"" web/package-lock.json \
     || die "web/package-lock.json did not pick up $VERSION"
 echo "    web/package.json + package-lock.json say $VERSION ✓"
 
-# Also bump the engine version string in non-lock files that carry it
-# (e.g. web footer + JSON-LD softwareVersion). This must happen BEFORE the
-# commit so the shipped HTML already reports the new version. Lockfiles are
-# intentionally excluded: their 3.x.y entries are dependency versions, not the
-# engine version, and must not be touched by a blind sed.
+# Update every tracked text reference, including Markdown and generated web
+# HTML. Lockfiles are excluded because matching versions may be dependencies.
 ESC_CUR="$(printf '%s' "$CUR" | sed 's/[.]/\\./g')"
-for f in web/index.html web/dist/index.html; do
-    if [ -f "$f" ] && grep -qF "$CUR" "$f"; then
-        sed -i "s/${ESC_CUR}/${VERSION}/g" "$f"
-        echo "    updated $f ($CUR -> $VERSION)"
-    fi
+for f in "${VERSION_REF_FILES[@]}"; do
+    [ -f "$f" ] || continue
+    sed -i "s/${ESC_CUR}/${VERSION}/g" "$f"
+    echo "    updated $f ($CUR -> $VERSION)"
 done
 
-# Sanity check: any other tracked file still carrying the OLD version
-# ($CUR) is a candidate for manual update. Exclude lockfiles, target/ and
-# .git which legitimately hold old values.
-STRAY="$(git grep -l -- '$CUR' -- ':(exclude)Cargo.lock' ':(exclude)web/package-lock.json' ':(exclude)target/*' ':(exclude).git/*' 2>/dev/null || true)"
-if [ -n "$STRAY" ]; then
-    echo "    ⚠  These tracked files still show the old version $CUR — update manually:"
-    echo "$STRAY" | sed 's/^/        /'
-fi
+# Sanity check: no tracked text file outside lockfiles may retain the old
+# engine version after the synchronization pass above.
+STRAY="$(git grep -IlF -e "$CUR" -- . \
+    ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' \
+    ':(exclude)web/package.json' ':(exclude)**/package-lock.json' 2>/dev/null || true)"
+[ -z "$STRAY" ] || die "version synchronization incomplete; old version remains in: $STRAY"
 
 # ── 3) commit ──────────────────────────────────────────────────────────────
 step "commit: $MSG"
-# Include the HTML files so the version bump is actually committed and pushed.
-git add Cargo.toml Cargo.lock web/package.json web/package-lock.json \
-    web/index.html web/dist/index.html
+# Include every synchronized text reference so no version bump is left behind.
+git add -- Cargo.toml Cargo.lock web/package.json web/package-lock.json \
+    "${VERSION_REF_FILES[@]}"
 if git diff --cached --quiet; then
     echo "    nothing to commit (version files already at $VERSION) — continuing"
 else

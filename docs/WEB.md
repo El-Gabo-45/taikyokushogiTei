@@ -34,8 +34,8 @@ IMAGE_TAG=v3.4.2 docker compose pull
 IMAGE_TAG=v3.4.2 docker compose up -d --no-build
 ```
 
-`v3.4.2` is an example of the next tag after the current `v3.4.1`; use any
-release tag for which the container workflow has completed. The GHCR package
+`v3.4.2` is the current release tag; replace it with another published tag for
+which the container workflow has completed. The GHCR package
 may be private by default; use `docker login ghcr.io` or change its visibility
 in GitHub Packages before pulling without authentication.
 

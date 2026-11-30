@@ -229,9 +229,9 @@ phone-tunnel:
 # lockstep) -> commit -> annotated tag vX.Y.Z -> push. The tag push is what
 # publishes the GitHub Release (release.yml). Aborts at the first failed
 # guard, before touching anything; safe to re-run after a failed push.
-#   make release VERSION=3.4.2                 # example after version 3.4.1
-#   make release VERSION=3.4.2 MSG="Release 3.4.2: movegen + clippy fixes"
-#   Preview without changes:  bash scripts/release.sh 3.4.2 --dry-run
+#   make release VERSION=X.Y.Z
+#   make release VERSION=X.Y.Z MSG="Release X.Y.Z: summary"
+#   Preview without changes:  bash scripts/release.sh X.Y.Z --dry-run
 VERSION ?=
 MSG     ?=
 
