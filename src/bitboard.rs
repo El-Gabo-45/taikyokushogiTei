@@ -53,9 +53,15 @@ impl Bitboard1296 {
     /// Bitwise AND with another bitboard, store in self.
     pub fn and(&mut self, other: &Bitboard1296) {
         #[cfg(target_arch = "x86_64")]
-        if avx2_supported() {
-            // SAFETY: `avx2_supported` checked the CPU at runtime.
+        if crate::simd::avx2() {
+            // SAFETY: `crate::simd::avx2` checked the CPU at runtime.
             unsafe { self.and_avx2(other) };
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::avx() {
+            // SAFETY: `crate::simd::avx` checked the CPU at runtime.
+            unsafe { self.and_avx(other) };
             return;
         }
         for i in 0..U64_COUNT {
@@ -101,6 +107,46 @@ impl Bitboard1296 {
         }
     }
 
+    /// AVX1 build of [`and`](Self::and).
+    ///
+    /// Plain AVX has no 256-bit integer AND, so this uses the bitwise
+    /// `vandps` on 32-byte blocks (all `f32` bit patterns are valid, and the
+    /// loads never raise FP exceptions). Same 5-vector-plus-tail shape as
+    /// the AVX2 build, which still wins when available.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    // The unaligned loads/stores are deliberate (`Bitboard1296` has no
+    // 32-byte alignment guarantee), as is reinterpreting integer words as
+    // `f32` for the bitwise `vandps`.
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_avx(&mut self, other: &Bitboard1296) {
+        use core::arch::x86_64::{_mm256_and_ps, _mm256_loadu_ps, _mm256_storeu_ps};
+
+        let words = U64_COUNT - U64_COUNT % 4;
+        let mut i = 0;
+        while i < words {
+            // SAFETY: `i + 4 <= words <= U64_COUNT`, so both reads and the
+            // write stay inside the arrays.
+            unsafe {
+                let a = _mm256_loadu_ps(self.words.as_ptr().add(i).cast::<f32>());
+                let b = _mm256_loadu_ps(other.words.as_ptr().add(i).cast::<f32>());
+                _mm256_storeu_ps(
+                    self.words.as_mut_ptr().add(i).cast::<f32>(),
+                    _mm256_and_ps(a, b),
+                );
+            }
+            i += 4;
+        }
+        while i < U64_COUNT {
+            self.words[i] &= other.words[i];
+            i += 1;
+        }
+    }
+
     /// Return a new bitboard that is the AND of self and other.
     pub fn and_new(&self, other: &Bitboard1296) -> Bitboard1296 {
         let mut result = *self;
@@ -111,8 +157,8 @@ impl Bitboard1296 {
     /// Count the number of set bits.
     pub fn count(&self) -> u32 {
         #[cfg(target_arch = "x86_64")]
-        if popcnt_supported() {
-            // SAFETY: `popcnt_supported` checked the CPU at runtime.
+        if crate::simd::popcnt() {
+            // SAFETY: `crate::simd::popcnt` checked the CPU at runtime.
             return unsafe { self.count_popcnt() };
         }
         self.words.iter().map(|&w| w.count_ones()).sum()
@@ -128,23 +174,6 @@ impl Bitboard1296 {
     unsafe fn count_popcnt(&self) -> u32 {
         self.words.iter().map(|&w| w.count_ones()).sum()
     }
-}
-
-/// Runtime AVX2 detection for the wide bitboard operations.
-///
-/// `is_x86_feature_detected!` caches the CPUID result, so this is a
-/// predictable load plus branch on the (once-per-eval) AND path.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-fn avx2_supported() -> bool {
-    std::is_x86_feature_detected!("avx2")
-}
-
-/// Runtime POPCNT detection for [`Bitboard1296::count`].
-#[cfg(target_arch = "x86_64")]
-#[inline]
-fn popcnt_supported() -> bool {
-    std::is_x86_feature_detected!("popcnt")
 }
 
 /// For each square, the union of:
@@ -256,6 +285,23 @@ mod tests {
         let mut vector = a;
         // SAFETY: AVX2 was detected at runtime above.
         unsafe { vector.and_avx2(&b) };
+        for i in 0..U64_COUNT {
+            assert_eq!(vector.words[i], a.words[i] & b.words[i], "word {i}");
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx_and_matches_the_scalar_path() {
+        use super::U64_COUNT;
+        if !std::is_x86_feature_detected!("avx") {
+            return;
+        }
+        let a = sample(6);
+        let b = sample(7);
+        let mut vector = a;
+        // SAFETY: AVX was detected at runtime above.
+        unsafe { vector.and_avx(&b) };
         for i in 0..U64_COUNT {
             assert_eq!(vector.words[i], a.words[i] & b.words[i], "word {i}");
         }

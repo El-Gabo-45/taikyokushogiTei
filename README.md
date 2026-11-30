@@ -35,7 +35,7 @@ Developed with AI assistance in some parts of the code and documentation.
 
 ### Requirements
 
-- A recent stable **Rust toolchain** (edition 2024). **Cargo 1.85+** is
+- A recent stable **Rust toolchain** (edition 2024). **Cargo 1.89+** is
   required because `Cargo.lock` is written in version 4 format.
   Install Rust via [rustup](https://rustup.rs/) if you don't have it.
 - **Node.js + npm** only if you want to rebuild the `web/` frontend
@@ -78,13 +78,21 @@ musl build, and two glibc builds tuned for newer CPUs), Windows x86_64
 (`.zip`) and macOS (Apple Silicon + Intel).
 
 On Linux x86_64 the baseline `-gnu`/`-musl` archives stay the portable default
-for old CPUs. Two extra glibc archives are compiled with
-`-C target-cpu=x86-64-v2` (`linux-x86_64-gnu-v2`: SSE4.2 + POPCNT, ~2009+) and
-`-C target-cpu=x86-64-v3` (`linux-x86_64-gnu-v3`: AVX2 + FMA + BMI2, Haswell /
-Excavator and later). Pick one only if your CPU supports that level; they are
-faster across the whole engine, not just NNUE. The baseline binaries still use
-runtime AVX2 dispatch for NNUE and POPCNT for bitboard popcounts when the CPU
-has them. To build a tuned binary locally:
+for old CPUs. Extra tuned archives are published alongside them:
+
+| Archive suffix | Minimum CPU level | Build flags |
+| --- | --- | --- |
+| `-gnu-avx` | AVX1 + SSE4.2 + POPCNT (Sandy/Ivy Bridge, Bulldozer) | `-C target-cpu=x86-64-v2 -C target-feature=+avx` |
+| `-gnu-v2` | SSE4.2 + POPCNT (~2009+) | `-C target-cpu=x86-64-v2` |
+| `-gnu-v3` | AVX2 + FMA + BMI2 (Haswell / Excavator+) | `-C target-cpu=x86-64-v3` |
+| `-gnu-v4` | AVX-512 F/BW/CD/DQ/VL (Skylake-X+) | `-C target-cpu=x86-64-v4` |
+| `-musl-v3` | AVX2, fully static binary | `-C target-cpu=x86-64-v3` |
+
+Pick one only if your CPU supports that level; they are faster across the
+whole engine, not just NNUE. The baseline binaries still use runtime
+AVX-512/AVX2/AVX dispatch for NNUE and occupancy `and`, and POPCNT for
+bitboard popcounts, when the CPU has them (the `-gnu-avx` archive covers the
+AVX1 gap before AVX2). To build a tuned binary locally:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo build --release --features server

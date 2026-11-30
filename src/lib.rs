@@ -119,6 +119,8 @@ pub mod research;
 pub mod selfplay;
 #[cfg(feature = "server")]
 pub mod server;
+#[cfg(target_arch = "x86_64")]
+mod simd;
 mod tsfen;
 
 /// USI (Universal Shogi Interface) front-end: the [`usi`] module speaks the

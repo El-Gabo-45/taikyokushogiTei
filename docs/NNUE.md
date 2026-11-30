@@ -164,19 +164,32 @@ refreshes from the board. A board without a network pays nothing.
 ## SIMD and CPU targets
 
 The portable x86_64 build (the default and the baseline release archives)
-contains a scalar feature transformer and forward pass plus runtime-dispatched
-AVX2 versions of both: `vpmovsxwd` + `vpaddd`/`vpsubd` for `add`/`sub` (and
-therefore `refresh`) and a vectorised forward pass. AVX2 is selected with
-`is_x86_feature_detected!`, so the same binary runs on old CPUs and speeds up
-automatically on AVX2 machines. `Bitboard1296::count` likewise uses POPCNT at
-runtime when available, with a portable fallback.
+contains the scalar feature transformer and forward pass plus runtime-dispatched
+SIMD tiers. At each call the widest tier the CPU supports wins:
 
-Release archives for Linux x86_64 additionally include `-gnu-v2` and `-gnu-v3`
-builds (`-C target-cpu=x86-64-v2/v3`) that let the compiler use the wider ISA
-everywhere, including the parts without hand-written intrinsics. On aarch64
-(Apple Silicon and ARM Linux) NEON is part of the baseline target, so there is
-no runtime dispatch: the portable loops are auto-vectorised by LLVM for the
-target CPU. For a local build tuned to the current machine:
+| Tier | Selected by | What it covers |
+| --- | --- | --- |
+| AVX-512 | `avx512f` + `avx512bw` | 512-bit forward pass and `add`/`sub` (16 lanes) |
+| AVX2 | `avx2` | 256-bit forward pass, `vpmovsxwd` + `vpaddd`/`vpsubd` updates, occupancy `and` |
+| AVX1 | `avx` | VEX/SSE4.1 codegen for the forward pass and updates, `vandps` occupancy `and` |
+| scalar | always available | portable loops |
+
+The checks are cached CPUID flags (`is_x86_feature_detected!`), so a single
+binary runs on old CPUs and speeds up automatically on newer ones.
+`Bitboard1296::count` uses POPCNT at runtime when available, with a portable
+fallback. `nnue::simd_backend()` reports the tier in use (shown by the CLI
+`about` command).
+
+Stable Rust does not expose an `avx10` target feature yet, so there is no
+AVX10-specific tier: AVX10 CPUs use the AVX2 path (and AVX-512 where the CPU
+advertises it). On aarch64 (Apple Silicon and ARM Linux) NEON is part of the
+baseline target, so there is no runtime dispatch: the portable loops are
+auto-vectorised by LLVM for the target CPU.
+
+Release archives for Linux x86_64 add opt-in tuned builds (see the README
+table): `-gnu-avx` (AVX1), `-gnu-v2`, `-gnu-v3`, `-gnu-v4` (AVX-512) and the
+fully static `-musl-v3`. They compile the whole engine at that
+microarchitecture level. For a local build tuned to the current machine:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo build --release --features server

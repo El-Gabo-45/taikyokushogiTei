@@ -134,35 +134,30 @@ impl SplitMix {
     }
 }
 
-/// Runtime AVX2 detection for the NNUE forward pass.
-///
-/// `is_x86_feature_detected!` caches the CPUID result in an atomic, so the
-/// check is a predictable load + branch. On non-x86-64 targets the AVX2 path
-/// does not exist and this function is not compiled.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-fn avx2_supported() -> bool {
-    std::is_x86_feature_detected!("avx2")
-}
-
 /// Name of the runtime SIMD backend used by the NNUE forward pass.
 #[must_use]
 pub fn simd_backend() -> &'static str {
     #[cfg(target_arch = "x86_64")]
     {
-        if avx2_supported() {
+        if crate::simd::avx512() {
+            return "avx512";
+        }
+        if crate::simd::avx2() {
             return "avx2";
+        }
+        if crate::simd::avx() {
+            return "avx";
         }
     }
     "scalar"
 }
 
-/// Body of the NNUE forward pass, shared by the scalar and AVX2 entry points.
+/// Body of the NNUE forward pass, shared by the scalar and SIMD entry points.
 ///
-/// It is *expanded* rather than called so that the AVX2 build of the forward
-/// pass lets LLVM vectorise every loop with the wider registers even though
-/// the rest of the crate targets the portable baseline. The arithmetic is
-/// integer-only, so both builds produce bit-identical results.
+/// It is *expanded* rather than called so that a `#[target_feature]` build of
+/// the forward pass lets LLVM vectorise every loop with the widest registers
+/// even though the rest of the crate targets the portable baseline. The
+/// arithmetic is integer-only, so every build produces bit-identical results.
 macro_rules! forward_impl {
     ($net:expr, $acc:expr, $stm:expr, $bucket:expr) => {{
         let net = $net;
@@ -326,19 +321,27 @@ impl Network {
     /// Integer forward pass. Returns `(psqt_term, dense_out, total)` before
     /// the final clamp; `total` is the evaluation from the side to move.
     ///
-    /// When the CPU supports AVX2 (and the target is x86-64) the whole pass
-    /// runs through a `#[target_feature]` build so LLVM can vectorise it with
-    /// the wider registers; otherwise the portable scalar body is used. Both
-    /// variants do exactly the same integer arithmetic.
+    /// On x86-64 the pass runs through the widest `#[target_feature]` build
+    /// the CPU supports (AVX-512, AVX2 or AVX1) so LLVM can vectorise it with
+    /// the wider registers; otherwise the portable scalar body is used. Every
+    /// variant does exactly the same integer arithmetic.
     #[must_use]
     pub fn forward(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
         #[cfg(target_arch = "x86_64")]
         {
-            if avx2_supported() {
-                // SAFETY: the branch above verified AVX2 support at runtime;
-                // the function performs no memory-unsafe work beyond what the
-                // safe body already does, and needs no extra preconditions.
+            // The checked branches are cached CPUID flags; the widest tier
+            // the CPU supports wins. Every tier does identical integer math.
+            if crate::simd::avx512() {
+                // SAFETY: `crate::simd::avx512` verified the feature at runtime.
+                return unsafe { self.forward_avx512(acc, stm, bucket) };
+            }
+            if crate::simd::avx2() {
+                // SAFETY: `crate::simd::avx2` verified the feature at runtime.
                 return unsafe { self.forward_avx2(acc, stm, bucket) };
+            }
+            if crate::simd::avx() {
+                // SAFETY: `crate::simd::avx` verified the feature at runtime.
+                return unsafe { self.forward_avx(acc, stm, bucket) };
             }
         }
         self.forward_scalar(acc, stm, bucket)
@@ -350,14 +353,40 @@ impl Network {
         forward_impl!(self, acc, stm, bucket)
     }
 
+    /// AVX-512 build of [`forward`](Self::forward). Identical integer math.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX-512F and AVX-512BW.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx512bw")]
+    unsafe fn forward_avx512(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
     /// AVX2 build of [`forward`](Self::forward). Identical integer math.
     ///
     /// # Safety
     ///
-    /// The caller must ensure the CPU supports AVX2 (see `avx2_supported`).
+    /// The caller must ensure the CPU supports AVX2.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     unsafe fn forward_avx2(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
+    /// AVX1 build of [`forward`](Self::forward). Identical integer math.
+    ///
+    /// Plain AVX has no 256-bit integer ops, but it implies SSE4.1, so LLVM
+    /// can still use `vpmulld` (128-bit) plus VEX encoding on CPUs that have
+    /// AVX without AVX2 (Sandy/Ivy Bridge, Bulldozer).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    unsafe fn forward_avx(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
         forward_impl!(self, acc, stm, bucket)
     }
 
@@ -368,6 +397,24 @@ impl Network {
         let (_, _, total) = self.forward(acc, stm, self.bucket(piece_count));
         total.clamp(-self.eval_limit, self.eval_limit)
     }
+}
+
+/// Portable feature-transformer body, shared by the scalar entry point and
+/// the AVX1 build (which only changes encoding and enables SSE4.1 codegen).
+macro_rules! feature_update_scalar {
+    ($acc:expr, $net:expr, $piece_type:expr, $color:expr, $sq:expr, $scalar_op:tt) => {{
+        for p in 0..2u8 {
+            let idx = $net.feature_index(p, $piece_type, $color, $sq);
+            let row = &$net.ft[idx * L1..][..L1];
+            for (a, &w) in $acc.acc[p as usize].iter_mut().zip(row) {
+                *a $scalar_op i32::from(w);
+            }
+            let prow = &$net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
+            for (a, &w) in $acc.psqt[p as usize].iter_mut().zip(prow) {
+                *a $scalar_op w;
+            }
+        }
+    }};
 }
 
 /// Body of the AVX2 feature-transformer updates: widen eight `i16` weights
@@ -444,27 +491,44 @@ impl Accumulator {
     #[inline]
     pub fn add(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         #[cfg(target_arch = "x86_64")]
-        if avx2_supported() {
-            // SAFETY: `avx2_supported` checked the CPU at runtime.
-            unsafe { self.add_avx2(net, piece_type, color, sq) };
-            return;
+        {
+            if crate::simd::avx512() {
+                // SAFETY: `crate::simd::avx512` verified the feature at runtime.
+                unsafe { self.add_avx512(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::avx2() {
+                // SAFETY: `crate::simd::avx2` verified the feature at runtime.
+                unsafe { self.add_avx2(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::avx() {
+                // SAFETY: `crate::simd::avx` verified the feature at runtime.
+                unsafe { self.add_avx(net, piece_type, color, sq) };
+                return;
+            }
         }
         self.add_scalar(net, piece_type, color, sq);
     }
 
     /// Portable build of [`add`](Self::add).
     fn add_scalar(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
-        for p in 0..2u8 {
-            let idx = net.feature_index(p, piece_type, color, sq);
-            let row = &net.ft[idx * L1..][..L1];
-            for (a, &w) in self.acc[p as usize].iter_mut().zip(row) {
-                *a += i32::from(w);
-            }
-            let prow = &net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
-            for (a, &w) in self.psqt[p as usize].iter_mut().zip(prow) {
-                *a += w;
-            }
-        }
+        feature_update_scalar!(self, net, piece_type, color, sq, +=);
+    }
+
+    /// AVX-512 build of [`add`](Self::add).
+    ///
+    /// The portable body is expanded under `avx512f,avx512bw` so LLVM widens
+    /// it to sixteen `i32` lanes (`vpmovsxwd` + `vpaddd`); no intrinsics are
+    /// needed, which keeps this path buildable on the declared MSRV.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX-512F and AVX-512BW.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx512bw")]
+    unsafe fn add_avx512(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, +=);
     }
 
     /// AVX2 build of [`add`](Self::add): `vpmovsxwd` + `vpaddd`.
@@ -490,30 +554,58 @@ impl Accumulator {
         );
     }
 
+    /// AVX1 build of [`add`](Self::add).
+    ///
+    /// No 256-bit integer ops, but the VEX/SSE4.1 encoding still helps on
+    /// CPUs with AVX but no AVX2 (Sandy/Ivy Bridge, Bulldozer).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    unsafe fn add_avx(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, +=);
+    }
+
     #[inline]
     pub fn sub(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         #[cfg(target_arch = "x86_64")]
-        if avx2_supported() {
-            // SAFETY: `avx2_supported` checked the CPU at runtime.
-            unsafe { self.sub_avx2(net, piece_type, color, sq) };
-            return;
+        {
+            if crate::simd::avx512() {
+                // SAFETY: `crate::simd::avx512` verified the feature at runtime.
+                unsafe { self.sub_avx512(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::avx2() {
+                // SAFETY: `crate::simd::avx2` verified the feature at runtime.
+                unsafe { self.sub_avx2(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::avx() {
+                // SAFETY: `crate::simd::avx` verified the feature at runtime.
+                unsafe { self.sub_avx(net, piece_type, color, sq) };
+                return;
+            }
         }
         self.sub_scalar(net, piece_type, color, sq);
     }
 
     /// Portable build of [`sub`](Self::sub).
     fn sub_scalar(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
-        for p in 0..2u8 {
-            let idx = net.feature_index(p, piece_type, color, sq);
-            let row = &net.ft[idx * L1..][..L1];
-            for (a, &w) in self.acc[p as usize].iter_mut().zip(row) {
-                *a -= i32::from(w);
-            }
-            let prow = &net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
-            for (a, &w) in self.psqt[p as usize].iter_mut().zip(prow) {
-                *a -= w;
-            }
-        }
+        feature_update_scalar!(self, net, piece_type, color, sq, -=);
+    }
+
+    /// AVX-512 build of [`sub`](Self::sub). Same widening as
+    /// [`add_avx512`](Self::add_avx512).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX-512F and AVX-512BW.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx512bw")]
+    unsafe fn sub_avx512(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, -=);
     }
 
     /// AVX2 build of [`sub`](Self::sub): `vpmovsxwd` + `vpsubd`.
@@ -537,6 +629,18 @@ impl Accumulator {
             _mm256_sub_epi32,
             -=
         );
+    }
+
+    /// AVX1 build of [`sub`](Self::sub). Same encoding notes as
+    /// [`add_avx`](Self::add_avx).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure the CPU supports AVX.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx")]
+    unsafe fn sub_avx(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, -=);
     }
 }
 

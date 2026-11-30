@@ -1455,7 +1455,7 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                 taikyokushogi::num_piece_types()
             );
             println!(
-                "simd: NNUE forward = {} (runtime-detected; other code uses the build target)",
+                "simd: NNUE/occupancy dispatch = {} (runtime-detected; other code uses the build target)",
                 taikyokushogi::nnue::simd_backend()
             );
             println!(

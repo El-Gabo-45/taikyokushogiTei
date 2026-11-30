@@ -85,7 +85,7 @@ jobs:
         run: cargo test --features server --test server_api
 
   msrv:
-    name: MSRV (Rust 1.85)
+    name: MSRV (Rust 1.89)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -96,8 +96,8 @@ jobs:
       - name: Install system C compiler (cc)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential pkg-config
 
-      - name: Install Rust 1.85 (the declared rust-version)
-        uses: dtolnay/rust-toolchain@1.85
+      - name: Install Rust 1.89 (the declared rust-version)
+        uses: dtolnay/rust-toolchain@1.89
 
       - name: Cache cargo registry
         uses: actions/cache@v4

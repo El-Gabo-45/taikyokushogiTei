@@ -29,36 +29,35 @@ fn net() -> Arc<Network> {
     Arc::new(Network::random(42))
 }
 
-/// The runtime-dispatched AVX2 feature-transformer updates and `refresh`
-/// must be bit-identical to the portable path. Skipped on CPUs without AVX2.
+/// Shared body: SIMD `add`/`sub`/`refresh` must be bit-identical to the
+/// portable path. The caller has already checked the CPU feature.
 #[cfg(target_arch = "x86_64")]
-#[test]
-fn avx2_feature_updates_match_the_scalar_path() {
-    if !std::is_x86_feature_detected!("avx2") {
-        return;
-    }
+fn check_feature_updates(
+    add: unsafe fn(&mut Accumulator, &Network, u16, u8, usize),
+    sub: unsafe fn(&mut Accumulator, &Network, u16, u8, usize),
+) {
     let n = Network::random(11);
     let samples = [
         (1u16, BLACK, 0usize),
         (1, WHITE, 1295),
         (2, BLACK, 648),
         (7, WHITE, 37),
-        (803, BLACK, 1000),
+        (300, BLACK, 1000),
     ];
 
     let mut scalar = Accumulator::zero();
     let mut vector = Accumulator::zero();
     for &(pt, color, sq) in &samples {
         scalar.add_scalar(&n, pt, color, sq);
-        // SAFETY: AVX2 was detected at runtime above.
-        unsafe { vector.add_avx2(&n, pt, color, sq) };
+        // SAFETY: the caller verified the CPU feature.
+        unsafe { add(&mut vector, &n, pt, color, sq) };
     }
     assert_eq!(scalar, vector);
 
     for &(pt, color, sq) in &samples[..3] {
         scalar.sub_scalar(&n, pt, color, sq);
-        // SAFETY: AVX2 was detected at runtime above.
-        unsafe { vector.sub_avx2(&n, pt, color, sq) };
+        // SAFETY: the caller verified the CPU feature.
+        unsafe { sub(&mut vector, &n, pt, color, sq) };
     }
     assert_eq!(scalar, vector);
 
@@ -81,15 +80,37 @@ fn avx2_feature_updates_match_the_scalar_path() {
     assert_eq!(refreshed, manual);
 }
 
-/// The runtime-dispatched AVX2 forward pass must be bit-identical to the
-/// portable build. Skipped (not failed) on CPUs without AVX2, where the
-/// AVX2 code cannot legally execute.
 #[cfg(target_arch = "x86_64")]
 #[test]
-fn avx2_forward_matches_the_scalar_path() {
-    if !std::is_x86_feature_detected!("avx2") {
+fn avx_feature_updates_match_the_scalar_path() {
+    if !crate::simd::avx() {
         return;
     }
+    check_feature_updates(Accumulator::add_avx, Accumulator::sub_avx);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_feature_updates_match_the_scalar_path() {
+    if !crate::simd::avx2() {
+        return;
+    }
+    check_feature_updates(Accumulator::add_avx2, Accumulator::sub_avx2);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx512_feature_updates_match_the_scalar_path() {
+    if !crate::simd::avx512() {
+        return;
+    }
+    check_feature_updates(Accumulator::add_avx512, Accumulator::sub_avx512);
+}
+
+/// Shared body: the SIMD forward pass must be bit-identical to the portable
+/// build. The caller has already checked the CPU feature.
+#[cfg(target_arch = "x86_64")]
+fn check_forward(fwd: unsafe fn(&Network, &Accumulator, u8, usize) -> (i32, i32, i32)) {
     let n = Network::random(7);
     let mut acc = Accumulator::zero();
     for p in 0..2usize {
@@ -104,11 +125,38 @@ fn avx2_forward_matches_the_scalar_path() {
     for bucket in 0..OUT_BUCKETS {
         for stm in 0..2u8 {
             let scalar = n.forward_scalar(&acc, stm, bucket);
-            // SAFETY: AVX2 was detected at runtime above.
-            let avx2 = unsafe { n.forward_avx2(&acc, stm, bucket) };
-            assert_eq!(scalar, avx2, "bucket {bucket}, stm {stm}");
+            // SAFETY: the caller verified the CPU feature.
+            let simd = unsafe { fwd(&n, &acc, stm, bucket) };
+            assert_eq!(scalar, simd, "bucket {bucket}, stm {stm}");
         }
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx_forward_matches_the_scalar_path() {
+    if !crate::simd::avx() {
+        return;
+    }
+    check_forward(Network::forward_avx);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_forward_matches_the_scalar_path() {
+    if !crate::simd::avx2() {
+        return;
+    }
+    check_forward(Network::forward_avx2);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx512_forward_matches_the_scalar_path() {
+    if !crate::simd::avx512() {
+        return;
+    }
+    check_forward(Network::forward_avx512);
 }
 
 #[test]
