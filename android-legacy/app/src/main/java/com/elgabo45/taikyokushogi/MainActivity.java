@@ -9,7 +9,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 
-import com.elgabo45.taikyokushogi.native.NativeBridge;
+import com.elgabo45.taikyokushogi.bridge.NativeBridge;
 
 import org.json.JSONObject;
 

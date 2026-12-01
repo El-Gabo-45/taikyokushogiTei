@@ -30,7 +30,7 @@ fn json_error(message: &str) -> String {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_elgabo45_taikyokushogi_native_NativeBridge_initialize(
+pub extern "system" fn Java_com_elgabo45_taikyokushogi_bridge_NativeBridge_initialize(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
@@ -50,7 +50,7 @@ pub extern "system" fn Java_com_elgabo45_taikyokushogi_native_NativeBridge_initi
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_elgabo45_taikyokushogi_native_NativeBridge_nativeRequest(
+pub extern "system" fn Java_com_elgabo45_taikyokushogi_bridge_NativeBridge_nativeRequest(
     mut env: JNIEnv,
     _class: JClass,
     method: JString,

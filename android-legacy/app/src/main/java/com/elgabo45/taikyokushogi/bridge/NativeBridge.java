@@ -1,4 +1,4 @@
-package com.elgabo45.taikyokushogi.native;
+package com.elgabo45.taikyokushogi.bridge;
 
 public final class NativeBridge {
     static {
