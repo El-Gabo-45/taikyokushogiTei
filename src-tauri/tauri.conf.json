@@ -4,8 +4,8 @@
   "version": "5.1.5",
   "identifier": "com.elgabo45.taikyokushogi-tei",
   "build": {
-    "beforeDevCommand": "npm run dev -- --host 127.0.0.1",
-    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm --prefix web run dev -- --host 127.0.0.1",
+    "beforeBuildCommand": "npm --prefix web run build",
     "devUrl": "http://localhost:5000",
     "frontendDist": "../web/dist"
   },
