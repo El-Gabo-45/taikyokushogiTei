@@ -47,7 +47,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: taikyokushogi-${{ runner.os }}
-          path: src-tauri/target/release/bundle/**
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
   android:
@@ -117,17 +123,11 @@ jobs:
         run: cargo tauri icon src-tauri/icons/app-icon.svg
       - name: Build iOS Simulator app
         run: cargo tauri ios build --ci --target aarch64-sim --export-method debugging
-      - name: Upload iOS Simulator bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: taikyokushogi-ios-simulator
-          path: src-tauri/gen/apple/build/**
-          if-no-files-found: error
 
   publish-release-assets:
     name: Publish Tauri assets to GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, android, ios]
+    needs: [desktop, android]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -141,6 +141,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          files: dist/**/*
+          files: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.msi
+            dist/*.exe
+            dist/*.dmg
+            dist/*.apk
           fail_on_unmatched_files: true
           generate_release_notes: false
