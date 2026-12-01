@@ -15,7 +15,6 @@ echo "==> copying wasm package into web/dist/wasm"
 rm -rf web/dist/wasm
 mkdir -p web/dist/wasm
 cp web/wasm-pkg/*.js web/wasm-pkg/*.wasm web/wasm-pkg/*.d.ts web/dist/wasm/
-echo "==> copying current WASM interface screenshot"
-mkdir -p web/dist/screenshots
-cp docs/screenshots/full-view.png web/dist/screenshots/full-view.png
+echo "==> verifying current WASM interface screenshot"
+test -s web/dist/screenshots/full-view.png
 echo "==> static site ready in web/dist"

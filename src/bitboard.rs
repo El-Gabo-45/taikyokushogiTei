@@ -278,6 +278,7 @@ impl Bitboard1296 {
             // SAFETY: `crate::simd::sse41` checked the CPU at runtime.
             return unsafe { Self::and_new_sse41(self, other) };
         }
+        #[cfg(target_arch = "x86_64")]
         if crate::simd::sse2() {
             // SAFETY: `crate::simd::sse2` checked the CPU at runtime.
             return unsafe { Self::and_new_sse2(self, other) };
