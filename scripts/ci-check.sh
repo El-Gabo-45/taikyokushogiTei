@@ -126,7 +126,12 @@ step "deploy tool self-checks"
 python3 deploy/tk_selfcheck.py --jobs 4
 
 step "deploy: release manifests and documentation"
-python3 deploy/tk_releasecheck.py
+if [ -n "${TK_RELEASE_RECOVERY_VERSION:-}" ]; then
+    python3 deploy/tk_releasecheck.py \
+        --expect "$TK_RELEASE_RECOVERY_VERSION" --allow-stale-tauri
+else
+    python3 deploy/tk_releasecheck.py
+fi
 python3 deploy/tk_doclinks.py
 
 # 8) Web gates, same as the CI 'web-build' job (plus eslint, which CI omits).

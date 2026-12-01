@@ -51,8 +51,14 @@ def main():
     parser.add_argument("--root", default=".", help="repository root (default .)")
     parser.add_argument("--expect", default="",
                         help="require every manifest to report this exact version")
+    parser.add_argument("--allow-stale-tauri", action="store_true",
+                        help="allow all Tauri manifests to share one older version "
+                             "when the main manifests match --expect")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args()
+
+    if args.allow_stale_tauri and not args.expect:
+        parser.error("--allow-stale-tauri requires --expect")
 
     root = Path(args.root)
     specs = [
@@ -91,10 +97,35 @@ def main():
     versions = {row["version"] for row in rows if row["version"]}
     mismatch = len(versions) > 1
     unexpected = bool(args.expect) and versions != {args.expect}
+    stale_tauri_allowed = False
+    if args.allow_stale_tauri and not errors:
+        by_name = {row["name"]: row["version"] for row in rows}
+        main_names = {"crate", "web", "lock"}
+        tauri_names = {
+            "tauri-crate", "tauri-conf", "tauri-app-lock", "tauri-engine-lock"
+        }
+        main_versions = {by_name[name] for name in main_names}
+        tauri_versions = {by_name[name] for name in tauri_names}
+        expected_parts = tuple(map(int, args.expect.split(".")))
+        tauri_parts = {
+            tuple(map(int, version.split(".")))
+            for version in tauri_versions
+            if re.fullmatch(r"\d+\.\d+\.\d+", version)
+        }
+        stale_tauri_allowed = (
+            main_versions == {args.expect}
+            and len(tauri_versions) == 1
+            and len(tauri_parts) == 1
+            and next(iter(tauri_parts)) < expected_parts
+        )
+    if stale_tauri_allowed:
+        mismatch = False
+        unexpected = False
     if args.json:
         print(json.dumps({"versions": rows,
                           "consistent": not (errors or mismatch or unexpected),
                           "expected": args.expect or None,
+                          "stale_tauri_allowed": stale_tauri_allowed,
                           "unique": sorted(versions)}, indent=2))
     else:
         width = max(len(row["name"]) for row in rows)

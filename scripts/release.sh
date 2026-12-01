@@ -48,6 +48,7 @@ while [ $# -gt 0 ]; do
 done
 TAG="v$VERSION"
 MSG="${MSG:-Release $VERSION}"
+RECOVER_TAURI_VERSION=0
 
 # ── 0) preflight guards ────────────────────────────────────────────────────
 step "preflight: release $VERSION (tag $TAG)"
@@ -89,9 +90,17 @@ fi
 
 [ -x scripts/ci-check.sh ] || die "scripts/ci-check.sh missing or not executable"
 
-# deploy/ helpers are part of the release contract: every manifest must already
-# agree before we bump anything, so a stale tree never reaches the tag.
-python3 deploy/tk_releasecheck.py || die "release manifests disagree before bump"
+# deploy/ helpers are part of the release contract. A prior interrupted/manual
+# bump is recoverable only when the main manifests are already at VERSION and
+# every Tauri version is the same older value; all other drift is rejected.
+if ! python3 deploy/tk_releasecheck.py; then
+    [ "$CUR" = "$VERSION" ] \
+        || die "release manifests disagree before bump"
+    python3 deploy/tk_releasecheck.py --expect "$VERSION" --allow-stale-tauri \
+        || die "release manifests disagree before bump (not a recoverable Tauri-only mismatch)"
+    RECOVER_TAURI_VERSION=1
+    echo "    note: recovering a partial version bump; Tauri manifests will be synchronized to $VERSION"
+fi
 
 if git remote get-url origin >/dev/null 2>&1; then
     if git fetch origin --tags --quiet 2>/dev/null; then
@@ -130,6 +139,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
      cargo update -w:       Cargo.lock refreshed and verified to say $VERSION (hard-fails otherwise)
      web/package.json:      version forced to $VERSION from Cargo.toml
      web/package-lock.json: version forced to $VERSION from Cargo.toml
+     src-tauri:             Cargo.toml, tauri.conf.json, and Cargo.lock synchronized to $VERSION
       tracked text references: every exact $CUR mention -> $VERSION
   3. git add Cargo.toml Cargo.lock web/package.json web/package-lock.json + references above
      git commit -m "$MSG"
@@ -147,7 +157,11 @@ fi
 
 # ── 1) CI gates ────────────────────────────────────────────────────────────
 step "CI gates (scripts/ci-check.sh)"
-bash scripts/ci-check.sh
+if [ "$RECOVER_TAURI_VERSION" -eq 1 ]; then
+    TK_RELEASE_RECOVERY_VERSION="$VERSION" bash scripts/ci-check.sh
+else
+    bash scripts/ci-check.sh
+fi
 
 # ── 2) bump version files ──────────────────────────────────────────────────
 # ── 2) bump version files and every tracked text reference ─────────────────
@@ -168,6 +182,21 @@ grep -A1 "^name = \"$PACKAGE_NAME\"$" Cargo.lock | grep -q "^version = \"$VERSIO
     || die "Cargo.lock did not pick up $VERSION (stale lock). Aborting; fix manually with 'cargo update -w'"
 echo "    Cargo.lock says $VERSION ✓"
 
+# Tauri has its own manifest, config, and lockfile. Update all three explicitly
+# rather than relying on finding the old engine version in a text search.
+[ "$(grep -c '^version = ' src-tauri/Cargo.toml)" = "1" ] \
+    || die "unexpected src-tauri/Cargo.toml layout — cannot update Tauri version"
+sed -i "s/^version = \".*\"$/version = \"$VERSION\"/" src-tauri/Cargo.toml
+grep -q "^version = \"$VERSION\"$" src-tauri/Cargo.toml \
+    || die "src-tauri/Cargo.toml bump failed"
+[ "$(grep -c '\"version\":' src-tauri/tauri.conf.json)" = "1" ] \
+    || die "unexpected src-tauri/tauri.conf.json layout — cannot update Tauri version"
+sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
+grep -q "\"version\": \"$VERSION\"" src-tauri/tauri.conf.json \
+    || die "src-tauri/tauri.conf.json bump failed"
+cargo update --manifest-path src-tauri/Cargo.toml --workspace --quiet 2>/dev/null || true
+echo "    Tauri manifest + config synchronized to $VERSION"
+
 # web/ version is forced from Cargo.toml (source of truth), not the other way
 # around. npm version rewrites both package.json and package-lock.json.
 ( cd web && npm version "$VERSION" --no-git-tag-version >/dev/null ) \
@@ -178,9 +207,6 @@ grep -q "\"version\": \"$VERSION\"" web/package-lock.json \
     || die "web/package-lock.json did not pick up $VERSION"
 echo "    web/package.json + package-lock.json say $VERSION ✓"
 
-python3 deploy/tk_releasecheck.py --expect "$VERSION" \
-    || die "release manifests disagree after bump"
-
 # Update every tracked text reference, including Markdown and generated web
 # HTML. Lockfiles are excluded because matching versions may be dependencies.
 ESC_CUR="$(printf '%s' "$CUR" | sed 's/[.]/\\./g')"
@@ -189,6 +215,9 @@ for f in "${VERSION_REF_FILES[@]}"; do
     sed -i "s/${ESC_CUR}/${VERSION}/g" "$f"
     echo "    updated $f ($CUR -> $VERSION)"
 done
+
+python3 deploy/tk_releasecheck.py --expect "$VERSION" \
+    || die "release manifests disagree after bump"
 
 # Sanity check: no tracked text file outside lockfiles may retain the old
 # engine version after the synchronization pass above.
