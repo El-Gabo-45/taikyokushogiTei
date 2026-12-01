@@ -218,47 +218,37 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
 
 /// Public runtime diagnostics for support bundles and the web debug panel.
 pub async fn get_debug() -> Json<DebugResponse> {
-    let mut runtime_features = Vec::new();
-    let mut compiled_features = Vec::new();
-    #[cfg(target_arch = "x86_64")]
-    {
-        if cfg!(target_feature = "sse4.1") {
-            compiled_features.push("sse4.1");
+    let compiled_features = [
+        ("sse4.1", cfg!(target_feature = "sse4.1")),
+        ("sse4.2", cfg!(target_feature = "sse4.2")),
+        ("popcnt", cfg!(target_feature = "popcnt")),
+        ("avx", cfg!(target_feature = "avx")),
+        ("avx2", cfg!(target_feature = "avx2")),
+        ("avx512f", cfg!(target_feature = "avx512f")),
+    ]
+    .into_iter()
+    .filter_map(|(feature, enabled)| enabled.then_some(feature))
+    .collect();
+    let runtime_features = {
+        #[cfg(target_arch = "x86_64")]
+        {
+            [
+                ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
+                ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
+                ("popcnt", std::is_x86_feature_detected!("popcnt")),
+                ("avx", std::is_x86_feature_detected!("avx")),
+                ("avx2", std::is_x86_feature_detected!("avx2")),
+                ("avx512f", std::is_x86_feature_detected!("avx512f")),
+            ]
+            .into_iter()
+            .filter_map(|(feature, enabled)| enabled.then_some(feature))
+            .collect()
         }
-        if cfg!(target_feature = "sse4.2") {
-            compiled_features.push("sse4.2");
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            Vec::new()
         }
-        if cfg!(target_feature = "popcnt") {
-            compiled_features.push("popcnt");
-        }
-        if cfg!(target_feature = "avx") {
-            compiled_features.push("avx");
-        }
-        if cfg!(target_feature = "avx2") {
-            compiled_features.push("avx2");
-        }
-        if cfg!(target_feature = "avx512f") {
-            compiled_features.push("avx512f");
-        }
-        if std::is_x86_feature_detected!("sse4.1") {
-            runtime_features.push("sse4.1");
-        }
-        if std::is_x86_feature_detected!("sse4.2") {
-            runtime_features.push("sse4.2");
-        }
-        if std::is_x86_feature_detected!("popcnt") {
-            runtime_features.push("popcnt");
-        }
-        if std::is_x86_feature_detected!("avx") {
-            runtime_features.push("avx");
-        }
-        if std::is_x86_feature_detected!("avx2") {
-            runtime_features.push("avx2");
-        }
-        if std::is_x86_feature_detected!("avx512f") {
-            runtime_features.push("avx512f");
-        }
-    }
+    };
     Json(DebugResponse {
         ok: true,
         version: crate::VERSION,

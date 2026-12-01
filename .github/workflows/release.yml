@@ -34,37 +34,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
             packages: ''
-          # Same glibc target, rebuilt for newer x86-64 microarchitecture
-          # levels. The baseline `-gnu`/`-musl` archives remain the safe
-          # default for old CPUs; these only raise the compile target:
-          # avx = v2 + AVX1 (Sandy/Ivy Bridge, Bulldozer),
-          # v2  = SSE4.2 + POPCNT (~2009+),
-          # v3  = AVX2 + FMA + BMI2 (Haswell / Excavator and later),
-          # v4  = AVX-512 F/BW/CD/DQ/VL (Skylake-X and later).
-          - os: ubuntu-latest
-            name: linux-x86_64-gnu-avx
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-            packages: ''
-            rustflags: '-C target-cpu=x86-64-v2 -C target-feature=+avx'
-          - os: ubuntu-latest
-            name: linux-x86_64-gnu-v2
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-            packages: ''
-            rustflags: '-C target-cpu=x86-64-v2'
-          - os: ubuntu-latest
-            name: linux-x86_64-gnu-v3
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-            packages: ''
-            rustflags: '-C target-cpu=x86-64-v3'
-          - os: ubuntu-latest
-            name: linux-x86_64-gnu-v4
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-            packages: ''
-            rustflags: '-C target-cpu=x86-64-v4'
           # Fully static Linux binary: no glibc version requirements,
           # runs on any distro (and old ones).
           - os: ubuntu-latest
@@ -72,27 +41,6 @@ jobs:
             target: x86_64-unknown-linux-musl
             archive: tar.gz
             packages: 'musl-tools'
-          # Fully static variants of the microarchitecture levels above:
-          # same portability as the baseline musl archive, without giving
-          # up the wider ISA.
-          - os: ubuntu-latest
-            name: linux-x86_64-musl-v2
-            target: x86_64-unknown-linux-musl
-            archive: tar.gz
-            packages: 'musl-tools'
-            rustflags: '-C target-cpu=x86-64-v2'
-          - os: ubuntu-latest
-            name: linux-x86_64-musl-v3
-            target: x86_64-unknown-linux-musl
-            archive: tar.gz
-            packages: 'musl-tools'
-            rustflags: '-C target-cpu=x86-64-v3'
-          - os: ubuntu-latest
-            name: linux-x86_64-musl-v4
-            target: x86_64-unknown-linux-musl
-            archive: tar.gz
-            packages: 'musl-tools'
-            rustflags: '-C target-cpu=x86-64-v4'
           - os: windows-latest
             name: windows-x86_64
             target: x86_64-pc-windows-msvc
@@ -139,8 +87,8 @@ jobs:
           key: ${{ matrix.name }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build release binaries
-        # Empty for the baseline/macOS/Windows entries; the -v2/-v3 Linux
-        # entries raise the microarchitecture level for their whole archive.
+        # Empty intentionally: normal release binaries use runtime dispatch
+        # and select the widest safe SSE/AVX backend automatically.
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: cargo build --release --bins --features server --target ${{ matrix.target }}

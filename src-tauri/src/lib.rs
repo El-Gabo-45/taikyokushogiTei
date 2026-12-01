@@ -34,9 +34,13 @@ async fn api_request(
     let response = api
         .router
         .clone()
-        .oneshot(request.body(body).map_err(|error| error.to_string())?)
+        .oneshot(
+            request
+                .body(body)
+                .map_err(|_| "failed to construct native API request".to_owned())?,
+        )
         .await
-        .map_err(|error| error.to_string())?;
+        .unwrap_or_else(|never| match never {});
     let status = response.status();
     let bytes = response
         .into_body()

@@ -145,8 +145,23 @@ fi
 # 9) Exercise the native Tauri compilation locally when the CLI is installed.
 # The workflow performs the full bundle after generating platform icons; the
 # local check uses --no-bundle so it does not leave generated installers behind.
+tauri_generated=0
+cleanup_tauri_generated() {
+    if [[ "$tauri_generated" -ne 1 ]]; then
+        return
+    fi
+
+    find src-tauri/icons -maxdepth 1 -type f \
+        \( -name '*.png' -o -name '*.ico' -o -name '*.icns' \) \
+        -delete 2>/dev/null || true
+    rm -rf -- src-tauri/icons/android src-tauri/icons/ios src-tauri/gen
+}
+trap cleanup_tauri_generated EXIT
+
 if cargo tauri --version >/dev/null 2>&1; then
     step "tauri: generate icons + native compile (no bundle)"
+    test -s src-tauri/icons/app-icon.svg
+    tauri_generated=1
     cargo tauri icon src-tauri/icons/app-icon.svg
     cargo tauri build --no-bundle
 else

@@ -92,3 +92,55 @@ jobs:
           name: taikyokushogi-android-arm32-arm64
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  ios:
+    name: iOS (Simulator)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: web
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --locked
+      - name: Generate iOS project
+        run: cargo tauri ios init --ci
+      - name: Generate native application icons
+        run: cargo tauri icon src-tauri/icons/app-icon.svg
+      - name: Build iOS Simulator app
+        run: cargo tauri ios build --ci --target aarch64-sim --export-method debugging
+      - name: Upload iOS Simulator bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: taikyokushogi-ios-simulator
+          path: src-tauri/gen/apple/build/**
+          if-no-files-found: error
+
+  publish-release-assets:
+    name: Publish Tauri assets to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, android, ios]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Tauri artifacts
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Attach Tauri bundles and Android APKs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: dist/**/*
+          fail_on_unmatched_files: true
+          generate_release_notes: false
