@@ -33,7 +33,7 @@ operations require an explicit `--apply`/`--force` flag.
 
 | Tool | Purpose |
 | --- | --- |
-| `tk_releasecheck.py` | Assert crate/web/Tauri/Cargo.lock share one version. |
+| `tk_releasecheck.py` | Assert crate, web, Tauri, and both Cargo lockfiles share one version. |
 | `tk_buildcache.py` | Report Cargo `target/` size and stale artifacts. |
 | `tk_webassets.py` | Verify `web/dist/index.html` references real files. |
 | `tk_doclinks.py` | Check relative Markdown links and heading anchors. |

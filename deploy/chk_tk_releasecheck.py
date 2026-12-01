@@ -25,6 +25,11 @@ def main():
         (root / "Cargo.lock").write_text(
             '[[package]]\nname = "taikyokushogi-tei"\nversion = "1.0.0"\n',
             encoding="utf-8")
+        tauri_lock = root / "src-tauri" / "Cargo.lock"
+        tauri_lock.write_text(
+            '[[package]]\nname = "taikyokushogi-tauri"\nversion = "1.0.0"\n'
+            '[[package]]\nname = "taikyokushogi-tei"\nversion = "1.0.0"\n',
+            encoding="utf-8")
         result = subprocess.run(
             ["python3", "deploy/tk_releasecheck.py", "--root", str(root)],
             capture_output=True, text=True,
@@ -46,6 +51,18 @@ def main():
         )
         assert result.returncode == 1
         assert "expected version 9.9.9" in result.stderr
+
+        tauri_lock.write_text(
+            '[[package]]\nname = "taikyokushogi-tauri"\nversion = "9.9.9"\n'
+            '[[package]]\nname = "taikyokushogi-tei"\nversion = "1.0.0"\n',
+            encoding="utf-8")
+        result = subprocess.run(
+            ["python3", "deploy/tk_releasecheck.py", "--root", str(root),
+             "--expect", "1.0.0"],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 1
+        assert "tauri-app-lock" in result.stdout
     print("✓ test_release_check passed")
 
 

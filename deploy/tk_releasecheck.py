@@ -33,13 +33,17 @@ def json_top_version(path):
     return None
 
 
-def lock_version(path):
+def lock_package_version(path, package_name):
     text = path.read_text(encoding="utf-8")
     match = re.search(
-        r'(?ms)^\[\[package\]\]\s*\nname\s*=\s*"taikyokushogi-tei"\s*\nversion\s*=\s*"([^"]+)"',
+        rf'(?ms)^\[\[package\]\]\s*\nname\s*=\s*"{re.escape(package_name)}"\s*\nversion\s*=\s*"([^"]+)"',
         text,
     )
     return match.group(1) if match else None
+
+
+def lock_version(path):
+    return lock_package_version(path, "taikyokushogi-tei")
 
 
 def main():
@@ -57,6 +61,9 @@ def main():
         ("tauri-crate", root / "src-tauri" / "Cargo.toml", toml_package_version),
         ("tauri-conf", root / "src-tauri" / "tauri.conf.json", json_top_version),
         ("lock", root / "Cargo.lock", lock_version),
+        ("tauri-app-lock", root / "src-tauri" / "Cargo.lock",
+         lambda path: lock_package_version(path, "taikyokushogi-tauri")),
+        ("tauri-engine-lock", root / "src-tauri" / "Cargo.lock", lock_version),
     ]
     rows = []
     errors = 0
