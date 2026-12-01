@@ -1836,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "json-patch"
-version = "5.0.0"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa295c8f71b9bad32d060e0e145f96dcba0cc6c6171e129646140d1c96b05617"
 dependencies = [
@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "taikyokushogi"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "taikyokushogi-tauri"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "axum",
  "http-body-util",
