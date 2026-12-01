@@ -168,7 +168,9 @@ jobs:
         with:
           cmdline-tools-version: 12266719
       - name: Install Android SDK components
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.1" "ndk;27.2.12479018"
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.1" "ndk;25.2.9519653"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/25.2.9519653" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi

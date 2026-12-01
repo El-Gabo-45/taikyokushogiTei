@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Builds the Java interface and Rust JNI engine for Android 4.4+.
+# NDK r25 is required because newer NDKs dropped API 19 support.
 # ARMv7 targets Android 4.4 (API 19); ARM64 starts at Android 5.0 (API 21).
 
 cd "$(dirname "$0")/.."
@@ -12,7 +13,7 @@ if ! command -v cargo-ndk >/dev/null 2>&1; then
 fi
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
     for candidate in \
-        "$ANDROID_HOME/ndk/27.2.12479018" \
+        "$ANDROID_HOME/ndk/25.2.9519653" \
         "$ANDROID_HOME/ndk-bundle"; do
         if [ -n "${candidate:-}" ] && [ -d "$candidate" ]; then
             export ANDROID_NDK_HOME="$candidate"

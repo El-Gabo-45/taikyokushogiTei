@@ -65,6 +65,8 @@ ABI each:
 There is no Android 4.4/ARM64 APK because Android supports 64-bit ARM apps
 starting with Android 5.0/API 21. GitHub Releases publish all five variants
 with version and ABI in each filename.
+The legacy ARMv7 library targets API 19, so build it with Android NDK r25;
+NDK r26 and newer no longer include KitKat API 19/20 support.
 
 Windows and macOS bundles should be built on their native runners. Android
 requires Java 17, the Android SDK/NDK and an initialized Tauri Android
