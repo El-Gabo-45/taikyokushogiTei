@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "taikyokushogi"
-version = "5.0.3"
+version = "5.0.4"
 dependencies = [
  "async-trait",
  "axum",
