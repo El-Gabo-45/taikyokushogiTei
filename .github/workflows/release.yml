@@ -41,9 +41,19 @@ jobs:
             target: x86_64-unknown-linux-musl
             archive: tar.gz
             packages: 'musl-tools'
+          - os: ubuntu-latest
+            name: linux-i686-gnu
+            target: i686-unknown-linux-gnu
+            archive: tar.gz
+            packages: 'gcc-multilib'
           - os: windows-latest
             name: windows-x86_64
             target: x86_64-pc-windows-msvc
+            archive: zip
+            packages: ''
+          - os: windows-latest
+            name: windows-i686
+            target: i686-pc-windows-msvc
             archive: zip
             packages: ''
           # macOS arm64 and x86_64 are both built on the arm64 runner;

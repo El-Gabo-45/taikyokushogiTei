@@ -48,6 +48,13 @@ if ! command -v cc >/dev/null 2>&1; then
         echo "    Please install a C compiler (e.g. build-essential on Ubuntu/Debian) and re-run." >&2
         exit 1
     fi
+
+    step "32-bit desktop Rust targets (Rust-supported i686)"
+    rustup target add i686-unknown-linux-gnu >/dev/null 2>&1
+    if [ -d /etc/apt ] && [ ! -f /usr/include/i386-linux-gnu/bits/libc-header-start.h ]; then
+        sudo -A apt-get update -qq && sudo -A apt-get install -y -qq gcc-multilib
+    fi
+    cargo check --target i686-unknown-linux-gnu --bins --features server
 fi
 
 # 1) Toolchain sync. The #1 cause of "passed locally, failed in CI" is clippy

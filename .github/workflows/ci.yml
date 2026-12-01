@@ -271,6 +271,25 @@ jobs:
         run: ./gradlew assembleDebug
         working-directory: android-legacy
 
+  desktop-32:
+    name: 32-bit desktop (Rust i686)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install 32-bit Linux compiler support
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-multilib
+
+      - name: Set up Rust i686 targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-gnu
+
+      - name: Check Linux i686 release targets
+        run: cargo check --target i686-unknown-linux-gnu --bins --features server
+
   build:
     name: Release build
     runs-on: ubuntu-latest
@@ -407,7 +426,7 @@ jobs:
   docker-publish-edge:
     name: Publish edge container image
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    needs: [test, msrv, pyo3, python-lint, biome, android-legacy, build, web-build, nnue-python, docker-build]
+    needs: [test, msrv, pyo3, python-lint, biome, android-legacy, desktop-32, build, web-build, nnue-python, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

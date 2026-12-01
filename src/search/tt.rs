@@ -30,9 +30,10 @@
 //!   generation. In-flight readers keep the old `Arc` alive, so resizing is
 //!   race-free and can happen between iterations of a running search.
 //!
-//! The default stays at the historical 256 MiB; [`super::set_hash_mb`] lets a
-//! caller pick something else, and because the table persists across searches
-//! it can be resized between iterations of a running one.
+//! The default is adaptive: low-memory systems and 32-bit/Android builds use
+//! smaller tables, while normal 64-bit desktops retain a 256 MiB ceiling.
+//! [`super::set_hash_mb`] lets a caller pick something else, and because the
+//! table persists across searches it can be resized between iterations.
 
 use super::params;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,7 +66,7 @@ struct TtStorage {
 
 impl TtStorage {
     fn with_mb(mb: usize) -> Self {
-        let mb = mb.clamp(params::TT_MIN_MB, params::TT_MAX_MB);
+        let mb = mb.clamp(params::TT_MIN_MB, params::tt_max_mb());
         let bytes = mb * 1024 * 1024;
         let want_slots =
             (bytes / std::mem::size_of::<AtomicU64>()).max(2 * params::TT_BUCKET_WIDTH);
@@ -94,7 +95,7 @@ impl TtStorage {
 /// other's entries.
 pub(crate) struct Tt {
     /// `None` until the first lookup, so a searcher that never searches never
-    /// pays for the table (256 MiB of lazily-faulted memory by default).
+    /// pays for the adaptive table allocated by the platform policy.
     storage: SharedTt,
     /// Bumped once per search; entries from older generations lose the
     /// replace race, which ages the table without clearing it.
@@ -112,7 +113,7 @@ impl Tt {
     #[inline]
     fn storage(&self) -> &RwLock<Arc<TtStorage>> {
         self.storage
-            .get_or_init(|| RwLock::new(Arc::new(TtStorage::with_mb(params::TT_DEFAULT_MB))))
+            .get_or_init(|| RwLock::new(Arc::new(TtStorage::with_mb(params::tt_default_mb()))))
     }
 
     /// Take a read guard, ignoring poisoning: a panicking search must not

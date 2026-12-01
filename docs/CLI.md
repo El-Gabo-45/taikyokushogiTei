@@ -40,6 +40,9 @@ taikyokushogi-cli [OPTIONS] [COMMANDS...]
 `debug search`; `--hash`/`setoption hash` resize the session searcher's table
 and `hashfull` reports its occupancy. The `--no-<technique>` toggles
 (`--no-tt`, `--no-lmr`, …) can be combined with any preset for ablation runs.
+The adaptive default is 32 MiB on i686/ARMv7, 64 MiB on Android ARM64, or
+memory-budgeted up to 256 MiB on desktop. Set `TAIKYOKU_HASH_MB` to force a
+valid value; platform ceilings still apply.
 
 Remaining arguments are interactive commands and `&&` chains them; with no
 arguments the CLI reads commands from stdin (REPL). Examples:

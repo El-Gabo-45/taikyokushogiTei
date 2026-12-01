@@ -186,6 +186,78 @@ pub const ROOT_WINDOW_REFINE_GATE: i32 = 100;
 pub const TT_DEFAULT_MB: usize = 256;
 pub const TT_MIN_MB: usize = 1;
 pub const TT_MAX_MB: usize = 4 * 1024;
+
+/// Memory ceiling used on 32-bit and Android builds.
+pub const RESTRICTED_TT_MAX_MB: usize = 128;
+
+fn available_memory_mb() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let key = text
+            .lines()
+            .find(|line| line.starts_with("MemAvailable:") || line.starts_with("MemFree:"))?;
+        let kib = key.split_whitespace().nth(1)?.parse::<usize>().ok()?;
+        Some(kib / 1024)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Adaptive TT default that protects low-memory PCs and mobile devices.
+#[must_use]
+pub fn tt_default_mb() -> usize {
+    let environment = std::env::var("TAIKYOKU_HASH_MB")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
+
+    let mut default = if cfg!(target_pointer_width = "32") {
+        32
+    } else if cfg!(target_os = "android") {
+        64
+    } else {
+        256
+    };
+
+    if let Some(available) = available_memory_mb() {
+        let memory_budget = (available / 8).clamp(16, 256);
+        default = default.min(memory_budget);
+    }
+
+    let max = tt_max_mb();
+    environment.unwrap_or(default).clamp(TT_MIN_MB, max)
+}
+
+/// Highest TT size accepted on the current platform.
+#[must_use]
+pub fn tt_max_mb() -> usize {
+    if cfg!(target_pointer_width = "32") || cfg!(target_os = "android") {
+        RESTRICTED_TT_MAX_MB
+    } else {
+        TT_MAX_MB
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adaptive_tt_default_stays_within_platform_ceiling() {
+        let default = tt_default_mb();
+        assert!(default >= TT_MIN_MB);
+        assert!(default <= tt_max_mb());
+    }
+
+    #[test]
+    fn restricted_platform_has_safe_tt_ceiling() {
+        if cfg!(target_pointer_width = "32") || cfg!(target_os = "android") {
+            assert!(tt_max_mb() <= RESTRICTED_TT_MAX_MB);
+        }
+    }
+}
 pub const TT_BUCKET_WIDTH: usize = 4;
 
 // ── Lazy SMP ────────────────────────────────────────────────────

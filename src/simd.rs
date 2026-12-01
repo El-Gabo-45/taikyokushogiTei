@@ -30,6 +30,7 @@ fn allows(name: &str) -> bool {
 /// The pair is deliberate: Xeon Phi-era AVX-512F CPUs lack `avx512bw`, and
 /// the NNUE code processes `i8`/`i16` lanes.
 #[inline]
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn avx512() -> bool {
     allows("avx512")
         && std::is_x86_feature_detected!("avx512f")
@@ -38,12 +39,14 @@ pub(crate) fn avx512() -> bool {
 
 /// AVX2 (256-bit integer ops).
 #[inline]
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn avx2() -> bool {
     allows("avx2") && std::is_x86_feature_detected!("avx2")
 }
 
 /// Plain AVX (VEX encoding, 256-bit float; SSE4.1 integer ops are implied).
 #[inline]
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn avx() -> bool {
     allows("avx") && std::is_x86_feature_detected!("avx")
 }
@@ -71,6 +74,7 @@ pub(crate) fn popcnt() -> bool {
 /// This is a separate extension from AVX-512F/BW, so it needs its own check;
 /// the bitboard `count` path falls back to scalar POPCNT when it is absent.
 #[inline]
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn avx512_vpopcntdq() -> bool {
     std::is_x86_feature_detected!("avx512vpopcntdq")
 }

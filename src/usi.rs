@@ -58,7 +58,7 @@
 //!   the default comes from `TAIKYOKU_NET`) and `Ponder` (accepted for GUI
 //!   compatibility).
 
-use crate::search::{IterInfo, Searcher};
+use crate::search::{IterInfo, Searcher, params};
 use crate::{Board, Color, Network};
 use std::fmt::Write;
 use std::io::BufRead;
@@ -74,7 +74,6 @@ type SquareIndices = (Option<u16>, Option<u16>);
 const ENGINE_NAME: &str = "TaikyokuShogi";
 const AUTHOR: &str = "El-Gabo-45 (taikyokushogiTei contributors)";
 /// Default transposition-table size (MiB), matching the `Hash` option default.
-const DEFAULT_HASH_MB: usize = 256;
 /// Clock head-room (ms) a time-budgeted move never touches.
 const RESERVE_MS: u64 = 200;
 /// Search depth passed to the deepening loop when no explicit depth was
@@ -451,7 +450,8 @@ impl UsiEngine {
         let mut board = Board::initial();
         board.set_network(net.clone());
         let searcher = Searcher::new();
-        let _ = searcher.set_hash_mb(DEFAULT_HASH_MB);
+        let default_hash_mb = params::tt_default_mb();
+        let _ = searcher.set_hash_mb(default_hash_mb);
         UsiEngine {
             sink,
             board,
@@ -527,7 +527,11 @@ impl UsiEngine {
                 crate::search::DEFAULT_THREADS,
                 crate::search::MAX_THREADS
             ),
-            format!("option name Hash type spin default {DEFAULT_HASH_MB} min 16 max 4096"),
+            format!(
+                "option name Hash type spin default {} min 16 max {}",
+                params::tt_default_mb(),
+                params::tt_max_mb(),
+            ),
             "option name DepthLimit type spin default 0 min 0 max 32".to_string(),
             format!("option name NetworkFile type string default {net_default}"),
             "option name Ponder type check default false".to_string(),

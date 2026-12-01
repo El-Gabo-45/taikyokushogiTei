@@ -273,7 +273,13 @@ describe("GameState.aiMove", () => {
 			ok: true,
 			board: next,
 			last_move: { from: [5, 5], to: [6, 6] },
-			search: { depth: 2, score: 15, nodes: 12345, time_ms: 30 },
+			search: {
+				depth: 2,
+				score: 15,
+				nodes: 12345,
+				time_ms: 30,
+				hashfull: 0,
+			},
 		});
 
 		const state = freshState();
@@ -289,6 +295,7 @@ describe("GameState.aiMove", () => {
 			score: 15,
 			nodes: 12345,
 			time_ms: 30,
+			hashfull: 0,
 		});
 	});
 
@@ -343,6 +350,7 @@ describe("GameState.analyze", () => {
 					captured: null,
 				},
 			],
+			root_moves: [],
 			depth: 2,
 			tsfen: "same b 1",
 		});
@@ -413,6 +421,7 @@ describe("GameState.analyze", () => {
 			time_ms: 1,
 			hashfull: 0,
 			pv: [],
+			root_moves: [],
 			depth: 2,
 			tsfen: "x",
 		});

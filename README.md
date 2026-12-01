@@ -46,6 +46,26 @@ Developed with AI assistance in some parts of the code and documentation.
   `.venv/`; Python is not needed to build the Rust engine.
 - **Docker Engine + Compose v2** only if you want to run the container image.
 
+### 32-bit desktop support
+
+Prebuilt PC releases include Rust-supported i686 builds for Linux GNU and
+Windows MSVC. Other 32-bit platforms are not claimed. Android ARMv7 is a
+separate build and has its own JNI wrapper for Android 4.4–6.
+The i686 PC builds exploit SSE2 and SSE4.1 when available, but do not add
+AVX/AVX2/AVX-512, which are 64-bit x86 paths. ARMv7 currently uses portable
+code; explicit NEON optimization is not yet present.
+
+## Development dependencies
+
+The repository root requires Node.js 22+ and npm only for the JavaScript
+toolchain. Install it with `npm ci`; [Biome](https://biomejs.dev/) 2.6.9
+provides JS/TS/JSON formatting and linting:
+
+```bash
+npm run biome:check
+npm run biome:write
+```
+
 ### Docker Compose
 
 From the repository root, build and start the app locally:

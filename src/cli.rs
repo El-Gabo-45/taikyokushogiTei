@@ -127,7 +127,7 @@ impl Options {
             threads: taikyokushogi::search::DEFAULT_THREADS,
             cfg,
             searcher: Searcher::with_config(cfg),
-            hash_mb: taikyokushogi::search::params::TT_DEFAULT_MB,
+            hash_mb: taikyokushogi::search::params::tt_default_mb(),
         }
     }
 

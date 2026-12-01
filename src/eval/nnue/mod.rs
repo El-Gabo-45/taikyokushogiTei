@@ -333,6 +333,17 @@ impl Network {
     /// body is used. Every variant does exactly the same integer arithmetic.
     #[must_use]
     pub fn forward(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        #[cfg(target_arch = "x86")]
+        {
+            if crate::simd::sse41() {
+                // SAFETY: the runtime CPUID check verified SSE4.1.
+                return unsafe { self.forward_sse41_x86(acc, stm, bucket) };
+            }
+            if crate::simd::sse2() {
+                // SAFETY: SSE2 is the baseline or was detected at runtime.
+                return unsafe { self.forward_sse2_x86(acc, stm, bucket) };
+            }
+        }
         #[cfg(target_arch = "x86_64")]
         {
             // The checked branches are cached CPUID flags; the widest tier
@@ -419,6 +430,28 @@ impl Network {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse2")]
     unsafe fn forward_sse2(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn forward_sse41_x86(
+        &self,
+        acc: &Accumulator,
+        stm: u8,
+        bucket: usize,
+    ) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse2")]
+    unsafe fn forward_sse2_x86(
+        &self,
+        acc: &Accumulator,
+        stm: u8,
+        bucket: usize,
+    ) -> (i32, i32, i32) {
         forward_impl!(self, acc, stm, bucket)
     }
 
@@ -605,6 +638,17 @@ impl Accumulator {
 
     #[inline]
     pub fn add(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        #[cfg(target_arch = "x86")]
+        {
+            if crate::simd::sse41() {
+                unsafe { self.add_sse41_x86(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::sse2() {
+                unsafe { self.add_sse2_x86(net, piece_type, color, sq) };
+                return;
+            }
+        }
         #[cfg(target_arch = "x86_64")]
         {
             if crate::simd::avx512() {
@@ -725,8 +769,31 @@ impl Accumulator {
         );
     }
 
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn add_sse41_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, +=);
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse2")]
+    unsafe fn add_sse2_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, +=);
+    }
+
     #[inline]
     pub fn sub(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        #[cfg(target_arch = "x86")]
+        {
+            if crate::simd::sse41() {
+                unsafe { self.sub_sse41_x86(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::sse2() {
+                unsafe { self.sub_sse2_x86(net, piece_type, color, sq) };
+                return;
+            }
+        }
         #[cfg(target_arch = "x86_64")]
         {
             if crate::simd::avx512() {
@@ -840,6 +907,18 @@ impl Accumulator {
             core::arch::x86_64::_mm_sub_epi32,
             -=
         );
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse4.1")]
+    unsafe fn sub_sse41_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, -=);
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse2")]
+    unsafe fn sub_sse2_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_scalar!(self, net, piece_type, color, sq, -=);
     }
 }
 

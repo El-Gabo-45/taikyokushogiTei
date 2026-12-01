@@ -230,7 +230,7 @@ pub async fn get_debug() -> Json<DebugResponse> {
     .filter_map(|(feature, enabled)| enabled.then_some(feature))
     .collect();
     let runtime_features = {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
         {
             [
                 ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
@@ -242,9 +242,9 @@ pub async fn get_debug() -> Json<DebugResponse> {
             ]
             .into_iter()
             .filter_map(|(feature, enabled)| enabled.then_some(feature))
-            .collect()
+            .collect::<Vec<&'static str>>()
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
         {
             Vec::new()
         }

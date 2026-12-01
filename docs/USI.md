@@ -61,7 +61,7 @@ with the engine's own position format (documented in full in the
 | Option | Default | Meaning |
 | -------- | --------- | --------- |
 | `Threads` | 1 | Lazy SMP workers (1–64) |
-| `Hash` | 256 | transposition table in MiB (16–4096) |
+| `Hash` | adaptive | transposition table in MiB (32 MiB default on i686/ARMv7; 64 MiB on Android ARM64; memory-adaptive 256 MiB maximum on desktop). |
 | `DepthLimit` | 0 | cap the search depth (0 = the time budget decides) |
 | `NetworkFile` | `TAIKYOKU_NET` | NNUE network path (`.tkn` / `.tkn.zst`) or `none` for the hand-crafted evaluator |
 | `Ponder` | false | accepted for GUI compatibility (see `go ponder` above) |
