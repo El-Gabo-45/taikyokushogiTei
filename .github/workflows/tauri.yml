@@ -92,11 +92,67 @@ jobs:
       - name: Verify both Android ABIs were produced
         run: |
           test "$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | wc -l)" -ge 2
+      - name: Sign ARMv7 and ARM64 APKs
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD}"
+          : "${ANDROID_KEY_ALIAS:?Missing GitHub Actions secret ANDROID_KEY_ALIAS}"
+          : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD}"
+
+          keystore="$RUNNER_TEMP/android-release-key.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+
+          apksigner="$ANDROID_HOME/build-tools/35.0.1/apksigner"
+          if [ ! -x "$apksigner" ]; then
+            echo "ERROR: apksigner not found at $apksigner" >&2
+            exit 1
+          fi
+
+          output_dir="src-tauri/gen/android/signed-apks"
+          mkdir -p "$output_dir"
+          mapfile -t unsigned_apks < <(
+            find src-tauri/gen/android/app/build/outputs/apk \
+              -type f -name '*-release-unsigned.apk' -print | sort
+          )
+          if [ "${#unsigned_apks[@]}" -ne 2 ]; then
+            echo "ERROR: expected 2 unsigned APKs, found ${#unsigned_apks[@]}" >&2
+            exit 1
+          fi
+
+          for apk in "${unsigned_apks[@]}"; do
+            filename=$(basename "$apk")
+            if [[ "$filename" == *arm64* ]]; then
+              abi=arm64
+            elif [[ "$filename" == *arm-release* ]]; then
+              abi=armv7
+            else
+              echo "ERROR: cannot identify APK ABI from $filename" >&2
+              exit 1
+            fi
+
+            signed_apk="$output_dir/taikyokushogi-${abi}.apk"
+            "$apksigner" sign \
+              --ks "$keystore" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$signed_apk" \
+              "$apk"
+            "$apksigner" verify "$signed_apk"
+          done
       - name: Upload 32-bit and 64-bit APKs
         uses: actions/upload-artifact@v4
         with:
           name: taikyokushogi-android-arm32-arm64
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: src-tauri/gen/android/signed-apks/*.apk
           if-no-files-found: error
 
   ios:

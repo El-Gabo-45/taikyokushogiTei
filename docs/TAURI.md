@@ -51,6 +51,37 @@ and `armv7` (ARMv7/32-bit). The workflow
 [`tauri.yml`](../.github/workflows/tauri.yml) builds Linux, Windows, macOS and
 uploads both Android APKs on every manual run or version tag.
 
+### Android release signing
+
+Release APKs must be signed before Android can install them. The Tauri
+workflow signs both ABI-specific APKs with one persistent release keystore;
+keep that keystore backed up and use the same one for every release so users
+can install updates without uninstalling the app.
+
+Generate the keystore outside the repository on a trusted machine:
+
+```sh
+keytool -genkeypair -v \
+  -keystore "$HOME/taikyokushogi-release.jks" \
+  -alias taikyokushogi \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Keep the keystore private and make a secure backup. In GitHub, open
+**Settings → Secrets and variables → Actions** and create these repository
+secrets:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Output of `base64 -w 0 "$HOME/taikyokushogi-release.jks"` |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | `taikyokushogi` |
+| `ANDROID_KEY_PASSWORD` | Password for the alias (use the keystore password if the key uses it) |
+
+Never commit the keystore or put its contents or passwords in chat. The
+workflow verifies each signature and fails rather than publishing unsigned
+APKs if a secret is missing or signing fails.
+
 ## Native command boundary
 
 `src-tauri/src/lib.rs` owns one `AppState` and routes each frontend request
