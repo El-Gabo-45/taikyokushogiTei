@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """deploy/chk_tk_diskguard.py — validate disk thresholds."""
 import subprocess
-import sys
 import tempfile
 
 

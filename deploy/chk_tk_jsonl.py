@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """deploy/chk_tk_jsonl.py — validate the JSONL gate."""
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

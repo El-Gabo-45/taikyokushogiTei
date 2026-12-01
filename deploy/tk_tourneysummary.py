@@ -42,7 +42,7 @@ def iter_records(files):
             try:
                 data = json.loads(text)
             except json.JSONDecodeError as exc:
-                raise SystemExit(f"✗ {path}: invalid JSON: {exc.msg}")
+                raise SystemExit(f"✗ {path}: invalid JSON: {exc.msg}") from None
             if isinstance(data, list):
                 yield from (row for row in data if isinstance(row, dict))
             elif isinstance(data, dict):
@@ -55,7 +55,9 @@ def iter_records(files):
             try:
                 record = json.loads(line)
             except json.JSONDecodeError as exc:
-                raise SystemExit(f"✗ {path}:{lineno}: invalid JSON: {exc.msg}")
+                raise SystemExit(
+                    f"✗ {path}:{lineno}: invalid JSON: {exc.msg}"
+                ) from None
             if isinstance(record, dict):
                 yield record
 

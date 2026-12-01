@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """deploy/chk_tk_releasecheck.py — validate version consistency checks."""
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

@@ -2,7 +2,6 @@
 """deploy/chk_tk_httpcheck.py — validate REST smoke checks."""
 import json
 import subprocess
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

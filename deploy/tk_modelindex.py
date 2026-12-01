@@ -11,9 +11,8 @@ optionally writes a JSON index for comparisons or release notes.
 import argparse
 import hashlib
 import json
-import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -78,12 +77,12 @@ def main():
         rows.append({
             "path": str(path),
             "bytes": stat.st_size,
-            "modified": datetime.fromtimestamp(stat.st_mtime, timezone.utc)
+            "modified": datetime.fromtimestamp(stat.st_mtime, UTC)
                         .isoformat(timespec="seconds"),
             "sha256": sha256_file(path),
         })
 
-    index = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    index = {"generated": datetime.now(UTC).isoformat(timespec="seconds"),
              "count": len(rows), "bytes": total, "models": rows}
     payload = json.dumps(index, indent=2, sort_keys=False)
     if args.out:

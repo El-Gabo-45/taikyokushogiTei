@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """deploy/chk_tk_doclinks.py — validate relative Markdown links."""
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

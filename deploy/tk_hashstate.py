@@ -60,12 +60,12 @@ def digest_tree(entries, algorithm):
     for relative, path in entries:
         if path.is_symlink():
             payload = "symlink:" + os.readlink(path)
-            state.update(f"{relative}\0{payload}\0".encode("utf-8"))
+            state.update(f"{relative}\0{payload}\0".encode())
         else:
             file_digest = hash_file(path, algorithm)
             size = path.stat().st_size
             total_bytes += size
-            state.update(f"{relative}\0{file_digest}\0".encode("utf-8"))
+            state.update(f"{relative}\0{file_digest}\0".encode())
     return state.hexdigest(), total_bytes
 
 
@@ -99,7 +99,7 @@ def main():
         digest, size = digest_tree(entries, args.algorithm)
         results.append({"path": str(root), "files": len(entries),
                         "bytes": size, "digest": digest})
-        combined.update(f"{root}\0{digest}\0".encode("utf-8"))
+        combined.update(f"{root}\0{digest}\0".encode())
         total_files += len(entries)
         total_bytes += size
 

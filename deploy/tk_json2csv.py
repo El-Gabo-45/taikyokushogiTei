@@ -39,7 +39,9 @@ def iter_rows(files):
                 try:
                     record = json.loads(text)
                 except json.JSONDecodeError as exc:
-                    raise SystemExit(f"✗ {path}:{lineno}: invalid JSON: {exc.msg}")
+                    raise SystemExit(
+                        f"✗ {path}:{lineno}: invalid JSON: {exc.msg}"
+                    ) from None
                 if not isinstance(record, dict):
                     raise SystemExit(f"✗ {path}:{lineno}: expected a JSON object")
                 yield record

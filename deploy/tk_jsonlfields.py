@@ -54,7 +54,7 @@ def inspect(path):
             try:
                 record = json.loads(text)
             except json.JSONDecodeError as exc:
-                raise SystemExit(f"✗ {path}: invalid JSON: {exc.msg}")
+                raise SystemExit(f"✗ {path}: invalid JSON: {exc.msg}") from None
             if not isinstance(record, dict):
                 raise SystemExit(f"✗ {path}: row is not a JSON object")
             rows += 1

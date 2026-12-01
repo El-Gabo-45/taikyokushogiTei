@@ -32,7 +32,9 @@ def parse_ratios(text):
     try:
         ratios = [float(part) for part in text.split(",")]
     except ValueError:
-        raise SystemExit("✗ ratios must be three comma-separated numbers")
+        raise SystemExit(
+            "✗ ratios must be three comma-separated numbers"
+        ) from None
     if len(ratios) != len(SPLITS):
         raise SystemExit("✗ ratios must have three values: train,val,test")
     if any(value < 0 for value in ratios):
@@ -44,10 +46,10 @@ def parse_ratios(text):
 
 
 def split_for(group, seed, ratios):
-    digest = hashlib.sha256(f"{seed}:{group}".encode("utf-8")).digest()
+    digest = hashlib.sha256(f"{seed}:{group}".encode()).digest()
     point = int.from_bytes(digest[:8], "big") / float(1 << 64)
     start = 0.0
-    for name, share in zip(SPLITS, ratios):
+    for name, share in zip(SPLITS, ratios, strict=True):
         start += share
         if point < start:
             return name

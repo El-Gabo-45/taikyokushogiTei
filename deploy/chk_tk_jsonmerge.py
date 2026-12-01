@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """deploy/chk_tk_jsonmerge.py — validate JSONL merging and dedupe."""
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

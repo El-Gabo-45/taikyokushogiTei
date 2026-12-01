@@ -2,7 +2,6 @@
 """deploy/chk_tk_modelindex.py — validate model inventory."""
 import json
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

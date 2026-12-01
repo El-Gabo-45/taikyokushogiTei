@@ -2,7 +2,6 @@
 """deploy/chk_tk_jsonlfields.py — validate JSONL field inventory."""
 import json
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

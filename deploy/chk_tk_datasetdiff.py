@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """deploy/chk_tk_datasetdiff.py — validate dataset tree comparison."""
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

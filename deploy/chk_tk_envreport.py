@@ -2,7 +2,6 @@
 """deploy/chk_tk_envreport.py — validate environment reporting."""
 import json
 import subprocess
-import sys
 
 
 def main():

@@ -57,7 +57,7 @@ def sample_fraction(files, fraction, seed):
     total = 0
     for index, text in enumerate(iter_lines(files), 1):
         total += 1
-        digest = hashlib.sha256(f"{seed}:{index}:{text}".encode("utf-8")).digest()
+        digest = hashlib.sha256(f"{seed}:{index}:{text}".encode()).digest()
         point = int.from_bytes(digest[:8], "big") / float(1 << 64)
         if point < fraction:
             selected.append(text)

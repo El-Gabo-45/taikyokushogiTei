@@ -2,7 +2,6 @@
 """deploy/chk_tk_tmpclean.py — validate stale temp cleanup."""
 import os
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path

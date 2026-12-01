@@ -2,7 +2,6 @@
 """deploy/chk_tk_buildcache.py — validate target cache reporting."""
 import json
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

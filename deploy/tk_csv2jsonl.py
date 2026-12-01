@@ -46,7 +46,9 @@ def convert(name, value, mapping):
     try:
         return TYPES[mapping[name]](value)
     except (TypeError, ValueError):
-        raise SystemExit(f"✗ cannot convert {name}={value!r} to {mapping[name]}")
+        raise SystemExit(
+            f"✗ cannot convert {name}={value!r} to {mapping[name]}"
+        ) from None
 
 
 def main():

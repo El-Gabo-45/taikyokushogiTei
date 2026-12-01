@@ -2,7 +2,6 @@
 """deploy/chk_tk_json2csv.py — validate JSONL to CSV export."""
 import csv
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

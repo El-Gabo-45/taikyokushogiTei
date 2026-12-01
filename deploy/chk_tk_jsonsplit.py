@@ -2,7 +2,6 @@
 """deploy/chk_tk_jsonsplit.py — validate group-safe deterministic splits."""
 import json
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

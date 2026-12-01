@@ -3,7 +3,6 @@
 import json
 import socket
 import subprocess
-import sys
 
 
 def free_port():
