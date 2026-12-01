@@ -137,19 +137,25 @@ impl SplitMix {
 /// Name of the runtime SIMD backend used by the NNUE forward pass.
 #[must_use]
 pub fn simd_backend() -> &'static str {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     {
+        #[cfg(target_arch = "x86_64")]
         if crate::simd::avx512() {
             return "avx512";
         }
+        #[cfg(target_arch = "x86_64")]
         if crate::simd::avx2() {
             return "avx2";
         }
+        #[cfg(target_arch = "x86_64")]
         if crate::simd::avx() {
             return "avx";
         }
         if crate::simd::sse41() {
             return "sse4.1";
+        }
+        if crate::simd::sse3() {
+            return "sse3";
         }
         if crate::simd::sse2() {
             return "sse2";
@@ -339,6 +345,10 @@ impl Network {
                 // SAFETY: the runtime CPUID check verified SSE4.1.
                 return unsafe { self.forward_sse41_x86(acc, stm, bucket) };
             }
+            if crate::simd::sse3() {
+                // SAFETY: the runtime CPUID check verified SSE3.
+                return unsafe { self.forward_sse3_x86(acc, stm, bucket) };
+            }
             if crate::simd::sse2() {
                 // SAFETY: SSE2 is the baseline or was detected at runtime.
                 return unsafe { self.forward_sse2_x86(acc, stm, bucket) };
@@ -363,6 +373,10 @@ impl Network {
             if crate::simd::sse41() {
                 // SAFETY: `crate::simd::sse41` verified the feature at runtime.
                 return unsafe { self.forward_sse41(acc, stm, bucket) };
+            }
+            if crate::simd::sse3() {
+                // SAFETY: `crate::simd::sse3` verified the feature at runtime.
+                return unsafe { self.forward_sse3(acc, stm, bucket) };
             }
             if crate::simd::sse2() {
                 // SAFETY: `crate::simd::sse2` verified the feature at runtime.
@@ -433,6 +447,12 @@ impl Network {
         forward_impl!(self, acc, stm, bucket)
     }
 
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse3")]
+    unsafe fn forward_sse3(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
     unsafe fn forward_sse41_x86(
@@ -447,6 +467,17 @@ impl Network {
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
     unsafe fn forward_sse2_x86(
+        &self,
+        acc: &Accumulator,
+        stm: u8,
+        bucket: usize,
+    ) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse3")]
+    unsafe fn forward_sse3_x86(
         &self,
         acc: &Accumulator,
         stm: u8,

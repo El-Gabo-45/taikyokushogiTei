@@ -58,6 +58,10 @@ impl Bitboard1296 {
                 unsafe { self.and_sse41_x86(other) };
                 return;
             }
+            if crate::simd::sse3() {
+                unsafe { self.and_sse3_x86(other) };
+                return;
+            }
             if crate::simd::sse2() {
                 unsafe { self.and_sse2_x86(other) };
                 return;
@@ -311,6 +315,30 @@ impl Bitboard1296 {
         }
     }
 
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse3")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_sse3_x86(&mut self, other: &Bitboard1296) {
+        use core::arch::x86::{__m128i, _mm_and_si128, _mm_lddqu_si128, _mm_storeu_si128};
+        let words = U64_COUNT - U64_COUNT % 2;
+        let mut i = 0;
+        while i < words {
+            unsafe {
+                let a = _mm_lddqu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
+                let b = _mm_lddqu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                _mm_storeu_si128(
+                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    _mm_and_si128(a, b),
+                );
+            }
+            i += 2;
+        }
+        while i < U64_COUNT {
+            self.words[i] &= other.words[i];
+            i += 1;
+        }
+    }
+
     /// Return a new bitboard that is the AND of self and other.
     ///
     /// This writes straight into the result instead of copying `self` and
@@ -320,6 +348,10 @@ impl Bitboard1296 {
         #[cfg(target_arch = "x86")]
         if crate::simd::sse41() {
             return unsafe { Self::and_new_sse41_x86(self, other) };
+        }
+        #[cfg(target_arch = "x86")]
+        if crate::simd::sse3() {
+            return unsafe { Self::and_new_sse3_x86(self, other) };
         }
         #[cfg(target_arch = "x86")]
         if crate::simd::sse2() {
@@ -558,6 +590,32 @@ impl Bitboard1296 {
             unsafe {
                 let va = _mm_loadu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
                 let vb = _mm_loadu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                _mm_storeu_si128(
+                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    _mm_and_si128(va, vb),
+                );
+            }
+            i += 2;
+        }
+        while i < U64_COUNT {
+            result.words[i] = a.words[i] & b.words[i];
+            i += 1;
+        }
+        result
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse3")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_new_sse3_x86(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        use core::arch::x86::{__m128i, _mm_and_si128, _mm_lddqu_si128, _mm_storeu_si128};
+        let mut result = Bitboard1296::new();
+        let words = U64_COUNT - U64_COUNT % 2;
+        let mut i = 0;
+        while i < words {
+            unsafe {
+                let va = _mm_lddqu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
+                let vb = _mm_lddqu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
                 _mm_storeu_si128(
                     result.words.as_mut_ptr().add(i).cast::<__m128i>(),
                     _mm_and_si128(va, vb),

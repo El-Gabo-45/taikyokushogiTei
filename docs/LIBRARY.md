@@ -80,7 +80,7 @@ Functions: `piece_info(abbrev)`, `piece_info_by_id(id)`, `all_pieces()`, `num_pi
 | Function | Meaning |
 | -------- | ------- |
 | `compiler_info()` | Version, commit, build date, Rust compiler and target triple |
-| `nnue::simd_backend()` | Widest runtime-dispatched SIMD tier in use: `"avx512"`, `"avx2"`, `"avx"` or `"scalar"` |
+| `nnue::simd_backend()` | Widest runtime-dispatched SIMD tier in use: `"avx512"`, `"avx2"`, `"avx"`, `"sse4.1"`, `"sse3"`, `"sse2"` or `"scalar"` |
 
 One binary stays portable across x86-64 CPU generations: the engine checks
 AVX-512, AVX2, AVX and POPCNT with cached CPUID flags

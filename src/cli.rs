@@ -1017,7 +1017,8 @@ fn debug_runtime() {
     );
     println!("simd_backend:  {}", taikyokushogi::nnue::simd_backend());
     println!(
-        "compiled_features: sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        "compiled_features: sse3={} sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        cfg!(target_feature = "sse3"),
         cfg!(target_feature = "sse4.2"),
         cfg!(target_feature = "popcnt"),
         cfg!(target_feature = "avx"),
@@ -1026,7 +1027,8 @@ fn debug_runtime() {
     );
     #[cfg(target_arch = "x86_64")]
     println!(
-        "cpu_features:  sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        "cpu_features:  sse3={} sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        std::is_x86_feature_detected!("sse3"),
         std::is_x86_feature_detected!("sse4.2"),
         std::is_x86_feature_detected!("popcnt"),
         std::is_x86_feature_detected!("avx"),

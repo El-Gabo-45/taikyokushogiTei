@@ -273,7 +273,7 @@ verify:
 #   make qa            -> full local QA, API/CLI checks and USI contract
 #   make debug-cli     -> runtime diagnostics with backtraces enabled
 
-.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native qa qa-fast qa-api qa-cli debug-cli
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse3 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native qa qa-fast qa-api qa-cli debug-cli
 
 check:
 	$(MAKE) -s verify
@@ -358,6 +358,9 @@ bench-scalar:
 
 bench-sse2:
 	$(MAKE) bench-stat SIMD_FORCE=sse2
+
+bench-sse3:
+	$(MAKE) bench-stat SIMD_FORCE=sse3
 
 bench-sse41:
 	$(MAKE) bench-stat SIMD_FORCE=sse4.1

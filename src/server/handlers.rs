@@ -220,6 +220,7 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
 pub async fn get_debug() -> Json<DebugResponse> {
     let compiled_features = [
         ("sse4.1", cfg!(target_feature = "sse4.1")),
+        ("sse3", cfg!(target_feature = "sse3")),
         ("sse4.2", cfg!(target_feature = "sse4.2")),
         ("popcnt", cfg!(target_feature = "popcnt")),
         ("avx", cfg!(target_feature = "avx")),
@@ -234,6 +235,7 @@ pub async fn get_debug() -> Json<DebugResponse> {
         {
             [
                 ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
+                ("sse3", std::is_x86_feature_detected!("sse3")),
                 ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
                 ("popcnt", std::is_x86_feature_detected!("popcnt")),
                 ("avx", std::is_x86_feature_detected!("avx")),

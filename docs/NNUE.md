@@ -173,6 +173,9 @@ SIMD tiers. At each call the widest tier the CPU supports wins:
 | AVX-512 VPOPCNT | `avx512vpopcntdq` | eight population counts per instruction (`vpopcntq`) |
 | AVX2 | `avx2` | 256-bit forward pass, `vpmovsxwd` + `vpaddd`/`vpsubd` updates, occupancy `and`/`and_new` |
 | AVX1 | `avx` | VEX/SSE4.1 codegen for the forward pass and updates, `vandps` occupancy `and`/`and_new` |
+| SSE4.1 | `sse4.1` | 128-bit integer widening and NNUE updates |
+| SSE3 | `sse3` | 128-bit forward/occupancy tier with SSE3 `lddqu` loads |
+| SSE2 | `sse2` | 128-bit fallback for all NNUE and occupancy operations |
 | scalar | always available | portable loops |
 
 The checks are cached CPUID flags (`is_x86_feature_detected!`), so a single

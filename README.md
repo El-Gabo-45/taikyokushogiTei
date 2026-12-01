@@ -51,7 +51,7 @@ Developed with AI assistance in some parts of the code and documentation.
 Prebuilt PC releases include Rust-supported i686 builds for Linux GNU and
 Windows MSVC. Other 32-bit platforms are not claimed. Android ARMv7 is a
 separate build and has its own JNI wrapper for Android 4.4–6.
-The i686 PC builds exploit SSE2 and SSE4.1 when available, but do not add
+The i686 PC builds exploit SSE2, SSE3 and SSE4.1 when available, but do not add
 AVX/AVX2/AVX-512, which are 64-bit x86 paths. ARMv7 currently uses portable
 code; explicit NEON optimization is not yet present.
 

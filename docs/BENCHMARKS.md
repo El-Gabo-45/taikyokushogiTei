@@ -78,6 +78,7 @@ make bench-stat            # median/min/max of the chosen example (default micro
 make bench-api BENCH_RUNS=9 API_BENCH_ITERS=20  # in-process API + depth-1 search
 make bench-scalar BENCH_RUNS=9                 # forced scalar baseline
 make bench-sse2 BENCH_RUNS=9                   # forced SSE2 baseline
+make bench-sse3 BENCH_RUNS=9                   # forced SSE3 tier
 make bench-sse41 BENCH_RUNS=9                  # forced SSE4.1 path
 make bench-sse BENCH_RUNS=9                    # x86-64-v2/SSE build profile
 make bench-avx BENCH_RUNS=9                    # x86-64-v2 + AVX build profile

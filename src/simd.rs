@@ -12,6 +12,7 @@ fn forced_backend() -> Option<&'static str> {
     *FORCE.get_or_init(|| match std::env::var("SIMD_FORCE").ok().as_deref() {
         Some("scalar") => Some("scalar"),
         Some("sse2") => Some("sse2"),
+        Some("sse3") => Some("sse3"),
         Some("sse4.1" | "sse41") => Some("sse4.1"),
         Some("avx") => Some("avx"),
         Some("avx2") => Some("avx2"),
@@ -55,6 +56,12 @@ pub(crate) fn avx() -> bool {
 #[inline]
 pub(crate) fn sse41() -> bool {
     allows("sse4.1") && std::is_x86_feature_detected!("sse4.1")
+}
+
+/// SSE3 (128-bit paths, including LDDQU unaligned loads).
+#[inline]
+pub(crate) fn sse3() -> bool {
+    allows("sse3") && std::is_x86_feature_detected!("sse3")
 }
 
 /// SSE2, the mandatory SIMD baseline for x86-64.
