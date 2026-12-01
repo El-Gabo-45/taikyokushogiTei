@@ -91,6 +91,15 @@ fn sse41_feature_updates_match_the_scalar_path() {
 
 #[cfg(target_arch = "x86_64")]
 #[test]
+fn sse2_feature_updates_match_the_scalar_path() {
+    if !crate::simd::sse2() {
+        return;
+    }
+    check_feature_updates(Accumulator::add_sse2, Accumulator::sub_sse2);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
 fn avx_feature_updates_match_the_scalar_path() {
     if !crate::simd::avx() {
         return;
@@ -148,6 +157,15 @@ fn sse41_forward_matches_the_scalar_path() {
         return;
     }
     check_forward(Network::forward_sse41);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn sse2_forward_matches_the_scalar_path() {
+    if !crate::simd::sse2() {
+        return;
+    }
+    check_forward(Network::forward_sse2);
 }
 
 #[cfg(target_arch = "x86_64")]

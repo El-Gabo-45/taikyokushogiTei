@@ -31,9 +31,10 @@
 
 use std::sync::Arc;
 use std::time::Instant;
-use taikyokushogi::{Board, Network};
+use taikyokushogi::{Board, Network, nnue};
 
 fn main() {
+    println!("simd backend: {}", nnue::simd_backend());
     let net = Arc::new(match std::env::args().nth(1) {
         Some(path) => Network::load(&path).unwrap_or_else(|e| {
             eprintln!("error: cannot load `{path}`: {e}");

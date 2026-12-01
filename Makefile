@@ -246,7 +246,7 @@ verify:
 #   make qa            -> full local QA, API/CLI checks and USI contract
 #   make debug-cli     -> runtime diagnostics with backtraces enabled
 
-.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-sse bench-avx bench-avx2 bench-avx512 bench-native qa qa-fast qa-api qa-cli debug-cli
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native qa qa-fast qa-api qa-cli debug-cli
 
 check:
 	$(MAKE) -s verify
@@ -312,19 +312,28 @@ debug-cli:
 qa: fmt-check clippy test qa-api qa-cli contract
 
 bench:
-	bench-stat
+	$(MAKE) -s bench-stat
 
 bench-micro:
-	bench-stat BENCH=microbench
+	$(MAKE) -s bench-stat BENCH=microbench
 
 bench-nnue:
-	bench-stat BENCH=nnue_speed
+	$(MAKE) -s bench-stat BENCH=nnue_speed
 
 bench-nps:
-	bench-stat BENCH=bench_nps
+	$(MAKE) -s bench-stat BENCH=bench_nps
 
 bench-api:
 	$(MAKE) bench-stat BENCH=server_bench BENCH_ARGS="$(API_BENCH_ITERS)"
+
+bench-scalar:
+	$(MAKE) bench-stat SIMD_FORCE=scalar
+
+bench-sse2:
+	$(MAKE) bench-stat SIMD_FORCE=sse2
+
+bench-sse41:
+	$(MAKE) bench-stat SIMD_FORCE=sse4.1
 
 # Run the same benchmark matrix against each compiler CPU profile. The
 # benchmark prints the runtime-selected backend so a result is never confused
@@ -368,11 +377,12 @@ BENCH      ?= microbench
 BENCH_RUNS ?= 9
 BENCH_CPU  ?=
 BENCH_ARGS ?=
+SIMD_FORCE ?=
 
 .PHONY: bench-stat bench-ab
 
 bench-stat:
-	RUSTFLAGS="$(RUSTFLAGS) $(BENCH_RUSTFLAGS)" $(PY) scripts/bench_stat.py --example $(BENCH) --runs $(BENCH_RUNS) \
+	RUSTFLAGS="$(RUSTFLAGS) $(BENCH_RUSTFLAGS)" SIMD_FORCE="$(SIMD_FORCE)" $(PY) scripts/bench_stat.py --example $(BENCH) --runs $(BENCH_RUNS) \
 		$(if $(BENCH_CPU),--cpu $(BENCH_CPU),) \
 		$(if $(BENCH_ARGS),-- $(BENCH_ARGS),)
 

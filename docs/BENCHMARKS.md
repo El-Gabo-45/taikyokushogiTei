@@ -35,6 +35,20 @@ operation.
 | Search — depth 5 | ~2.0 s (734,448 nodes, ~360 k nps) |
 | Search — depth 6 | ≥ 30 s (11–12 M nodes at ~370–385 k nps — hits the 30 s benchmark budget) |
 
+On the current AVX-capable development CPU, the forced NNUE comparison
+(`make bench-nnue BENCH_RUNS=3 SIMD_FORCE=...`) measured approximately:
+
+| Forced backend | Incremental evaluate | Full refresh |
+| --- | ---: | ---: |
+| scalar | 0.903 µs/call | 116.817 µs/call |
+| SSE2 | 0.921 µs/call | 113.039 µs/call |
+| SSE4.1 | 0.711 µs/call | 114.713 µs/call |
+
+These are short local medians and include normal scheduler noise. The result
+shows that the optimization is not limited to SSE4.1: SSE2 has its own
+feature-update and bitboard kernels, while SSE4.1 adds cheaper sign extension.
+On CPUs without SSE4.1, dispatch now selects SSE2 instead of scalar.
+
 ### What made these numbers
 
 The component rows include the recent SIMD and movegen work:
@@ -62,10 +76,14 @@ cargo run --release --example check_movecounts   # -> 512 legal moves
 cargo run --release --example bench_fixed 1 2 3 4
 make bench-stat            # median/min/max of the chosen example (default microbench)
 make bench-api BENCH_RUNS=9 API_BENCH_ITERS=20  # in-process API + depth-1 search
+make bench-scalar BENCH_RUNS=9                 # forced scalar baseline
+make bench-sse2 BENCH_RUNS=9                   # forced SSE2 baseline
+make bench-sse41 BENCH_RUNS=9                  # forced SSE4.1 path
 make bench-sse BENCH_RUNS=9                    # x86-64-v2/SSE build profile
 make bench-avx BENCH_RUNS=9                    # x86-64-v2 + AVX build profile
 make bench-avx2 BENCH_RUNS=9                   # skips safely without AVX2
 make bench-native BENCH_RUNS=9                 # host-tuned build profile
+scripts/bench_simd_matrix.py --runs 9          # all portable/SIMD profiles
 make bench-ab A=/tmp/before B=/tmp/after   # A/B two binaries, per-metric delta
 make contract             # `bestmove <mv> [mid <sq>] score <s> nodes <n> time <t>ms` check
 cargo run --release --example bench_nps          # full component + NPS report
@@ -174,6 +192,11 @@ RUSTFLAGS='-C target-cpu=x86-64-v2' cargo run --release --example microbench
 RUSTFLAGS='-C target-cpu=x86-64-v2 -C target-feature=+avx' cargo run --release --example microbench
 RUSTFLAGS='-C target-cpu=x86-64-v2' cargo run --release --example server_bench -- 20
 ```
+
+`bench-scalar`, `bench-sse2` and `bench-sse41` set `SIMD_FORCE` only for
+diagnostic comparison. With no override, runtime dispatch selects the widest
+supported backend. `bench-avx2` and `bench-avx512` skip safely when the host
+does not expose the required instruction set.
 
 See [../examples/README.md](../examples/README.md) for more details on
 examples and flags.

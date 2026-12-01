@@ -76,6 +76,12 @@ impl Bitboard1296 {
             unsafe { self.and_sse41(other) };
             return;
         }
+        #[cfg(target_arch = "x86_64")]
+        if crate::simd::sse2() {
+            // SAFETY: `crate::simd::sse2` checked the CPU at runtime.
+            unsafe { self.and_sse2(other) };
+            return;
+        }
         for i in 0..U64_COUNT {
             self.words[i] &= other.words[i];
         }
@@ -220,6 +226,32 @@ impl Bitboard1296 {
         }
     }
 
+    /// SSE2 build of [`and`](Self::and), available on every x86-64 CPU.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse2")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_sse2(&mut self, other: &Bitboard1296) {
+        use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
+
+        let words = U64_COUNT - U64_COUNT % 2;
+        let mut i = 0;
+        while i < words {
+            unsafe {
+                let a = _mm_loadu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
+                let b = _mm_loadu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                _mm_storeu_si128(
+                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    _mm_and_si128(a, b),
+                );
+            }
+            i += 2;
+        }
+        while i < U64_COUNT {
+            self.words[i] &= other.words[i];
+            i += 1;
+        }
+    }
+
     /// Return a new bitboard that is the AND of self and other.
     ///
     /// This writes straight into the result instead of copying `self` and
@@ -245,6 +277,10 @@ impl Bitboard1296 {
         if crate::simd::sse41() {
             // SAFETY: `crate::simd::sse41` checked the CPU at runtime.
             return unsafe { Self::and_new_sse41(self, other) };
+        }
+        if crate::simd::sse2() {
+            // SAFETY: `crate::simd::sse2` checked the CPU at runtime.
+            return unsafe { Self::and_new_sse2(self, other) };
         }
         let mut result = Bitboard1296::new();
         for i in 0..U64_COUNT {
@@ -365,6 +401,34 @@ impl Bitboard1296 {
     #[target_feature(enable = "sse4.1")]
     #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_sse41(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
+
+        let mut result = Bitboard1296::new();
+        let words = U64_COUNT - U64_COUNT % 2;
+        let mut i = 0;
+        while i < words {
+            unsafe {
+                let va = _mm_loadu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
+                let vb = _mm_loadu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                _mm_storeu_si128(
+                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    _mm_and_si128(va, vb),
+                );
+            }
+            i += 2;
+        }
+        while i < U64_COUNT {
+            result.words[i] = a.words[i] & b.words[i];
+            i += 1;
+        }
+        result
+    }
+
+    /// SSE2 build of [`and_new`](Self::and_new).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse2")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_new_sse2(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
 
         let mut result = Bitboard1296::new();
@@ -608,6 +672,29 @@ mod tests {
         // SAFETY: the test checked SSE4.1 before calling the specialized path.
         assert_eq!(
             unsafe { Bitboard1296::and_new_sse41(&a, &b) }.words,
+            expected.words
+        );
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn sse2_and_matches_the_scalar_path() {
+        if !crate::simd::sse2() {
+            return;
+        }
+        let a = sample(0x1357_9BDF_2468_ACE0);
+        let b = sample(0x0246_8ACE_1357_9BDF);
+        let mut expected = a;
+        for (x, y) in expected.words.iter_mut().zip(b.words) {
+            *x &= y;
+        }
+        let mut actual = a;
+        // SAFETY: the test checked SSE2 before calling the specialized path.
+        unsafe { actual.and_sse2(&b) };
+        assert_eq!(actual.words, expected.words);
+        // SAFETY: the test checked SSE2 before calling the specialized path.
+        assert_eq!(
+            unsafe { Bitboard1296::and_new_sse2(&a, &b) }.words,
             expected.words
         );
     }
