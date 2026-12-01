@@ -80,12 +80,13 @@ impl TtStorage {
         let slots: Box<[AtomicU64]> = (0..buckets * params::TT_BUCKET_WIDTH * 2)
             .map(|_| AtomicU64::new(0))
             .collect();
+        let mb = (slots.len() * std::mem::size_of::<AtomicU64>()) / (1024 * 1024);
         TtStorage { slots, buckets, mb }
     }
 
     /// Actual size in MiB after the power-of-two rounding.
     fn actual_mb(&self) -> usize {
-        (self.slots.len() * std::mem::size_of::<AtomicU64>()) / (1024 * 1024)
+        self.mb
     }
 }
 
