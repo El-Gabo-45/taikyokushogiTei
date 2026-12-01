@@ -816,9 +816,22 @@ document.addEventListener('keydown', (event) => {
 /** Pick the backend before the first state fetch, then boot the UI as usual. */
 async function bootstrap(): Promise<void> {
   const requested = new URLSearchParams(location.search).get('engine');
+  const isTauri =
+    '__TAURI_INTERNALS__' in window || location.protocol === 'tauri:';
   let useWasm = requested === 'wasm';
 
-  if (requested !== 'wasm' && requested !== 'server') {
+  if (isTauri && requested !== 'wasm') {
+    // Tauri uses the native Rust engine through invoke. It must never fall
+    // back to the browser WASM backend unless explicitly requested for a
+    // diagnostic comparison.
+    const { createTauriBackend } = await import('./api/tauri');
+    setApiBackend(createTauriBackend());
+    const badge = document.getElementById('engine-mode');
+    if (badge) {
+      badge.hidden = false;
+      badge.textContent = 'NATIVE';
+    }
+  } else if (requested !== 'wasm' && requested !== 'server') {
     // Auto mode: prefer the server, fall back to WASM when it is unreachable
     // (e.g. GitHub Pages where /api/* does not exist).
     const controller = new AbortController();
@@ -844,7 +857,7 @@ async function bootstrap(): Promise<void> {
     }
     const netRow = document.getElementById('wasm-net-row');
     if (netRow) netRow.hidden = false;
-  } else {
+  } else if (!isTauri || requested === 'wasm') {
     setApiBackend(null);
   }
 
@@ -868,7 +881,11 @@ async function bootstrap(): Promise<void> {
 
   syncAppearance();
   await state.init();
-  if (useWasm) state.announce('WebAssembly mode — no server required', 'success');
+  if (isTauri && requested !== 'wasm') {
+    state.announce('Native Tauri engine', 'success');
+  } else if (useWasm) {
+    state.announce('WebAssembly mode — no server required', 'success');
+  }
 }
 
 void bootstrap().catch((err: unknown) => {

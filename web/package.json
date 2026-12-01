@@ -9,7 +9,12 @@
     "preview": "vite preview",
     "lint": "eslint src",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "tauri": "cd .. && cargo tauri",
+    "tauri:dev": "cd .. && cargo tauri dev",
+    "tauri:build": "cd .. && cargo tauri build",
+    "tauri:android:init": "cd .. && cargo tauri android init",
+    "tauri:android:build": "cd .. && cargo tauri android build --apk"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

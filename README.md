@@ -25,6 +25,7 @@ Developed with AI assistance in some parts of the code and documentation.
 | Debug evals, NNUE and search | [docs/CLI.md](docs/CLI.md#debugging) · [docs/NNUE.md](docs/NNUE.md) |
 | Use it as a Rust crate | [docs/LIBRARY.md](docs/LIBRARY.md) |
 | Compile the engine to WebAssembly / GitHub Pages | [docs/WASM.md](docs/WASM.md) |
+| Build the native desktop/Android app with Tauri | [docs/TAURI.md](docs/TAURI.md) |
 | Understand the codebase | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/MODULE_GUIDE.md](docs/MODULE_GUIDE.md) |
 | Work on the NNUE evaluator | [docs/NNUE.md](docs/NNUE.md) |
 | Compare tooling with Stockfish | [docs/STOCKFISH_TOOLS.md](docs/STOCKFISH_TOOLS.md) |

@@ -1,0 +1,26 @@
+[package]
+name = "taikyokushogi-tauri"
+version = "3.4.3"
+description = "Native Tauri shell for Taikyoku Shogi Tei"
+authors = ["El-Gabo-45"]
+edition = "2021"
+rust-version = "1.89"
+
+[lib]
+name = "taikyokushogi_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "taikyokushogi-tauri"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+taikyokushogi = { path = "..", default-features = false, features = ["cpu", "server"] }
+axum = "0.7"
+http-body-util = "0.1"
+serde_json = "1"
+tower = { version = "0.5", features = ["util"] }

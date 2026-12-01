@@ -413,13 +413,40 @@ contract: build-cli
 # Browser build excludes the native server, SQLite research tools and zstd.
 #   make wasm     -> web/wasm-pkg/
 #   make pages    -> web/dist/ (frontend + wasm), ready to deploy
-.PHONY: wasm pages
+.PHONY: wasm pages tauri-init tauri-dev tauri-build tauri-linux tauri-windows tauri-macos tauri-android-init tauri-android
 
 wasm:
 	bash scripts/build-wasm.sh
 
 pages:
 	bash scripts/build-pages.sh
+
+# Native Tauri shell. The Rust engine is embedded in src-tauri and is called
+# through invoke; it does not use the WASM engine. Install the CLI once with
+# `cargo install tauri-cli --locked`.
+tauri-init:
+	cd src-tauri && cargo tauri info
+
+tauri-dev:
+	cargo tauri dev
+
+tauri-build:
+	cargo tauri build
+
+tauri-linux:
+	cargo tauri build --bundles deb,rpm,appimage
+
+tauri-windows:
+	cargo tauri build --bundles nsis,msi
+
+tauri-macos:
+	cargo tauri build --bundles dmg,app
+
+tauri-android-init:
+	cargo tauri android init
+
+tauri-android:
+	cargo tauri android build --apk
 
 # ── Web frontend (TypeScript) ───────────────────────────────────
 # The browser GUI lives in web/ (Vite + TypeScript + vitest + eslint).
