@@ -19,7 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-taikyokushogi = { path = "..", default-features = false, features = ["cpu", "server"] }
+taikyokushogi = { package = "taikyokushogi-tei", path = "..", default-features = false, features = ["cpu", "server"] }
 axum = "0.7"
 http-body-util = "0.1"
 serde_json = "1"
