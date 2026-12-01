@@ -5570,11 +5570,11 @@ var navigateSchema = checked(object({
 	ply: number(),
 	timeline_len: number()
 }));
-object({
+var positionInfoSchema = checked(object({
 	tsfen: string(),
 	side_to_move: pieceColor,
 	move_number: number()
-});
+}));
 var saveInfoSchema = checked(object({
 	ok: boolean(),
 	tsfen: string(),
@@ -5595,10 +5595,10 @@ var pieceInfoSchema = checked(object({
 	is_royal: boolean(),
 	betza: string().nullable()
 }));
-object({
+var pieceListSchema = checked(object({
 	count: number(),
 	pieces: array(pieceInfoSchema)
-});
+}));
 var engineInfoSchema = checked(object({
 	name: string(),
 	version: string(),
@@ -5631,7 +5631,7 @@ var perftInfoSchema = checked(object({
 	time_ms: number(),
 	tsfen: string()
 }));
-object({
+var statusInfoSchema = checked(object({
 	game_over: boolean(),
 	result: string().nullable(),
 	half_move: number(),
@@ -5641,20 +5641,20 @@ object({
 	move_log: array(string()),
 	tsfen: string(),
 	version: number()
-});
+}));
 var historyInfoSchema = checked(object({
 	move_log: array(string()),
 	half_move: number(),
 	game_over: boolean(),
 	score_history: array(number())
 }));
-object({
+var healthInfoSchema = checked(object({
 	ok: boolean(),
 	name: string(),
 	version: string(),
 	board_size: number(),
 	piece_types: number()
-});
+}));
 /** One structured server log entry (`GET /api/logs`). */
 var logEntrySchema = object({
 	ts_ms: number(),
@@ -9127,7 +9127,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-BJBLcxkW.js");
+			const { wasmLoadNetwork } = await import("./wasm-CF_VlZXr.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -9248,8 +9248,20 @@ document.addEventListener("keydown", (event) => {
 /** Pick the backend before the first state fetch, then boot the UI as usual. */
 async function bootstrap() {
 	const requested = new URLSearchParams(location.search).get("engine");
+	const isTauri = "__TAURI_INTERNALS__" in window || location.protocol === "tauri:";
 	let useWasm = requested === "wasm";
-	if (requested !== "wasm" && requested !== "server") {
+	if (isTauri && requested !== "wasm") {
+		const { createTauriBackend } = await __vitePreload(async () => {
+			const { createTauriBackend } = await import("./tauri-DSTnSt8f.js");
+			return { createTauriBackend };
+		}, [], import.meta.url);
+		setApiBackend(createTauriBackend());
+		const badge = document.getElementById("engine-mode");
+		if (badge) {
+			badge.hidden = false;
+			badge.textContent = "NATIVE";
+		}
+	} else if (requested !== "wasm" && requested !== "server") {
 		const controller = new AbortController();
 		const timer = window.setTimeout(() => controller.abort(), 1500);
 		try {
@@ -9264,7 +9276,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-BJBLcxkW.js");
+			const { createWasmBackend } = await import("./wasm-CF_VlZXr.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
@@ -9275,7 +9287,7 @@ async function bootstrap() {
 		}
 		const netRow = document.getElementById("wasm-net-row");
 		if (netRow) netRow.hidden = false;
-	} else setApiBackend(null);
+	} else if (!isTauri || requested === "wasm") setApiBackend(null);
 	syncControlsFromSettings();
 	if (window.matchMedia("(max-width: 900px)").matches) fitBoard();
 	let fitThrottle = 0;
@@ -9290,11 +9302,12 @@ async function bootstrap() {
 	window.addEventListener("orientationchange", refit);
 	syncAppearance();
 	await state.init();
-	if (useWasm) state.announce("WebAssembly mode — no server required", "success");
+	if (isTauri && requested !== "wasm") state.announce("Native Tauri engine", "success");
+	else if (useWasm) state.announce("WebAssembly mode — no server required", "success");
 }
 bootstrap().catch((err) => {
 	const status = document.getElementById("status");
 	if (status) status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — neither the Rust server nor the WASM engine could start.`;
 	console.error("Failed to initialize game:", err);
 });
-export { ApiError as t };
+export { undoResponseSchema as S, pieceListSchema as _, evalInfoSchema as a, searchResponseSchema as b, historyInfoSchema as c, moveListSchema as d, moveResponseSchema as f, pieceInfoSchema as g, perftInfoSchema as h, engineInfoSchema as i, legalMovesSchema as l, newGameSchema as m, boardStateSchema as n, gpuResponseSchema as o, navigateSchema as p, configSchema as r, healthInfoSchema as s, ApiError as t, logsResponseSchema as u, positionInfoSchema as v, statusInfoSchema as x, saveInfoSchema as y };
