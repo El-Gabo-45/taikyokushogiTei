@@ -385,6 +385,11 @@ separate work distributed under the [Open Database License (ODbL)
 1.0](nets/LICENSE-ODbL.md). We thank the original author for his excellent
 work on the optimization and logic of the 36×36 board in Rust.
 
+The web frontend's piece index and movement diagrams are inspired by the
+MIT-licensed **[taikyoku-shogi.github.io](https://github.com/taikyoku-shogi/taikyoku-shogi.github.io)**
+project; its piece reference also supplied the kanji for the promoted forms.
+Thanks to its authors for making that work available.
+
 ## References
 
 - [Taikyoku shogi — Wikipedia](https://en.wikipedia.org/wiki/Taikyoku_shogi)

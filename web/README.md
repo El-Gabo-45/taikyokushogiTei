@@ -79,7 +79,9 @@ metadata and a movement diagram generated from the engine's slide/jump
 descriptors) with a **← Back** control to return to the list.
 
 This is a port of the piece index from the GitHub Pages play page
-(https://taikyoku-shogi.github.io/play).
+(https://taikyoku-shogi.github.io/play). Thanks to the
+[taikyoku-shogi.github.io](https://github.com/taikyoku-shogi/taikyoku-shogi.github.io)
+project (MIT) for the reference and the promoted-piece kanji data.
 
 ## Themes and appearance
 
