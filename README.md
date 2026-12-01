@@ -112,7 +112,7 @@ Full setup is documented in [docs/TAURI.md](docs/TAURI.md).
 
 A pushed `v*` tag is built automatically by `.github/workflows/release.yml` on
 native runners and published on the repository's GitHub Releases page. Use
-The current engine release is `6.0.0`. Use `make release VERSION=X.Y.Z` with
+The current engine release is `6.0.1`. Use `make release VERSION=X.Y.Z` with
 the next valid version. The guarded flow checks the
 version and working tree, runs local CI, updates version files, commits and
 tags, pushes the branch, then publishes the tag after remote CI passes (when
