@@ -176,10 +176,7 @@ grep -q "^version = \"$VERSION\"$" Cargo.toml || die "Cargo.toml bump failed (no
 
 # Refresh the lock's own-package entry and VERIFY it — a stale Cargo.lock was
 # a real past incident, so this hard-fails instead of shipping drift.
-cargo update -w --quiet 2>/dev/null || true
-if ! grep -A1 "^name = \"$PACKAGE_NAME\"$" Cargo.lock | grep -q "^version = \"$VERSION\"$"; then
-    cargo metadata --format-version 1 >/dev/null 2>&1 || true
-fi
+cargo update -w --quiet || die "failed to refresh Cargo.lock"
 grep -A1 "^name = \"$PACKAGE_NAME\"$" Cargo.lock | grep -q "^version = \"$VERSION\"$" \
     || die "Cargo.lock did not pick up $VERSION (stale lock). Aborting; fix manually with 'cargo update -w'"
 echo "    Cargo.lock says $VERSION ✓"
@@ -196,7 +193,8 @@ grep -q "^version = \"$VERSION\"$" src-tauri/Cargo.toml \
 sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$VERSION\"/" src-tauri/tauri.conf.json
 grep -q "\"version\": \"$VERSION\"" src-tauri/tauri.conf.json \
     || die "src-tauri/tauri.conf.json bump failed"
-cargo update --manifest-path src-tauri/Cargo.toml --workspace --quiet 2>/dev/null || true
+cargo update --manifest-path src-tauri/Cargo.toml --workspace --quiet \
+    || die "failed to refresh src-tauri/Cargo.lock"
 echo "    Tauri manifest + config synchronized to $VERSION"
 
 # web/ version is forced from Cargo.toml (source of truth), not the other way
@@ -233,7 +231,8 @@ STRAY="$(git grep -IlF -e "$CUR" -- . \
 # ── 3) commit ──────────────────────────────────────────────────────────────
 step "commit: $MSG"
 # Include every synchronized text reference so no version bump is left behind.
-git add -- Cargo.toml Cargo.lock web/package.json web/package-lock.json \
+git add -- Cargo.toml Cargo.lock src-tauri/Cargo.lock \
+    web/package.json web/package-lock.json \
     "${VERSION_REF_FILES[@]}"
 if git diff --cached --quiet; then
     echo "    nothing to commit (version files already at $VERSION) — continuing"

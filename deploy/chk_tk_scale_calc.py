@@ -23,6 +23,12 @@ def main():
         scale = int(result.stdout.rsplit(":", 1)[1].strip())
         assert scale >= 2000, scale
 
+        high = Path(tmp) / "high.jsonl"
+        high.write_text('{"score": 1000000}\n', encoding="utf-8")
+        result = run(str(high))
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.endswith("sigmoid scale SC: 200000\n")
+
         empty = Path(tmp) / "empty.jsonl"
         empty.write_text("\n", encoding="utf-8")
         result = run(str(empty))

@@ -9,7 +9,7 @@ def main():
     result = subprocess.run(
         ["python3", "deploy/tk_releasecheck.py"], capture_output=True, text=True
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
     assert "RELEASE CHECK: PASS" in result.stdout
 
     with tempfile.TemporaryDirectory() as tmp:

@@ -8,9 +8,9 @@ median |score| maps to ~75% win probability.
 """
 import argparse
 import json
+import math
+import statistics
 import sys
-
-import numpy as np
 
 
 def compute_scale(labels_path):
@@ -23,10 +23,8 @@ def compute_scale(labels_path):
     if not scores:
         print("✗ no scores found", file=sys.stderr)
         sys.exit(1)
-    arr = np.array(scores)
-    med = float(np.median(arr))
-    sc = med / float(np.log(3.0))
-    sc = float(np.clip(sc, 2000.0, 200000.0))
+    med = statistics.median(scores)
+    sc = max(2000.0, min(med / math.log(3.0), 200000.0))
     print(f"median |score|: {med:.0f}")
     print(f"sigmoid scale SC: {sc:.0f}")
     return sc
