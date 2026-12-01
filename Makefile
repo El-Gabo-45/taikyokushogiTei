@@ -480,6 +480,15 @@ tauri-android-arm64: tauri-android-init tauri-icons
 tauri-android-armv7: tauri-android-init tauri-icons
 	cargo tauri android build --apk --target armv7
 
+# ── Java Android 4.4–6 interface (separate JNI app) ─────────────────
+.PHONY: android-legacy-build android-legacy-apk
+android-legacy-build:
+	bash scripts/build-android-legacy.sh
+
+android-legacy-apk: android-legacy-build
+	cd android-legacy && gradle wrapper --gradle-version 8.9
+	cd android-legacy && ./gradlew assembleRelease
+
 # ── Web frontend (TypeScript) ───────────────────────────────────
 # The browser GUI lives in web/ (Vite + TypeScript + vitest + eslint).
 # Requirements: Node.js 20.19+ or 22.12+ (Vite 8) and npm. The package manager

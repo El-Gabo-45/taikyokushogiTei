@@ -114,6 +114,8 @@ pub mod debugging;
 pub mod elo;
 #[cfg(feature = "gpu-detect")]
 pub mod gpu;
+#[cfg(all(target_os = "android", feature = "server"))]
+mod jni_android;
 pub mod research;
 #[cfg(feature = "research-db")]
 pub mod selfplay;

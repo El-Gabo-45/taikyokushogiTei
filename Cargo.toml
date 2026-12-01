@@ -67,7 +67,7 @@ path = "src/atsi_main.rs"
 # `server` is on by default so `cargo run` works without extra flags.
 default = ["cpu", "server", "research-db", "net-zstd"]
 cpu = []
-server = ["dep:axum", "dep:tokio", "dep:tower-http", "dep:async-trait"]
+server = ["dep:axum", "dep:tokio", "dep:tower", "dep:tower-http", "dep:async-trait"]
 python = ["dep:pyo3"]
 # SQLite-backed research tools and zstd network files are native-only C deps.
 # Disable them for wasm32 builds (`--no-default-features --features wasm`).
@@ -104,6 +104,7 @@ getrandom = { version = "0.2", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["full"], optional = true }
 tower-http = { version = "0.5", features = ["cors", "fs", "limit", "compression-gzip"], optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
 crossbeam = { version = "0.8", optional = true }
 rusqlite = { version = "0.31", features = ["bundled"], optional = true }
 wgpu = { version = "22", features = ["vulkan-portability"], optional = true }
@@ -112,6 +113,9 @@ wgpu = { version = "22", features = ["vulkan-portability"], optional = true }
 # with the browser's performance clock and is a drop-in API replacement.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [dev-dependencies]
 # Used by tests/server_api.rs to drive the axum router in-process (no TCP).

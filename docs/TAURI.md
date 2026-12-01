@@ -44,6 +44,21 @@ make tauri-android-arm64
 make tauri-android-armv7
 ```
 
+### Android 4.4–6 Java interface
+
+The Tauri Android shell targets Android 7/API 24 or newer. For Android 4.4–6,
+the repository also has a separate Java interface in
+[`android-legacy/`](../android-legacy). It uses the same Rust engine through
+JNI rather than a Tauri WebView:
+
+```sh
+make android-legacy-apk
+```
+
+The build produces ABI splits for ARMv7 (32-bit, API 19 / Android 4.4+) and
+ARM64 (64-bit, API 21 / Android 5.0+). Android 4.4 can only install the
+ARMv7 split; Android 5/6 can install whichever split matches the device ABI.
+
 Windows and macOS bundles should be built on their native runners. Android
 requires Java 17, the Android SDK/NDK and an initialized Tauri Android
 project. `tauri-android` generates separate APKs for `aarch64` (ARM64/64-bit)

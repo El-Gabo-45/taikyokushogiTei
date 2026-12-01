@@ -65,6 +65,20 @@ with `--no-build`. The first GHCR package may be private; authenticate with
 `docker login ghcr.io` or change the package visibility in GitHub Packages.
 See [docs/WEB.md](docs/WEB.md#docker) for LAN/public deployment settings.
 
+### Android compatibility
+
+The Tauri Android build uses Android 7/API 24 or newer. A separate Java
+interface supports Android 4.4/API 19 through Android 6/API 23 and calls the
+Rust engine through JNI:
+
+```bash
+make android-legacy-apk
+```
+
+It creates separate ARMv7 (32-bit) and ARM64 (64-bit) APKs. Android 4.4 can
+only use the ARMv7 package; ARM64 packages require Android 5.0/API 21 or newer.
+Full setup is documented in [docs/TAURI.md](docs/TAURI.md).
+
 ### Prebuilt binaries
 
 A pushed `v*` tag is built automatically by `.github/workflows/release.yml` on

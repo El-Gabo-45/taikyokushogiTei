@@ -43,3 +43,10 @@ src-tauri/icons/ios/
 src-tauri/icons/*.png
 src-tauri/icons/*.ico
 src-tauri/icons/*.icns
+
+# Legacy Android Java wrapper build outputs. Java sources are committed;
+# native .so and Gradle .apk/.aab artifacts are generated locally/CI.
+android-legacy/app/src/main/jniLibs/
+android-legacy/.gradle/
+android-legacy/build/
+android-legacy/app/build/
