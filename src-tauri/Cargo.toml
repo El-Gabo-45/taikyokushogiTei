@@ -1,6 +1,6 @@
 [package]
 name = "taikyokushogi-tauri"
-version = "6.0.2"
+version = "6.0.3"
 description = "Native Tauri shell for Taikyoku Shogi Tei"
 authors = ["El-Gabo-45"]
 edition = "2021"
