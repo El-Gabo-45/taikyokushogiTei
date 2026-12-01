@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
+ENV CARGO_NET_RETRY=10
 RUN cargo build --release --features server --bin taikyokushogi-server
 
 FROM node:22-bookworm AS web-build
