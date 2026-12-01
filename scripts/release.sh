@@ -127,8 +127,10 @@ echo "    $CUR -> $VERSION on $BRANCH, tree clean, tag $TAG free"
 # Find every tracked text reference to the current engine version. The package
 # manifests are updated through their native tooling and lockfiles are excluded.
 mapfile -t VERSION_REF_FILES < <(git grep -IlF -e "$CUR" -- . \
-    ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' \
-    ':(exclude)web/package.json' ':(exclude)**/package-lock.json' || true)
+    ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' ':(exclude)**/Cargo.lock' \
+    ':(exclude)web/package.json' ':(exclude)**/package-lock.json' \
+    ':(exclude)deploy/chk_tk_releasecheck.py' \
+    ':(exclude)docs/STRENGTH.md' || true)
 
 # ── dry run: show the plan and stop ────────────────────────────────────────
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -222,8 +224,10 @@ python3 deploy/tk_releasecheck.py --expect "$VERSION" \
 # Sanity check: no tracked text file outside lockfiles may retain the old
 # engine version after the synchronization pass above.
 STRAY="$(git grep -IlF -e "$CUR" -- . \
-    ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' \
-    ':(exclude)web/package.json' ':(exclude)**/package-lock.json' 2>/dev/null || true)"
+    ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' ':(exclude)**/Cargo.lock' \
+    ':(exclude)web/package.json' ':(exclude)**/package-lock.json' \
+    ':(exclude)deploy/chk_tk_releasecheck.py' \
+    ':(exclude)docs/STRENGTH.md' 2>/dev/null || true)"
 [ -z "$STRAY" ] || die "version synchronization incomplete; old version remains in: $STRAY"
 
 # ── 3) commit ──────────────────────────────────────────────────────────────
