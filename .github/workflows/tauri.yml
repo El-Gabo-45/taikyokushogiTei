@@ -71,7 +71,7 @@ jobs:
         with:
           cmdline-tools-version: 12266719
       - name: Install Android SDK components
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.2" "ndk;27.2.12479018"
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.1" "ndk;27.2.12479018"
       - name: Install frontend dependencies
         run: npm ci
         working-directory: web
