@@ -52,6 +52,16 @@ impl Bitboard1296 {
 
     /// Bitwise AND with another bitboard, store in self.
     pub fn and(&mut self, other: &Bitboard1296) {
+        #[cfg(target_arch = "aarch64")]
+        if crate::simd::neon() {
+            unsafe { self.and_neon_aarch64(other) };
+            return;
+        }
+        #[cfg(target_arch = "arm")]
+        if crate::simd::neon() {
+            unsafe { self.and_neon_arm(other) };
+            return;
+        }
         #[cfg(target_arch = "x86")]
         {
             if crate::simd::sse41() {
@@ -315,6 +325,35 @@ impl Bitboard1296 {
         }
     }
 
+    #[cfg(target_arch = "aarch64")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_neon_aarch64(&mut self, other: &Bitboard1296) {
+        use core::arch::aarch64::{vandq_u64, vld1q_u64, vst1q_u64};
+        let words = U64_COUNT - U64_COUNT % 2;
+        let mut i = 0;
+        while i < words {
+            unsafe {
+                let a = vld1q_u64(self.words.as_ptr().add(i));
+                let b = vld1q_u64(other.words.as_ptr().add(i));
+                vst1q_u64(self.words.as_mut_ptr().add(i), vandq_u64(a, b));
+            }
+            i += 2;
+        }
+        while i < U64_COUNT {
+            self.words[i] &= other.words[i];
+            i += 1;
+        }
+    }
+
+    #[cfg(target_arch = "arm")]
+    unsafe fn and_neon_arm(&mut self, other: &Bitboard1296) {
+        let mut word = 0;
+        while word < U64_COUNT {
+            self.words[word] &= other.words[word];
+            word += 1;
+        }
+    }
+
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse3")]
     #[allow(clippy::cast_ptr_alignment)]
@@ -345,6 +384,14 @@ impl Bitboard1296 {
     /// then AND-ing in place: the fused form touches each word once, which
     /// matters because `king_safety` calls it twice per static evaluation.
     pub fn and_new(&self, other: &Bitboard1296) -> Bitboard1296 {
+        #[cfg(target_arch = "aarch64")]
+        if crate::simd::neon() {
+            return unsafe { Self::and_new_neon_aarch64(self, other) };
+        }
+        #[cfg(target_arch = "arm")]
+        if crate::simd::neon() {
+            return unsafe { Self::and_new_neon_arm(self, other) };
+        }
         #[cfg(target_arch = "x86")]
         if crate::simd::sse41() {
             return unsafe { Self::and_new_sse41_x86(self, other) };
@@ -600,6 +647,43 @@ impl Bitboard1296 {
         while i < U64_COUNT {
             result.words[i] = a.words[i] & b.words[i];
             i += 1;
+        }
+        result
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn and_new_neon_aarch64(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        use core::arch::aarch64::{vandq_u64, vld1q_u64, vst1q_u64};
+        let mut result = Bitboard1296::new();
+        let words = U64_COUNT - U64_COUNT % 2;
+        let mut i = 0;
+        while i < words {
+            unsafe {
+                vst1q_u64(
+                    result.words.as_mut_ptr().add(i),
+                    vandq_u64(
+                        vld1q_u64(a.words.as_ptr().add(i)),
+                        vld1q_u64(b.words.as_ptr().add(i)),
+                    ),
+                );
+            }
+            i += 2;
+        }
+        while i < U64_COUNT {
+            result.words[i] = a.words[i] & b.words[i];
+            i += 1;
+        }
+        result
+    }
+
+    #[cfg(target_arch = "arm")]
+    unsafe fn and_new_neon_arm(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
+        let mut result = Bitboard1296::new();
+        let mut word = 0;
+        while word < U64_COUNT {
+            result.words[word] = a.words[word] & b.words[word];
+            word += 1;
         }
         result
     }

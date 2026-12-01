@@ -272,23 +272,34 @@ jobs:
         working-directory: android-legacy
 
   desktop-32:
-    name: 32-bit desktop (Rust i686)
-    runs-on: ubuntu-22.04
+    name: 32-bit desktop (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: Linux i686 GNU
+            target: i686-unknown-linux-gnu
+          - os: windows-latest
+            name: Windows i686 MSVC
+            target: i686-pc-windows-msvc
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install 32-bit Linux compiler support
+        if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-multilib
 
-      - name: Set up Rust i686 targets
+      - name: Set up Rust i686 target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: i686-unknown-linux-gnu
+          targets: ${{ matrix.target }}
 
-      - name: Check Linux i686 release targets
-        run: cargo check --target i686-unknown-linux-gnu --bins --features server
+      - name: Check i686 release targets
+        run: cargo check --target ${{ matrix.target }} --bins --features server
 
   build:
     name: Release build

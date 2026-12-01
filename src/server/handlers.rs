@@ -217,12 +217,23 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
 }
 
 /// Public runtime diagnostics for support bundles and the web debug panel.
+#[allow(clippy::too_many_lines)]
 pub async fn get_debug() -> Json<DebugResponse> {
     let compiled_features = [
         ("sse4.1", cfg!(target_feature = "sse4.1")),
         ("sse3", cfg!(target_feature = "sse3")),
         ("sse4.2", cfg!(target_feature = "sse4.2")),
         ("popcnt", cfg!(target_feature = "popcnt")),
+        ("bmi1", cfg!(target_feature = "bmi1")),
+        ("bmi2", cfg!(target_feature = "bmi2")),
+        ("fma", cfg!(target_feature = "fma")),
+        ("aes", cfg!(target_feature = "aes")),
+        ("sha", cfg!(target_feature = "sha")),
+        ("crc32", cfg!(target_feature = "sse4.2")),
+        ("neon", cfg!(target_feature = "neon")),
+        ("sve", cfg!(target_feature = "sve")),
+        ("sve2", cfg!(target_feature = "sve2")),
+        ("sme", cfg!(target_feature = "sme")),
         ("avx", cfg!(target_feature = "avx")),
         ("avx2", cfg!(target_feature = "avx2")),
         ("avx512f", cfg!(target_feature = "avx512f")),
@@ -238,6 +249,12 @@ pub async fn get_debug() -> Json<DebugResponse> {
                 ("sse3", std::is_x86_feature_detected!("sse3")),
                 ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
                 ("popcnt", std::is_x86_feature_detected!("popcnt")),
+                ("bmi1", std::is_x86_feature_detected!("bmi1")),
+                ("bmi2", std::is_x86_feature_detected!("bmi2")),
+                ("fma", std::is_x86_feature_detected!("fma")),
+                ("aes", std::is_x86_feature_detected!("aes")),
+                ("sha", std::is_x86_feature_detected!("sha")),
+                ("crc32", std::is_x86_feature_detected!("sse4.2")),
                 ("avx", std::is_x86_feature_detected!("avx")),
                 ("avx2", std::is_x86_feature_detected!("avx2")),
                 ("avx512f", std::is_x86_feature_detected!("avx512f")),
@@ -246,7 +263,29 @@ pub async fn get_debug() -> Json<DebugResponse> {
             .filter_map(|(feature, enabled)| enabled.then_some(feature))
             .collect::<Vec<&'static str>>()
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        {
+            [
+                ("neon", crate::simd::neon()),
+                ("crc32", crate::simd::crc32()),
+                ("aes", crate::simd::arm_feature("aes")),
+                ("sha1", crate::simd::arm_feature("sha1")),
+                ("sha2", crate::simd::arm_feature("sha2")),
+                ("sve", crate::simd::arm_feature("sve")),
+                ("sve2", crate::simd::arm_feature("sve2")),
+                ("sme", crate::simd::arm_feature("sme")),
+                ("sme-fp16", crate::simd::arm_feature("sme-fp16")),
+            ]
+            .into_iter()
+            .filter_map(|(feature, enabled)| enabled.then_some(feature))
+            .collect::<Vec<&'static str>>()
+        }
+        #[cfg(not(any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "aarch64",
+            target_arch = "arm"
+        )))]
         {
             Vec::new()
         }

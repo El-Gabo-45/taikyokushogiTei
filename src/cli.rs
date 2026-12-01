@@ -1017,20 +1017,35 @@ fn debug_runtime() {
     );
     println!("simd_backend:  {}", taikyokushogi::nnue::simd_backend());
     println!(
-        "compiled_features: sse3={} sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        "compiled_features: sse3={} sse4.2={} popcnt={} bmi1={} bmi2={} fma={} aes={} sha={} neon={} sve={} sve2={} sme={} avx={} avx2={} avx512f={}",
         cfg!(target_feature = "sse3"),
         cfg!(target_feature = "sse4.2"),
         cfg!(target_feature = "popcnt"),
+        cfg!(target_feature = "bmi1"),
+        cfg!(target_feature = "bmi2"),
+        cfg!(target_feature = "fma"),
+        cfg!(target_feature = "aes"),
+        cfg!(target_feature = "sha"),
+        cfg!(target_feature = "neon"),
+        cfg!(target_feature = "sve"),
+        cfg!(target_feature = "sve2"),
+        cfg!(target_feature = "sme"),
         cfg!(target_feature = "avx"),
         cfg!(target_feature = "avx2"),
         cfg!(target_feature = "avx512f")
     );
     #[cfg(target_arch = "x86_64")]
     println!(
-        "cpu_features:  sse3={} sse4.2={} popcnt={} avx={} avx2={} avx512f={}",
+        "cpu_features:  sse3={} sse4.2={} popcnt={} bmi1={} bmi2={} fma={} aes={} sha={} crc32={} avx={} avx2={} avx512f={}",
         std::is_x86_feature_detected!("sse3"),
         std::is_x86_feature_detected!("sse4.2"),
         std::is_x86_feature_detected!("popcnt"),
+        std::is_x86_feature_detected!("bmi1"),
+        std::is_x86_feature_detected!("bmi2"),
+        std::is_x86_feature_detected!("fma"),
+        std::is_x86_feature_detected!("aes"),
+        std::is_x86_feature_detected!("sha"),
+        std::is_x86_feature_detected!("sse4.2"),
         std::is_x86_feature_detected!("avx"),
         std::is_x86_feature_detected!("avx2"),
         std::is_x86_feature_detected!("avx512f")

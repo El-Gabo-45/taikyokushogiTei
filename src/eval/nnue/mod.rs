@@ -137,6 +137,10 @@ impl SplitMix {
 /// Name of the runtime SIMD backend used by the NNUE forward pass.
 #[must_use]
 pub fn simd_backend() -> &'static str {
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    if crate::simd::neon() {
+        return "neon";
+    }
     #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     {
         #[cfg(target_arch = "x86_64")]
@@ -339,6 +343,10 @@ impl Network {
     /// body is used. Every variant does exactly the same integer arithmetic.
     #[must_use]
     pub fn forward(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        if crate::simd::neon() {
+            return unsafe { self.forward_neon(acc, stm, bucket) };
+        }
         #[cfg(target_arch = "x86")]
         {
             if crate::simd::sse41() {
@@ -486,6 +494,11 @@ impl Network {
         forward_impl!(self, acc, stm, bucket)
     }
 
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    unsafe fn forward_neon(&self, acc: &Accumulator, stm: u8, bucket: usize) -> (i32, i32, i32) {
+        forward_impl!(self, acc, stm, bucket)
+    }
+
     /// Evaluation from the side to move, clamped to `±eval_limit`.
     #[inline]
     #[must_use]
@@ -511,6 +524,49 @@ macro_rules! feature_update_scalar {
             }
         }
     }};
+}
+
+/// SSE2/SSE3/SSE4.1 feature updates on i686: sign-expand i16 rows into i32
+/// lanes and add/subtract eight accumulator lanes per iteration.
+#[cfg(target_arch = "x86")]
+macro_rules! feature_update_sse2_x86 {
+    ($acc:expr, $net:expr, $piece_type:expr, $color:expr, $sq:expr, $scalar_op:tt) => {{
+        use core::arch::x86::{
+            __m128i, _mm_loadu_si128, _mm_srai_epi16, _mm_storeu_si128,
+            _mm_unpackhi_epi16, _mm_unpacklo_epi16,
+        };
+        for p in 0..2u8 {
+            let idx = $net.feature_index(p, $piece_type, $color, $sq);
+            let row = &$net.ft[idx * L1..][..L1];
+            let acc = &mut $acc.acc[p as usize];
+            let mut i = 0;
+            while i < L1 {
+                unsafe {
+                    let weights = _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>());
+                    let signs = _mm_srai_epi16(weights, 15);
+                    let a_lo = _mm_loadu_si128(acc.as_ptr().add(i).cast::<__m128i>());
+                    let a_hi = _mm_loadu_si128(acc.as_ptr().add(i + 4).cast::<__m128i>());
+                    let w_lo = _mm_unpacklo_epi16(weights, signs);
+                    let w_hi = _mm_unpackhi_epi16(weights, signs);
+                    let next_lo = feature_update_op_x86!(a_lo, w_lo, $scalar_op);
+                    let next_hi = feature_update_op_x86!(a_hi, w_hi, $scalar_op);
+                    _mm_storeu_si128(acc.as_mut_ptr().add(i).cast::<__m128i>(), next_lo);
+                    _mm_storeu_si128(acc.as_mut_ptr().add(i + 4).cast::<__m128i>(), next_hi);
+                }
+                i += 8;
+            }
+            let prow = &$net.psqt[idx * OUT_BUCKETS..][..OUT_BUCKETS];
+            for (a, &w) in $acc.psqt[p as usize].iter_mut().zip(prow) {
+                *a $scalar_op w;
+            }
+        }
+    }};
+}
+
+#[cfg(target_arch = "x86")]
+macro_rules! feature_update_op_x86 {
+    ($a:expr, $w:expr, +=) => {{ core::arch::x86::_mm_add_epi32($a, $w) }};
+    ($a:expr, $w:expr, -=) => {{ core::arch::x86::_mm_sub_epi32($a, $w) }};
 }
 
 /// SSE4.1 feature-transformer updates: widen four `i16` weights at a time
@@ -669,10 +725,19 @@ impl Accumulator {
 
     #[inline]
     pub fn add(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        if crate::simd::neon() {
+            unsafe { self.add_neon(net, piece_type, color, sq) };
+            return;
+        }
         #[cfg(target_arch = "x86")]
         {
             if crate::simd::sse41() {
                 unsafe { self.add_sse41_x86(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::sse3() {
+                unsafe { self.add_sse3_x86(net, piece_type, color, sq) };
                 return;
             }
             if crate::simd::sse2() {
@@ -802,22 +867,45 @@ impl Accumulator {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
+    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse41_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
-        feature_update_scalar!(self, net, piece_type, color, sq, +=);
+        feature_update_sse2_x86!(self, net, piece_type, color, sq, +=);
     }
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
+    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse2_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_sse2_x86!(self, net, piece_type, color, sq, +=);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    unsafe fn add_neon(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_scalar!(self, net, piece_type, color, sq, +=);
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse3")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn add_sse3_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_sse2_x86!(self, net, piece_type, color, sq, +=);
     }
 
     #[inline]
     pub fn sub(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+        if crate::simd::neon() {
+            unsafe { self.sub_neon(net, piece_type, color, sq) };
+            return;
+        }
         #[cfg(target_arch = "x86")]
         {
             if crate::simd::sse41() {
                 unsafe { self.sub_sse41_x86(net, piece_type, color, sq) };
+                return;
+            }
+            if crate::simd::sse3() {
+                unsafe { self.sub_sse3_x86(net, piece_type, color, sq) };
                 return;
             }
             if crate::simd::sse2() {
@@ -942,14 +1030,28 @@ impl Accumulator {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
+    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse41_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
-        feature_update_scalar!(self, net, piece_type, color, sq, -=);
+        feature_update_sse2_x86!(self, net, piece_type, color, sq, -=);
     }
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
+    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse2_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_sse2_x86!(self, net, piece_type, color, sq, -=);
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    unsafe fn sub_neon(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_scalar!(self, net, piece_type, color, sq, -=);
+    }
+
+    #[cfg(target_arch = "x86")]
+    #[target_feature(enable = "sse3")]
+    #[allow(clippy::cast_ptr_alignment)]
+    unsafe fn sub_sse3_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
+        feature_update_sse2_x86!(self, net, piece_type, color, sq, -=);
     }
 }
 

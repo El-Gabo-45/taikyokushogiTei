@@ -53,7 +53,10 @@ Windows MSVC. Other 32-bit platforms are not claimed. Android ARMv7 is a
 separate build and has its own JNI wrapper for Android 4.4–6.
 The i686 PC builds exploit SSE2, SSE3 and SSE4.1 when available, but do not add
 AVX/AVX2/AVX-512, which are 64-bit x86 paths. ARMv7 currently uses portable
-code; explicit NEON optimization is not yet present.
+code; explicit NEON kernels are available for AArch64. Support builds report
+AES, SHA, CRC32, BMI1/2, FMA and ARM SVE/SVE2/SME/SME-FP16 detection when
+the runtime exposes those features. SVE/SME are reported, not treated as
+working kernels until stable intrinsics exist for them.
 
 ## Development dependencies
 
