@@ -137,17 +137,27 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      - name: Verify release files
+        shell: bash
+        run: |
+          echo "Downloaded files:"
+          find dist -type f -print | sort
+          apk_count=$(find dist -type f -name '*.apk' | wc -l)
+          if [ "$apk_count" -ne 2 ]; then
+            echo "ERROR: expected 2 APKs (ARMv7 and ARM64), found $apk_count" >&2
+            exit 1
+          fi
       - name: Attach Tauri bundles and Android APKs
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           files: |
-            dist/*.deb
-            dist/*.rpm
-            dist/*.AppImage
-            dist/*.msi
-            dist/*.exe
-            dist/*.dmg
-            dist/*.apk
+            dist/**/*.deb
+            dist/**/*.rpm
+            dist/**/*.AppImage
+            dist/**/*.msi
+            dist/**/*.exe
+            dist/**/*.dmg
+            dist/**/*.apk
           fail_on_unmatched_files: true
           generate_release_notes: false
