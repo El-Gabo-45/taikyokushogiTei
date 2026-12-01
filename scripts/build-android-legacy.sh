@@ -30,9 +30,9 @@ JNI_LIBS="$PWD/android-legacy/app/src/main/jniLibs"
 rm -rf "$JNI_LIBS"
 mkdir -p "$JNI_LIBS/armeabi-v7a" "$JNI_LIBS/arm64-v8a"
 
-cargo ndk -t armeabi-v7a --platform 19 -o "$JNI_LIBS" build --release \
+cargo ndk -t armeabi-v7a --platform 19 -o "$JNI_LIBS" build --release --lib \
     --no-default-features --features cpu,server
-cargo ndk -t arm64-v8a --platform 21 -o "$JNI_LIBS" build --release \
+cargo ndk -t arm64-v8a --platform 21 -o "$JNI_LIBS" build --release --lib \
     --no-default-features --features cpu,server
 
 test -f "$JNI_LIBS/armeabi-v7a/libtaikyokushogi.so"
