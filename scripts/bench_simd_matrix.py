@@ -16,7 +16,6 @@ import os
 import subprocess
 import sys
 
-
 PROFILES = ("scalar", "sse2", "sse41", "sse", "avx", "avx2", "avx512", "native")
 
 
