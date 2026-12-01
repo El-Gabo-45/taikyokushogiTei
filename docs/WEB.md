@@ -52,13 +52,13 @@ The published image is `ghcr.io/el-gabo-45/taikyokushogitei`. Pushes to
 To use a published image rather than build locally:
 
 ```bash
-IMAGE_TAG=v5.1.3 docker compose pull
-IMAGE_TAG=v5.1.3 docker compose up -d --no-build
+IMAGE_TAG=v5.1.4 docker compose pull
+IMAGE_TAG=v5.1.4 docker compose up -d --no-build
 ```
 
 For the most recent commit on `main`/`master`, use `IMAGE_TAG=edge` instead.
 
-`v5.1.3` is the current release tag; replace it with another published tag for
+`v5.1.4` is the current release tag; replace it with another published tag for
 which the container workflow has completed. The GHCR package
 may be private by default; use `docker login ghcr.io` or change its visibility
 in GitHub Packages before pulling without authentication.
