@@ -46,7 +46,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Android APK/AAB
+    name: Android APKs (ARMv7 + ARM64)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +56,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -71,9 +73,13 @@ jobs:
       - name: Generate Android project
         run: cargo tauri android init --ci
       - name: Build Android release
-        run: cargo tauri android build --apk
-      - name: Upload APKs
+        run: cargo tauri android build --apk --split-per-abi --target aarch64 --target armv7
+      - name: Verify both Android ABIs were produced
+        run: |
+          test "$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | wc -l)" -ge 2
+      - name: Upload 32-bit and 64-bit APKs
         uses: actions/upload-artifact@v4
         with:
-          name: taikyokushogi-android
-          path: src-tauri/gen/android/app/build/outputs/apk/release/*.apk
+          name: taikyokushogi-android-arm32-arm64
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

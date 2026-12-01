@@ -39,12 +39,16 @@ make tauri-windows
 make tauri-macos
 make tauri-android-init
 make tauri-android
+make tauri-android-arm64
+make tauri-android-armv7
 ```
 
 Windows and macOS bundles should be built on their native runners. Android
 requires Java 17, the Android SDK/NDK and an initialized Tauri Android
-project. The workflow [`tauri.yml`](../.github/workflows/tauri.yml) builds
-Linux, Windows, macOS and an Android APK on every manual run or version tag.
+project. `tauri-android` generates separate APKs for `aarch64` (ARM64/64-bit)
+and `armv7` (ARMv7/32-bit). The workflow
+[`tauri.yml`](../.github/workflows/tauri.yml) builds Linux, Windows, macOS and
+uploads both Android APKs on every manual run or version tag.
 
 ## Native command boundary
 

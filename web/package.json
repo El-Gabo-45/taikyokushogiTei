@@ -14,7 +14,7 @@
     "tauri:dev": "cd .. && cargo tauri dev",
     "tauri:build": "cd .. && cargo tauri build",
     "tauri:android:init": "cd .. && cargo tauri android init",
-    "tauri:android:build": "cd .. && cargo tauri android build --apk"
+    "tauri:android:build": "cd .. && cargo tauri android build --apk --split-per-abi --target aarch64 --target armv7"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

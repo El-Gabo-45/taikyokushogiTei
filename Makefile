@@ -413,7 +413,7 @@ contract: build-cli
 # Browser build excludes the native server, SQLite research tools and zstd.
 #   make wasm     -> web/wasm-pkg/
 #   make pages    -> web/dist/ (frontend + wasm), ready to deploy
-.PHONY: wasm pages tauri-init tauri-dev tauri-build tauri-linux tauri-windows tauri-macos tauri-android-init tauri-android
+.PHONY: wasm pages tauri-init tauri-dev tauri-build tauri-linux tauri-windows tauri-macos tauri-android-init tauri-android tauri-android-arm64 tauri-android-armv7
 
 wasm:
 	bash scripts/build-wasm.sh
@@ -446,7 +446,13 @@ tauri-android-init:
 	cargo tauri android init
 
 tauri-android:
-	cargo tauri android build --apk
+	cargo tauri android build --apk --split-per-abi --target aarch64 --target armv7
+
+tauri-android-arm64:
+	cargo tauri android build --apk --target aarch64
+
+tauri-android-armv7:
+	cargo tauri android build --apk --target armv7
 
 # ── Web frontend (TypeScript) ───────────────────────────────────
 # The browser GUI lives in web/ (Vite + TypeScript + vitest + eslint).
