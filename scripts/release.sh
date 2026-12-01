@@ -89,6 +89,10 @@ fi
 
 [ -x scripts/ci-check.sh ] || die "scripts/ci-check.sh missing or not executable"
 
+# deploy/ helpers are part of the release contract: every manifest must already
+# agree before we bump anything, so a stale tree never reaches the tag.
+python3 deploy/tk_releasecheck.py || die "release manifests disagree before bump"
+
 if git remote get-url origin >/dev/null 2>&1; then
     if git fetch origin --tags --quiet 2>/dev/null; then
         BEHIND="$(git rev-list --count "$BRANCH..origin/$BRANCH" 2>/dev/null || echo 0)"
@@ -173,6 +177,9 @@ grep -q "\"version\": \"$VERSION\"" web/package.json \
 grep -q "\"version\": \"$VERSION\"" web/package-lock.json \
     || die "web/package-lock.json did not pick up $VERSION"
 echo "    web/package.json + package-lock.json say $VERSION ✓"
+
+python3 deploy/tk_releasecheck.py --expect "$VERSION" \
+    || die "release manifests disagree after bump"
 
 # Update every tracked text reference, including Markdown and generated web
 # HTML. Lockfiles are excluded because matching versions may be dependencies.

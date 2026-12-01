@@ -45,6 +45,8 @@ def lock_version(path):
 def main():
     parser = argparse.ArgumentParser(description="Check release version consistency.")
     parser.add_argument("--root", default=".", help="repository root (default .)")
+    parser.add_argument("--expect", default="",
+                        help="require every manifest to report this exact version")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args()
 
@@ -81,8 +83,11 @@ def main():
 
     versions = {row["version"] for row in rows if row["version"]}
     mismatch = len(versions) > 1
+    unexpected = bool(args.expect) and versions != {args.expect}
     if args.json:
-        print(json.dumps({"versions": rows, "consistent": not (errors or mismatch),
+        print(json.dumps({"versions": rows,
+                          "consistent": not (errors or mismatch or unexpected),
+                          "expected": args.expect or None,
                           "unique": sorted(versions)}, indent=2))
     else:
         width = max(len(row["name"]) for row in rows)
@@ -91,7 +96,12 @@ def main():
             print(f"  {row['name']:<{width}}  {value}")
         if versions:
             print(f"unique version(s): {', '.join(sorted(versions))}")
-    if errors or mismatch:
+        if args.expect:
+            print(f"expected version: {args.expect}")
+    if errors or mismatch or unexpected:
+        if unexpected:
+            print(f"✗ expected version {args.expect}, found "
+                  f"{', '.join(sorted(versions)) or 'none'}", file=sys.stderr)
         print("✗ RELEASE CHECK: FAIL", file=sys.stderr)
         return 1
     if not args.json:

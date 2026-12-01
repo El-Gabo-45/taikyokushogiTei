@@ -323,6 +323,13 @@ CI runs the Rust, web and Python checks in `.github/workflows/ci.yml`.
 `make ci-local` runs the local mirror; run `make python-setup` first to enable
 Ruff. Local Pyright runs only when its training dependencies are installed.
 
+**Deploy automation** — `deploy/` is part of the release and quality gates:
+`make deploy-check` runs all hermetic tool self-checks,
+`make deploy-release-check` verifies release manifest versions,
+`make deploy-web-check` validates built assets and documentation links, and
+`make deploy-report` reports host/toolchain state and free disk space. Full
+details are in [deploy/README.md](deploy/README.md).
+
 **Clippy** — `cargo clippy --all-targets --features server -- -D warnings` is
 a hard CI gate. Lint thresholds are customised in **`clippy.toml`** (cognitive complexity,
 max lines per file, max arguments, type complexity, boolean params/fields).

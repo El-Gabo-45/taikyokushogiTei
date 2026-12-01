@@ -1,0 +1,26 @@
+[
+  {
+    "model": "/tmp/test_model_reg.tkn",
+    "sha256": "98ad61a25e3683b6adf2474b01bbe1c27de6aad2ce3a80ff4140fe473c14e691",
+    "run": "test_run",
+    "registered_at": "2026-12-01T14:07:16.338182"
+  },
+  {
+    "model": "/tmp/test_model_reg.tkn",
+    "sha256": "98ad61a25e3683b6adf2474b01bbe1c27de6aad2ce3a80ff4140fe473c14e691",
+    "run": "test_run",
+    "registered_at": "2026-12-01T14:08:50.919308"
+  },
+  {
+    "model": "/tmp/test_model_reg.tkn",
+    "sha256": "98ad61a25e3683b6adf2474b01bbe1c27de6aad2ce3a80ff4140fe473c14e691",
+    "run": "test_run",
+    "registered_at": "2026-12-01T14:14:57.484372"
+  },
+  {
+    "model": "/tmp/test_model_reg.tkn",
+    "sha256": "98ad61a25e3683b6adf2474b01bbe1c27de6aad2ce3a80ff4140fe473c14e691",
+    "run": "test_run",
+    "registered_at": "2026-12-01T14:16:47.909079"
+  }
+]

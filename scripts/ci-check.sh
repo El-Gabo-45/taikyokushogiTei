@@ -10,11 +10,12 @@
 #   4. cargo check --all-targets   -> 'test' job (+ GPU feature build, compile only)
 #   5. USI protocol smoke test     -> 'test' job
 #   6. lib/doc/smoke/server_api    -> 'test' job
-#   7. web (vitest/build/lint)     -> 'web-build' job (skipped without node_modules)
-#   8. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
+#   7. deploy/ self-checks + metadata -> 'test' job (release versions, doc links)
+#   8. web (vitest/build/lint)     -> 'web-build' job (skipped without node_modules)
+#   9. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
 #                                     Pyright also needs training dependencies)
-#   9. Tauri native compile        -> tauri.yml (skipped without cargo-tauri)
-#  10. docker compose/build        -> CI/release container jobs (skipped without Docker)
+#  10. Tauri native compile        -> tauri.yml (skipped without cargo-tauri)
+#  11. docker compose/build        -> CI/release container jobs (skipped without Docker)
 #
 # Deliberately NOT run locally (delegated to CI, which has its own caches):
 #   - 'msrv' (needs a second Rust toolchain installed)
@@ -110,13 +111,24 @@ cargo test --features server --doc
 cargo test --test smoke
 cargo test --features server --test server_api
 
-# 7) Web gates, same as the CI 'web-build' job (plus eslint, which CI omits).
+# 7) deploy/ is part of the gate, not a folder of unrun scripts. The
+#    self-checks use temporary fixtures and take a few seconds.
+step "deploy tool self-checks"
+python3 deploy/tk_selfcheck.py --jobs 4
+
+step "deploy: release manifests and documentation"
+python3 deploy/tk_releasecheck.py
+python3 deploy/tk_doclinks.py
+
+# 8) Web gates, same as the CI 'web-build' job (plus eslint, which CI omits).
 if [ -d web/node_modules ]; then
     step "web: vitest + tsc + vite build + eslint"
     (cd web && npm test && npm run build && npm run lint)
     test -s web/dist/screenshots/full-view.png
     cmp -s docs/screenshots/full-view.png web/dist/screenshots/full-view.png
     echo "    WASM interface screenshot preserved"
+    step "deploy: built frontend assets"
+    python3 deploy/tk_webassets.py
 else
     step "web checks SKIPPED (web/node_modules missing — CI covers them)"
 fi

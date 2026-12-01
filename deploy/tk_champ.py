@@ -30,6 +30,7 @@ def promote(path):
     if not src.exists():
         print(f"✗ champion model not found: {src}", file=sys.stderr)
         sys.exit(1)
+    CHAMPION.parent.mkdir(parents=True, exist_ok=True)
     if CHAMPION.exists():
         shutil.copy2(CHAMPION, PREVIOUS)
     shutil.copy2(src, CHAMPION)

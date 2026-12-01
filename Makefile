@@ -190,6 +190,29 @@ python-setup:
 ci-local:
 	bash scripts/ci-check.sh
 
+# ── deploy/ automation ─────────────────────────────────────────
+# The deploy/ directory holds the operational helpers. These targets make
+# them part of the normal loop instead of a folder nobody calls.
+#   make deploy-check        -> every hermetic deploy self-check
+#   make deploy-release-check-> Cargo/web/Tauri/lock versions agree
+#   make deploy-web-check    -> built assets exist and doc links resolve
+#   make deploy-report       -> host/toolchain and free-space report
+.PHONY: deploy-check deploy-release-check deploy-web-check deploy-report
+
+deploy-check:
+	$(PY) deploy/tk_selfcheck.py
+
+deploy-release-check:
+	$(PY) deploy/tk_releasecheck.py
+
+deploy-web-check:
+	$(PY) deploy/tk_webassets.py
+	$(PY) deploy/tk_doclinks.py
+
+deploy-report:
+	$(PY) deploy/tk_envreport.py
+	$(PY) deploy/tk_diskguard.py . data
+
 # ── Fast Rust-only verification ─────────────────────────────────
 # Use on every save: fmt check, host clippy, aarch64 cross-clippy, MSRV check
 # and lib/integration/doc tests. The aarch64/MSRV steps are skipped with a
@@ -309,7 +332,7 @@ qa-cli:
 debug-cli:
 	RUST_BACKTRACE=1 RPS_DEBUG=1 $(CARGO) run --bin taikyokushogi-cli -- debug runtime
 
-qa: fmt-check clippy test qa-api qa-cli contract
+qa: fmt-check clippy test qa-api qa-cli contract deploy-check
 
 bench:
 	$(MAKE) -s bench-stat

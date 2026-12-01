@@ -31,6 +31,22 @@ def main():
             capture_output=True, text=True,
         )
         assert result.returncode == 1
+
+        (root / "web" / "package.json").write_text(
+            '{"version": "1.0.0"}\n', encoding="utf-8")
+        result = subprocess.run(
+            ["python3", "deploy/tk_releasecheck.py", "--root", str(root),
+             "--expect", "1.0.0"],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+        result = subprocess.run(
+            ["python3", "deploy/tk_releasecheck.py", "--root", str(root),
+             "--expect", "9.9.9"],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 1
+        assert "expected version 9.9.9" in result.stderr
     print("✓ test_release_check passed")
 
 
