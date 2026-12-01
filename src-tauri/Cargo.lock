@@ -3243,7 +3243,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "taikyokushogi"
+name = "taikyokushogi-tauri"
+version = "5.1.4"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "serde_json",
+ "taikyokushogi-tei",
+ "tauri",
+ "tauri-build",
+ "tower",
+]
+
+[[package]]
+name = "taikyokushogi-tei"
 version = "5.1.4"
 dependencies = [
  "async-trait",
@@ -3257,19 +3270,6 @@ dependencies = [
  "tokio",
  "tower-http 0.5.2",
  "web-time",
-]
-
-[[package]]
-name = "taikyokushogi-tauri"
-version = "5.1.4"
-dependencies = [
- "axum",
- "http-body-util",
- "serde_json",
- "taikyokushogi",
- "tauri",
- "tauri-build",
- "tower",
 ]
 
 [[package]]
