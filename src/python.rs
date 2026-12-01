@@ -361,6 +361,17 @@ fn piece_info_py(py: Python, abbrev: &str) -> PyResult<Py<PyAny>> {
         let mv = pieces::movement(pt);
         d.set_item("slide_directions", mv.slides.len())?;
         d.set_item("jump_destinations", mv.jumps.len())?;
+        d.set_item("slides", mv.slides.clone())?;
+        d.set_item("jumps", mv.jumps.clone())?;
+        d.set_item(
+            "hook",
+            mv.hook.map(|kind| match kind {
+                HookType::Orthogonal => "orthogonal",
+                HookType::Diagonal => "diagonal",
+            }),
+        )?;
+        d.set_item("area", mv.area)?;
+        d.set_item("range_capture", mv.range_capture.clone())?;
         let mut sp: Vec<&str> = Vec::new();
         if mv.hook.is_some() {
             sp.push("hook");
@@ -381,6 +392,11 @@ fn piece_info_py(py: Python, abbrev: &str) -> PyResult<Py<PyAny>> {
         d.set_item("promotes_to", py.None())?;
         d.set_item("slide_directions", 0)?;
         d.set_item("jump_destinations", 0)?;
+        d.set_item("slides", Vec::<(u8, u8)>::new())?;
+        d.set_item("jumps", Vec::<(i8, i8)>::new())?;
+        d.set_item("hook", py.None())?;
+        d.set_item("area", 0)?;
+        d.set_item("range_capture", Vec::<u8>::new())?;
         let empty: Vec<&str> = vec![];
         d.set_item("specials", empty)?;
     }

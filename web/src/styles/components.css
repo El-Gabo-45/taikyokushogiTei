@@ -367,6 +367,92 @@ input[type='range'] {
   color: var(--accent);
 }
 
+/* Links to related pieces in the detail view (promotion chain). */
+.piece-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-2);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.piece-link:hover,
+.piece-link:focus-visible {
+  color: var(--accent);
+}
+
+/* Movement diagram: SVG board with a compact symbol legend. */
+.piece-movement-title {
+  margin-block: 8px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.inspect-movement {
+  margin-block-start: 6px;
+}
+.movement-diagram-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 210px;
+  margin-inline: auto;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.movement-legend {
+  margin-block: 4px 0;
+  font-size: 9px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.md-board { fill: var(--bg-deep); }
+.md-grid {
+  stroke: var(--border);
+  stroke-width: 0.6;
+  opacity: 0.55;
+}
+.md-slide {
+  stroke: var(--accent-2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.md-unlimited { stroke-dasharray: 3 2; }
+.md-range-end { fill: var(--accent-2); }
+.md-capture {
+  stroke: var(--warn);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+.md-arrow-normal { fill: var(--accent-2); }
+.md-arrow-capture { fill: var(--warn); }
+.md-step {
+  fill: var(--bg-deep);
+  stroke: var(--text);
+  stroke-width: 1.4;
+}
+.md-jump {
+  fill: var(--ok);
+  font-size: 13px;
+  font-family: "Noto Sans CJK JP", "Yu Gothic", sans-serif;
+}
+.md-token {
+  fill: var(--bg-panel);
+  stroke: var(--accent);
+  stroke-width: 1.2;
+}
+.md-glyph {
+  fill: var(--text);
+  font-family: "Noto Sans CJK JP", "Yu Gothic", sans-serif;
+  pointer-events: none;
+}
+
 /* Isolate sidebar panels so live updates do not reflow the whole page. */
 .panel {
   content-visibility: auto;

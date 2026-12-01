@@ -207,6 +207,11 @@ export const pieceInfoSchema = checked<PieceInfo>(
     has_igui: z.boolean(),
     is_royal: z.boolean(),
     betza: z.string().nullable(),
+    slides: z.array(z.tuple([z.number(), z.number()])),
+    jumps: z.array(z.tuple([z.number(), z.number()])),
+    hook: z.enum(['orthogonal', 'diagonal']).nullable(),
+    area: z.number(),
+    range_capture: z.array(z.number()),
   }),
 );
 

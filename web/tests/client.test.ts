@@ -100,6 +100,11 @@ const PIECE_INFO: PieceInfo = {
   has_igui: false,
   is_royal: true,
   betza: null,
+  slides: [],
+  jumps: [],
+  hook: null,
+  area: 0,
+  range_capture: [],
 };
 
 const SAVE: SaveInfo = { ok: true, tsfen: 'x', move_log: [], version: 0 };

@@ -90,6 +90,16 @@ export interface PieceInfo {
   has_igui: boolean;
   is_royal: boolean;
   betza: string | null;
+  /** Sliding rays as `[direction, maxRange]`; `0` = unlimited. */
+  slides: [number, number][];
+  /** Jump destinations as `[deltaRow, deltaCol]` from Black's perspective. */
+  jumps: [number, number][];
+  /** Hook mover kind, or `null` when the piece has no hook move. */
+  hook: 'orthogonal' | 'diagonal' | null;
+  /** `0` = none, `2` = lion, `3` = lion-dog. */
+  area: number;
+  /** Directions that can range-capture every lower-ranked piece. */
+  range_capture: number[];
 }
 
 export interface PieceListResponse {

@@ -217,6 +217,106 @@ const KANJI_MAP: Record<string, string> = {
   "D":   "犬",     // Dog
   "GB":  "仲人",   // Go-between
   "P":   "歩兵",   // Pawn
+
+  // ── Promoted forms (92) ──────────────────────────────────
+  // The engine's promoted abbreviations carry a leading '+', but the kanji
+  // lookup is keyed by the bare code (renderer calls `pieceKanji('FB')` for
+  // `+FB`). Names and glyphs mirror the piece reference of
+  // https://taikyoku-shogi.github.io (MIT).
+  "ADR": "元龍",   // Ancient Dragon
+  "BBR": "獣鳥",   // Beast Bird
+  "BEY": "熊眼",   // Bear's Eyes
+  "BSP": "法性",   // Buddhist Spirit
+  "CBG": "弓将",   // Crossbow General
+  "CCH": "炮車",   // Cannon Chariot
+  "CDR": "蟠龍",   // Coiled Dragon
+  "CEL": "銅象",   // Copper Elephant
+  "CNG": "炮将",   // Cannon General
+  "CVL": "騎士",   // Cavalier
+  "DDR": "神龍",   // Divine Dragon
+  "DSP": "神雀",   // Divine Sparrow
+  "DTI": "神虎",   // Divine Tiger
+  "DTU": "神亀",   // Divine Turtle
+  "EKI": "象王",   // Elephant King
+  "FB":  "奔猪",   // Free Boar
+  "FBR": "奔熊",   // Free Bear
+  "FBI": "奔翅",   // Free Bird
+  "FCK": "奔鶏",   // Free Chicken
+  "FCR": "飛鰐",   // Flying Crocodile
+  "FDG": "奔犬",   // Free Dog
+  "FDR": "奔龍",   // Free Dragon
+  "FFI": "奮迅",   // Furious Fiend
+  "FFR": "奔火",   // Free Fire
+  "FHK": "飛鷹",   // Flying Hawk
+  "FHO": "奔馬",   // Free Horse
+  "FLE": "奔豹",   // Free Leopard
+  "FOI": "火牛",   // Fire Ox
+  "FOW": "禽鳥",   // Fowl
+  "FOX": "奔牛",   // Free Ox
+  "FPI": "奔豚",   // Free Pig
+  "FSE": "奔蛇",   // Free Serpent
+  "FSG": "飛鹿",   // Flying Stag
+  "FST": "奔鹿",   // Free Stag
+  "FTI": "奔虎",   // Free Tiger
+  "FWI": "暴風",   // Fierce Wind
+  "FWO": "奔狼",   // Free Wolf
+  "GBR": "大熊",   // Great Bear
+  "GDE": "大獏",   // Great Dream-eater
+  "GEA": "大鷲",   // Great Eagle
+  "GEL": "大象",   // Great Elephant
+  "GFO": "大駒",   // Great Foal
+  "GHK": "大鷹",   // Great Hawk
+  "GSH": "大鱗",   // Great Shark
+  "GSW": "燕行",   // Gliding Swallow
+  "GTI": "大虎",   // Great Tiger
+  "GLE": "大豹",   // Great Leopard
+  "GWH": "大鯨",   // Great Whale
+  "GWI": "鴻翼",   // Goose Wing
+  "HHO": "天馬",   // Heavenly Horse
+  "HRI": "淮川",   // Huai River
+  "HT":  "四天",   // Heavenly Tetrarch
+  "HTK": "四天王", // Heavenly Tetrarch King
+  "KTE": "教王",   // King of Teachings
+  "LAR": "左軍",   // Left Army
+  "LBG": "弩将",   // Longbow General
+  "LDG": "左犬",   // Left Dog
+  "LIC": "左鉄車", // Left Iron Chariot
+  "LKI": "豹王",   // Leopard King
+  // The reference composes this rare glyph from four parts with IDS. Canvas
+  // text cannot compose glyphs, so the parts are kept as a readable fallback.
+  "MBI": "古寺時鳥", // Mocking Bird
+  "MCR": "山鶻",   // Mountain Crane
+  "MTA": "泰山",   // Mount Tai
+  "MUG": "雜将",   // Multi General
+  "MWI": "山母",   // Mountain Witch
+  "POX": "歬牛",   // Plodding Ox
+  "PPR": "遊䳇",   // Playful Parrot
+  "PWO": "毒狼",   // Poisonous Wolf
+  "RAR": "右軍",   // Right Army
+  "RBI": "芦鳥",   // Reed Bird
+  "RBO": "走猪",   // Running Boar
+  "RDG": "右犬",   // Right Dog
+  "RDM": "霖鬼",   // Rain Demon
+  "RDR": "走龍",   // Running Dragon
+  "RHK": "延鷹",   // Raiding Hawk
+  "RIC": "右鉄車", // Right Iron Chariot
+  "RLE": "走豹",   // Running Leopard
+  "ROX": "走牛",   // Running Ox
+  "RTI": "走瓦",   // Running Tile
+  "RUB": "行猪",   // Rushing Boar
+  "SBR": "強熊",   // Strong Bear
+  "SCH": "強車",   // Strong Chariot
+  "SEA": "勁鷲",   // Strong Eagle
+  "SPE": "石鵬",   // Stone Peng
+  "SPG": "鎗将",   // Spear General
+  "SPT": "霊亀",   // Spirit Turtle
+  "SWG": "刀将",   // Sword General
+  "THR": "雷走",   // Thunder Runner
+  "TRT": "宝亀",   // Treasure Turtle
+  "TSO": "虎兵",   // Tiger Soldier
+  "WHR": "歩䳲",   // Walking Heron
+  "WST": "仙而鷦", // Wizard Stork
+  "WST2": "風鼈",  // Wind Snapping Turtle
 };
 
 /** Look up the kanji abbreviation for a piece code. */

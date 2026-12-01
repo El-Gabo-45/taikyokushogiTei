@@ -9,6 +9,8 @@ import type { GameState } from '../game/state';
 import { pieceKanji } from '../data/kanji';
 import type { Theme } from '../game/themes';
 import { drawToken } from './renderer';
+import { paintMovementDiagram } from './movementDiagram';
+import { pieceGlyph } from './pieces';
 import {
   chartPoints,
   describeResult,
@@ -313,6 +315,7 @@ function updateInspector(state: GameState): void {
     setText('inspect-promotes', '');
     setText('inspect-betza', '');
     setText('inspect-tags', '');
+    setInspectorMovement(null, null);
     if (hint) hint.textContent = 'Hover/click any piece to inspect its movement data.';
     drawPiecePreview(null, state.activeTheme);
     return;
@@ -320,6 +323,7 @@ function updateInspector(state: GameState): void {
 
   const { piece, info, square } = inspection;
   drawPiecePreview(piece, state.activeTheme);
+  setInspectorMovement($('inspect-movement'), info);
   setText('inspect-title', `(${square[0]}, ${square[1]}) · ${sideName(piece.color)}`);
   setText('inspect-name', info?.name ?? piece.name);
   setText('inspect-abbrev', `[${piece.piece}]`);
@@ -342,6 +346,21 @@ function updateInspector(state: GameState): void {
   }
   setText('inspect-tags', tags.join(' · '));
   if (hint) hint.textContent = info ? '' : 'Loading movement data…';
+}
+
+/** Movement diagram shown under the inspector metadata (hidden until loaded). */
+function setInspectorMovement(
+  container: HTMLElement | null,
+  info: import('../types/board').PieceInfo | null,
+): void {
+  if (!container) return;
+  if (!info) {
+    container.hidden = true;
+    container.replaceChildren();
+    delete container.dataset['movement'];
+    return;
+  }
+  paintMovementDiagram(container, info, pieceGlyph(info.abbrev));
 }
 
 /** Enlarged token of the inspected piece, using the same renderer as the board. */

@@ -72,9 +72,11 @@ Both buttons use the timestamped name
 The sidebar hosts a browsable piece lexicon backed by the generated piece
 database (`web/src/data/pieces.json` in the frontend source, the same source
 behind the WASM engine and the REST `/api/pieces` endpoint). The list is
-searchable by English name or kanji glyph and renders all 301 piece types;
-selecting one shows its detail (abbreviation, value, promotion, movement
-metadata) with a **← Back** control to return to the list.
+searchable by English name, kanji glyph or abbreviation and renders all 301
+piece types (all of them with kanji glyphs); selecting one shows its detail
+(abbreviation, value, clickable promotion and promoted-from links, movement
+metadata and a movement diagram generated from the engine's slide/jump
+descriptors) with a **← Back** control to return to the list.
 
 This is a port of the piece index from the GitHub Pages play page
 (https://taikyoku-shogi.github.io/play).

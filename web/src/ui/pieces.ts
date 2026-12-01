@@ -6,17 +6,27 @@
  * Ported from the GitHub Pages play page piece index
  * (https://taikyoku-shogi.github.io/play): a browsable lexicon of all 301
  * piece types, searchable by English name or kanji glyph, with a per-piece
- * detail view that carries the movement metadata.
+ * detail view that carries the movement metadata and a movement diagram.
  */
 
 import piecesDb from '../data/pieces.json';
 import { pieceKanji } from '../data/kanji';
 import type { PieceInfo, PieceListResponse } from '../types/board';
+import { paintMovementDiagram } from './movementDiagram';
 
 const PIECES = piecesDb as unknown as PieceListResponse;
 
+/** Pieces that promote into a given code, used by the detail view. */
+const PROMOTED_FROM = new Map<string, string[]>();
+for (const piece of PIECES.pieces) {
+  if (!piece.promotes_to) continue;
+  const list = PROMOTED_FROM.get(piece.promotes_to) ?? [];
+  list.push(piece.abbrev);
+  PROMOTED_FROM.set(piece.promotes_to, list);
+}
+
 /** Kanji glyph for a piece code; promoted codes strip the leading `+` first. */
-function glyphFor(abbrev: string): string {
+export function pieceGlyph(abbrev: string): string {
   const base = abbrev.startsWith('+') ? abbrev.slice(1) : abbrev;
   const glyph = pieceKanji(base);
   // Unknown glyphs fall back to the raw code so labels are never blank.
@@ -25,13 +35,13 @@ function glyphFor(abbrev: string): string {
 
 /** Human-readable label: `King (王将)`, `Angry Boar (嗔猪)`. */
 export function pieceLabel(piece: PieceInfo): string {
-  const glyph = glyphFor(piece.abbrev);
+  const glyph = pieceGlyph(piece.abbrev);
   return glyph === piece.abbrev ? piece.name : `${piece.name} (${glyph})`;
 }
 
 /** Lowercase haystack over the English name, kanji glyph and code. */
 function haystack(piece: PieceInfo): string {
-  return `${piece.name} ${glyphFor(piece.abbrev)} ${piece.abbrev}`.toLowerCase();
+  return `${piece.name} ${pieceGlyph(piece.abbrev)} ${piece.abbrev}`.toLowerCase();
 }
 
 /** Case-insensitive substring match over name, kanji and abbreviation. */
@@ -95,9 +105,9 @@ export function renderPieceDetail(
 
   const title = document.createElement('h3');
   title.className = 'piece-detail-title';
-  title.textContent = `${glyphFor(piece.abbrev)} (${piece.name})`;
+  title.textContent = `${pieceGlyph(piece.abbrev)} (${piece.name})`;
 
-  const addRow = (label: string, value: string): HTMLDivElement => {
+  const addRow = (label: string, value: string | HTMLElement): HTMLDivElement => {
     const row = document.createElement('div');
     row.className = 'info-row';
     const labelEl = document.createElement('span');
@@ -105,16 +115,39 @@ export function renderPieceDetail(
     labelEl.textContent = label;
     const valueEl = document.createElement('span');
     valueEl.className = 'value';
-    valueEl.textContent = value;
+    if (typeof value === 'string') valueEl.textContent = value;
+    else valueEl.appendChild(value);
     row.appendChild(labelEl);
     row.appendChild(valueEl);
     return row;
   };
 
+  /** Inner button handled by the delegated listener in main.ts. */
+  const pieceLink = (abbrev: string): HTMLButtonElement => {
+    const target = pieceByAbbrev(abbrev);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'piece-link';
+    button.dataset['piece'] = abbrev;
+    button.textContent = target ? pieceGlyph(abbrev) : abbrev;
+    button.title = target?.name ?? abbrev;
+    return button;
+  };
+
   const meta = document.createElement('div');
   meta.appendChild(addRow('Abbrev', `[${piece.abbrev}]`));
   meta.appendChild(addRow('Value', `value ${piece.value}`));
-  meta.appendChild(addRow('Promotion', piece.promotes_to ? `promotes to ${piece.promotes_to}` : 'no promotion'));
+  meta.appendChild(addRow('Promotes to', piece.promotes_to ? pieceLink(piece.promotes_to) : 'no promotion'));
+
+  const promotedFrom = PROMOTED_FROM.get(piece.abbrev);
+  if (promotedFrom?.length) {
+    const links = document.createElement('span');
+    promotedFrom.forEach((abbrev, index) => {
+      if (index) links.append(', ');
+      links.appendChild(pieceLink(abbrev));
+    });
+    meta.appendChild(addRow('Promoted from', links));
+  }
 
   const tags: string[] = [];
   if (piece.slide_directions > 0) tags.push(`${piece.slide_directions} slides`);
@@ -127,8 +160,18 @@ export function renderPieceDetail(
   tagRow.className = 'piece-tags';
   tagRow.textContent = tags.join(' · ');
 
+  const movement = document.createElement('div');
+  const movementTitle = document.createElement('h4');
+  movementTitle.className = 'piece-movement-title';
+  movementTitle.textContent = 'Movement';
+  movement.appendChild(movementTitle);
+  const diagram = document.createElement('div');
+  movement.appendChild(diagram);
+  paintMovementDiagram(diagram, piece, pieceGlyph(piece.abbrev));
+
   container.appendChild(back);
   container.appendChild(title);
   container.appendChild(meta);
   container.appendChild(tagRow);
+  container.appendChild(movement);
 }

@@ -555,6 +555,11 @@ fn piece_response(p: &crate::PieceInfo) -> PieceInfoResponse {
         has_igui: p.flags.has_igui(),
         is_royal: p.flags.is_royal(),
         betza: p.betza.map(std::string::ToString::to_string),
+        slides: p.slides.clone(),
+        jumps: p.jumps.clone(),
+        hook: p.hook.map(std::string::ToString::to_string),
+        area: p.area,
+        range_capture: p.range_capture.clone(),
     }
 }
 

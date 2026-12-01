@@ -23,6 +23,11 @@ struct Piece {
     has_igui: bool,
     is_royal: bool,
     betza: Option<&'static str>,
+    slides: Vec<taikyokushogi::SlideRay>,
+    jumps: Vec<taikyokushogi::JumpDelta>,
+    hook: Option<&'static str>,
+    area: u8,
+    range_capture: Vec<u8>,
 }
 
 #[allow(clippy::expect_used)]
@@ -42,6 +47,11 @@ fn main() {
             has_igui: p.flags.has_igui(),
             is_royal: p.flags.is_royal(),
             betza: p.betza,
+            slides: p.slides.clone(),
+            jumps: p.jumps.clone(),
+            hook: p.hook,
+            area: p.area,
+            range_capture: p.range_capture.clone(),
         })
         .collect();
     let payload = serde_json::json!({ "count": pieces.len(), "pieces": pieces });

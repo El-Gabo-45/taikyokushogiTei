@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterPieces, pieceByAbbrev, pieceLabel } from '../src/ui/pieces';
+import { filterPieces, pieceByAbbrev, pieceGlyph, pieceLabel } from '../src/ui/pieces';
 
 describe('piece index lexicon', () => {
   it('lists every piece type when the query is empty', () => {
@@ -29,5 +29,17 @@ describe('piece index lexicon', () => {
   it('labels a piece with its kanji glyph', () => {
     const king = pieceByAbbrev('K');
     expect(king && pieceLabel(king)).toBe('King (王将)');
+  });
+
+  it('renders promoted pieces with their kanji, not the raw +code', () => {
+    const boar = pieceByAbbrev('+FB');
+    expect(boar && pieceLabel(boar)).toBe('Free Boar (奔猪)');
+    // Promotion links in the detail view use the same glyph lookup.
+    expect(pieceGlyph('+HTK')).toBe('四天王');
+  });
+
+  it('finds promoted pieces by kanji as well as by full code', () => {
+    expect(filterPieces('奔猪').map((piece) => piece.abbrev)).toContain('+FB');
+    expect(filterPieces('+FB').map((piece) => piece.abbrev)).toContain('+FB');
   });
 });

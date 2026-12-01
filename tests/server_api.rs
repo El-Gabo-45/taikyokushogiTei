@@ -409,6 +409,13 @@ async fn piece_info_for_pawn() {
     assert!(body["value"].as_i64().unwrap() > 0);
     assert_eq!(body["is_royal"], false);
     assert!(body["promotes_to"].as_str().is_some());
+    // Movement geometry is part of the REST contract (used by the web
+    // movement diagrams): pawn = one forward step, no jumps/hook/area.
+    assert_eq!(body["slides"], serde_json::json!([[0, 1]]));
+    assert_eq!(body["jumps"], serde_json::json!([]));
+    assert!(body["hook"].is_null());
+    assert_eq!(body["area"], 0);
+    assert_eq!(body["range_capture"], serde_json::json!([]));
 }
 
 #[tokio::test]

@@ -65,7 +65,7 @@ The crate's public facade lives in `src/lib.rs` and re-exports these types:
 | `Piece` | `abbrev()`, `name()`, `value()`, `is_royal()`, `promotes_to()`, `Display` (`^K`, `vGG`) |
 | `Color` | `Black` / `White`, `opponent()`, `from_raw()` |
 | `GameResult` | `BlackWins` / `WhiteWins` / `Draw` |
-| `PieceInfo` | Metadata per piece type (abbrev, name, value, promotes_to, slides, jumps, hooks, range capture, igui, royal, Betza) |
+| `PieceInfo` | Metadata per piece type (abbrev, name, value, promotes_to, slides as `(direction, range)` rays, jumps as `(Δrow, Δcol)`, hooks, range capture, igui, royal, Betza) |
 | `SearchResult` | `best_move`, `score`, `nodes`, `time_ms` |
 | `Network` | NNUE network: `load(path)`, `forward(&board)`, `explain(&board)` |
 | `NnueError` | Errors from `Network::load` |

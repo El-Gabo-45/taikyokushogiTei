@@ -180,12 +180,14 @@ cd web && npm install && npm run build && cd ..
 - **Piece Index**: the sidebar hosts a browsable lexicon of all 301 piece
   types (the same database behind the engine's `/api/pieces` endpoint and the
   WebAssembly backend, generated into `web/src/data/pieces.json`), searchable
-  by English name or kanji glyph; a per-piece detail view shows the abbreviation,
-  value, promotion and movement metadata, with a **← Back** control to return to
-  the list. Ported from the GitHub Pages play page piece index
-  (https://taikyoku-shogi.github.io/play).
+  by English name, kanji glyph or abbreviation; a per-piece detail view shows
+  the kanji, value, clickable promotion/promoted-from links, movement metadata
+  and a movement diagram drawn from the engine's own slide/jump descriptors,
+  with a **← Back** control to return to the list. Ported from the GitHub
+  Pages play page piece index (https://taikyoku-shogi.github.io/play).
 - **Piece Inspector**: click any piece to see its name, value, promotion,
-  Betza notation, slides/jumps, area and range-capture capabilities
+  Betza notation, slides/jumps, area and range-capture capabilities, plus a
+  compact movement diagram
 - **Engine panel**: version, evaluation backend, hash size, piece database
   size, and telemetry (depth, score, nodes, time) of the last search
 - **Analysis mode** (`Analyze`): run a search without moving, then inspect

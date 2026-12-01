@@ -144,6 +144,16 @@ pub struct PieceInfoResponse {
     pub has_igui: bool,
     pub is_royal: bool,
     pub betza: Option<String>,
+    /// Sliding rays as `[direction, max_range]`; `0` = unlimited.
+    pub slides: Vec<(u8, u8)>,
+    /// Jump destinations as `[delta_row, delta_col]` from Black's side.
+    pub jumps: Vec<(i8, i8)>,
+    /// `"orthogonal"`, `"diagonal"`, or `null`.
+    pub hook: Option<String>,
+    /// `0` = none, `2` = lion, `3` = lion-dog.
+    pub area: u8,
+    /// Directions that can range-capture lower-ranked pieces.
+    pub range_capture: Vec<u8>,
 }
 
 /// Liveness / discovery endpoint. No board state, always available.

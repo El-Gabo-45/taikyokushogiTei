@@ -540,6 +540,15 @@ impl PieceFlags {
     }
 }
 
+/// A sliding ray: `(direction, max_range)`; a range of `0` means unlimited.
+///
+/// Directions follow the engine's direction constants: `0 = N`, then
+/// clockwise `NE, E, SE, S, SW, W, NW`, from Black's point of view.
+pub type SlideRay = (u8, u8);
+
+/// A jump/step destination: `(delta_row, delta_col)` from Black's side.
+pub type JumpDelta = (i8, i8);
+
 /// Information about a piece type.
 pub struct PieceInfo {
     pub abbrev: &'static str,
@@ -552,6 +561,16 @@ pub struct PieceInfo {
     pub flags: PieceFlags,
     /// Betza movement notation, when the piece database defines one.
     pub betza: Option<&'static str>,
+    /// Sliding rays, see [`SlideRay`].
+    pub slides: Vec<SlideRay>,
+    /// Jump/step destinations, see [`JumpDelta`].
+    pub jumps: Vec<JumpDelta>,
+    /// Hook mover kind (`"orthogonal"` or `"diagonal"`), if any.
+    pub hook: Option<&'static str>,
+    /// Lion-style two-step area: `0` none, `2` lion, `3` lion-dog.
+    pub area: u8,
+    /// Directions that can capture every lower-ranked piece along a ray.
+    pub range_capture: Vec<u8>,
 }
 
 /// Look up information about a piece type by abbreviation.
@@ -594,6 +613,14 @@ pub fn piece_info_by_id(pt: u16) -> PieceInfo {
         area_steps: mv.area,
         flags: PieceFlags::from_bits(flags),
         betza: pieces::betza(pt),
+        slides: mv.slides.clone(),
+        jumps: mv.jumps.clone(),
+        hook: mv.hook.map(|kind| match kind {
+            crate::types::HookType::Orthogonal => "orthogonal",
+            crate::types::HookType::Diagonal => "diagonal",
+        }),
+        area: mv.area,
+        range_capture: mv.range_capture.clone(),
     }
 }
 

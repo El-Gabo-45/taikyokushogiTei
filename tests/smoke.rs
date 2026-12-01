@@ -37,6 +37,11 @@ fn piece_info_p_returns_valid_data() {
     assert_eq!(info.abbrev, "P");
     assert_ne!(info.name, "");
     assert!(info.value > 0);
+    assert_eq!(info.slides, vec![(0, 1)]);
+    assert_eq!(info.jumps, Vec::<taikyokushogi::JumpDelta>::new());
+    assert!(info.hook.is_none());
+    assert_eq!(info.area, 0);
+    assert_eq!(info.range_capture, Vec::<u8>::new());
 }
 
 #[test]

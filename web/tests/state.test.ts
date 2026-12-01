@@ -98,6 +98,11 @@ const PAWN_INFO: PieceInfo = {
   has_igui: false,
   is_royal: false,
   betza: 'fW',
+  slides: [[0, 1]],
+  jumps: [],
+  hook: null,
+  area: 0,
+  range_capture: [],
 };
 
 function freshState(): GameState {
