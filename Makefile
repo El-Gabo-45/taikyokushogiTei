@@ -190,6 +190,10 @@ python-setup:
 ci-local:
 	bash scripts/ci-check.sh
 
+.PHONY: biome-check
+biome-check:
+	npx --no-install biome ci package.json package-lock.json biome.json web/package.json web/package-lock.json
+
 # ── deploy/ automation ─────────────────────────────────────────
 # The deploy/ directory holds the operational helpers. These targets make
 # them part of the normal loop instead of a folder nobody calls.

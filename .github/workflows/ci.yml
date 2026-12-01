@@ -204,6 +204,73 @@ jobs:
       - name: Pyright (basic mode, config in pyproject.toml)
         run: pyright
 
+  biome:
+    name: Biome (JavaScript + JSON)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install root JavaScript tools
+        run: npm ci
+
+      - name: Biome check
+        run: npx --no-install biome ci package.json package-lock.json biome.json web/package.json web/package-lock.json
+
+  android-legacy:
+    name: Android 4.4–6 JNI (ARM32 + ARM64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: 12266719
+
+      - name: Install Android SDK components
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.1" "ndk;27.2.12479018"
+
+      - name: Set up Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Compile ARM32 and ARM64 JNI libraries
+        run: bash scripts/build-android-legacy.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Create Gradle wrapper
+        run: gradle wrapper --gradle-version 8.9
+        working-directory: android-legacy
+
+      - name: Assemble Java debug APK splits
+        run: ./gradlew assembleDebug
+        working-directory: android-legacy
+
   build:
     name: Release build
     runs-on: ubuntu-latest
@@ -340,7 +407,7 @@ jobs:
   docker-publish-edge:
     name: Publish edge container image
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    needs: [test, msrv, pyo3, python-lint, build, web-build, nnue-python, docker-build]
+    needs: [test, msrv, pyo3, python-lint, biome, android-legacy, build, web-build, nnue-python, docker-build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

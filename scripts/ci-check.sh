@@ -12,10 +12,12 @@
 #   6. lib/doc/smoke/server_api    -> 'test' job
 #   7. deploy/ self-checks + metadata -> 'test' job (release versions, doc links)
 #   8. web (vitest/build/lint)     -> 'web-build' job (skipped without node_modules)
-#   9. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
+#   9. Biome                       -> 'biome' job
+#  10. Android legacy JNI/APK      -> 'android-legacy' job (full APK needs SDK/NDK/Gradle)
+#  11. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
 #                                     Pyright also needs training dependencies)
-#  10. Tauri native compile        -> tauri.yml (skipped without cargo-tauri)
-#  11. docker compose/build        -> CI/release container jobs (skipped without Docker)
+#  12. Tauri native compile        -> tauri.yml (skipped without cargo-tauri)
+#  13. docker compose/build        -> CI/release container jobs (skipped without Docker)
 #
 # Deliberately NOT run locally (delegated to CI, which has its own caches):
 #   - 'msrv' (needs a second Rust toolchain installed)
@@ -133,6 +135,14 @@ else
     step "web checks SKIPPED (web/node_modules missing — CI covers them)"
 fi
 
+# 9) Biome is the repository-wide JavaScript/JSON formatter and linter.
+if [ -x node_modules/.bin/biome ]; then
+    step "javascript/json: Biome"
+    npx --no-install biome ci package.json package-lock.json biome.json web/package.json web/package-lock.json
+else
+    step "biome SKIPPED (run npm ci in the repository root)"
+fi
+
 # 8) Python gates. Ruff setup is lightweight; Pyright additionally needs the
 #    training dependencies from training/requirements-lock.txt.
 if [[ -d .venv/bin ]]; then
@@ -154,7 +164,25 @@ else
     step "pyright SKIPPED (install training/requirements-lock.txt to enable it locally)"
 fi
 
-# 9) Exercise the native Tauri compilation locally when the CLI is installed.
+# 10) Android 4.4–6 legacy gate: compile JNI for both supported ABIs.
+step "android legacy: ARM32 + ARM64 Rust JNI compile"
+rustup target add armv7-linux-androideabi aarch64-linux-android >/dev/null 2>&1
+cargo check --target armv7-linux-androideabi \
+    --no-default-features --features cpu,server --lib
+cargo check --target aarch64-linux-android \
+    --no-default-features --features cpu,server --lib
+
+if command -v cargo-ndk >/dev/null 2>&1 \
+    && { [ -n "${ANDROID_NDK_HOME:-}" ] || [ -n "${ANDROID_HOME:-}" ]; } \
+    && command -v gradle >/dev/null 2>&1; then
+    step "android legacy: build JNI libraries + assemble APK splits"
+    bash scripts/build-android-legacy.sh
+    (cd android-legacy && gradle wrapper --gradle-version 8.9 && ./gradlew assembleDebug)
+else
+    step "android legacy APK SKIPPED (requires cargo-ndk, Android NDK/SDK and Gradle)"
+fi
+
+# 11) Exercise the native Tauri compilation locally when the CLI is installed.
 # The workflow performs the full bundle after generating platform icons; the
 # local check uses --no-bundle so it does not leave generated installers behind.
 tauri_generated=0
