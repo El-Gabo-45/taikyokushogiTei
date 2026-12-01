@@ -55,9 +55,16 @@ JNI rather than a Tauri WebView:
 make android-legacy-apk
 ```
 
-The build produces ABI splits for ARMv7 (32-bit, API 19 / Android 4.4+) and
-ARM64 (64-bit, API 21 / Android 5.0+). Android 4.4 can only install the
-ARMv7 split; Android 5/6 can install whichever split matches the device ABI.
+The build produces five APKs with version-specific minimum SDK and a single
+ABI each:
+
+- Android 4.4/API 19: ARMv7 (32-bit)
+- Android 5/API 21: ARMv7 (32-bit) and ARM64 (64-bit)
+- Android 6/API 23: ARMv7 (32-bit) and ARM64 (64-bit)
+
+There is no Android 4.4/ARM64 APK because Android supports 64-bit ARM apps
+starting with Android 5.0/API 21. GitHub Releases publish all five variants
+with version and ABI in each filename.
 
 Windows and macOS bundles should be built on their native runners. Android
 requires Java 17, the Android SDK/NDK and an initialized Tauri Android

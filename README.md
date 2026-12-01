@@ -98,8 +98,14 @@ Rust engine through JNI:
 make android-legacy-apk
 ```
 
-It creates separate ARMv7 (32-bit) and ARM64 (64-bit) APKs. Android 4.4 can
-only use the ARMv7 package; ARM64 packages require Android 5.0/API 21 or newer.
+It creates five APKs with Android-version-specific minimum SDK and ABI:
+
+- Android 4.4: ARMv7 (32-bit)
+- Android 5: ARMv7 (32-bit) and ARM64 (64-bit)
+- Android 6: ARMv7 (32-bit) and ARM64 (64-bit)
+
+Android 4.4 has no installable 64-bit ARM target; Android did not support
+ARM64 apps until Android 5.0/API 21. GitHub Releases publish all five APKs.
 Full setup is documented in [docs/TAURI.md](docs/TAURI.md).
 
 ### Prebuilt binaries

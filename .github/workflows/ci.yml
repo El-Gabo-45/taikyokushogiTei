@@ -226,7 +226,7 @@ jobs:
         run: npx --no-install biome ci .
 
   android-legacy:
-    name: Android 4.4–6 JNI (ARM32 + ARM64)
+    name: Android 4.4–6 JNI (5 installable targets)
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -267,9 +267,33 @@ jobs:
         run: gradle wrapper --gradle-version 8.9
         working-directory: android-legacy
 
-      - name: Assemble Java debug APK splits
+      - name: Assemble Java debug APK variants
         run: ./gradlew assembleDebug
         working-directory: android-legacy
+
+      - name: Verify Java APK variant ABIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          unsigned_dir="$PWD/android-legacy/app/build/outputs/apk/debug"
+          for variant in android44Arm32 android50Arm32 android50Arm64 android60Arm32 android60Arm64; do
+            apk="$(find "$unsigned_dir" -type f -path "*/$variant/debug/*.apk" -print -quit)"
+            test -n "$apk"
+            case "$variant" in
+              android44*) min_sdk=19 ;;
+              android50*) min_sdk=21 ;;
+              android60*) min_sdk=23 ;;
+            esac
+            "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$apk" \
+              | grep -F "sdkVersion:'$min_sdk'" >/dev/null
+            if [[ "$variant" == *Arm32 ]]; then
+              unzip -l "$apk" | grep -q 'lib/armeabi-v7a/libtaikyokushogi.so'
+              ! unzip -l "$apk" | grep -q 'lib/arm64-v8a/'
+            else
+              unzip -l "$apk" | grep -q 'lib/arm64-v8a/libtaikyokushogi.so'
+              ! unzip -l "$apk" | grep -q 'lib/armeabi-v7a/'
+            fi
+          done
 
   desktop-32:
     name: 32-bit desktop (${{ matrix.name }})

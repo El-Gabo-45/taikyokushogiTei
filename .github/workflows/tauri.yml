@@ -156,7 +156,7 @@ jobs:
           if-no-files-found: error
 
   android-legacy:
-    name: Android 4.4–6 Java (ARMv7 + ARM64)
+    name: Android 4.4–6 Java (5 installable targets)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -183,10 +183,10 @@ jobs:
       - name: Create Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
         working-directory: android-legacy
-      - name: Build legacy Android APK splits
+      - name: Build Android-version and ABI APK variants
         run: ./gradlew assembleRelease
         working-directory: android-legacy
-      - name: Sign legacy APK splits
+      - name: Sign legacy Android APK variants
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -205,21 +205,26 @@ jobs:
           chmod 600 "$keystore"
 
           apksigner="$ANDROID_HOME/build-tools/35.0.1/apksigner"
-          unsigned_dir="$PWD/android-legacy/app/build/outputs/apk/release"
+          unsigned_dir="$PWD/android-legacy/app/build/outputs/apk"
           output_dir="$PWD/android-legacy/signed-apks"
           mkdir -p "$output_dir"
 
-          for apk in "$unsigned_dir"/*-release-unsigned.apk; do
-            filename="$(basename "$apk")"
-            if [[ "$filename" == *arm64* ]]; then
-              abi=arm64
-            elif [[ "$filename" == *armeabi-v7a* ]]; then
-              abi=arm32
-            else
-              echo "ERROR: cannot identify legacy APK ABI: $filename" >&2
+          declare -A release_names=(
+            [android44Arm32]="taikyokushogi-java-android-4.4-arm32.apk"
+            [android50Arm32]="taikyokushogi-java-android-5-arm32.apk"
+            [android50Arm64]="taikyokushogi-java-android-5-arm64.apk"
+            [android60Arm32]="taikyokushogi-java-android-6-arm32.apk"
+            [android60Arm64]="taikyokushogi-java-android-6-arm64.apk"
+          )
+
+          for variant in "${!release_names[@]}"; do
+            apk="$(find "$unsigned_dir" -type f -path "*/$variant/release/*.apk" -print -quit)"
+            if [ -z "$apk" ]; then
+              echo "ERROR: missing APK for variant $variant" >&2
               exit 1
             fi
-            signed_apk="$output_dir/taikyokushogi-legacy-${abi}.apk"
+            signed_name="${release_names[$variant]}"
+            signed_apk="$output_dir/$signed_name"
             "$apksigner" sign \
               --ks "$keystore" \
               --ks-key-alias "$ANDROID_KEY_ALIAS" \
@@ -230,11 +235,23 @@ jobs:
             "$apksigner" verify "$signed_apk"
           done
 
-          test "$(find "$output_dir" -type f -name '*.apk' | wc -l)" -eq 2
-      - name: Upload Java interface ARM32 and ARM64 APKs
+          test "$(find "$output_dir" -type f -name '*.apk' | wc -l)" -eq 5
+      - name: Verify Android version and ABI APK contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          for apk in android-legacy/signed-apks/*-arm32.apk; do
+            unzip -l "$apk" | grep -q 'lib/armeabi-v7a/libtaikyokushogi.so'
+            ! unzip -l "$apk" | grep -q 'lib/arm64-v8a/'
+          done
+          for apk in android-legacy/signed-apks/*-arm64.apk; do
+            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libtaikyokushogi.so'
+            ! unzip -l "$apk" | grep -q 'lib/armeabi-v7a/'
+          done
+      - name: Upload Java interface APKs
         uses: actions/upload-artifact@v4
         with:
-          name: taikyokushogi-android-legacy-arm32-arm64
+          name: taikyokushogi-android-legacy-version-abi-matrix
           path: android-legacy/signed-apks/*.apk
           if-no-files-found: error
 
@@ -282,10 +299,18 @@ jobs:
           echo "Downloaded files:"
           find dist -type f -print | sort
           apk_count=$(find dist -type f -name '*.apk' | wc -l)
-          if [ "$apk_count" -ne 4 ]; then
-            echo "ERROR: expected 4 APKs (Tauri + legacy, ARMv7 + ARM64), found $apk_count" >&2
+          if [ "$apk_count" -ne 7 ]; then
+            echo "ERROR: expected 7 APKs (2 Tauri + 5 legacy), found $apk_count" >&2
             exit 1
           fi
+          for apk in \
+            taikyokushogi-java-android-4.4-arm32.apk \
+            taikyokushogi-java-android-5-arm32.apk \
+            taikyokushogi-java-android-5-arm64.apk \
+            taikyokushogi-java-android-6-arm32.apk \
+            taikyokushogi-java-android-6-arm64.apk; do
+            test -f "dist/$apk"
+          done
       - name: Attach Tauri bundles and Android APKs
         uses: softprops/action-gh-release@v2
         with:
