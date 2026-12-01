@@ -774,6 +774,69 @@ input[type='range'] {
   overflow-wrap: anywhere;
 }
 
+/* Piece index: browsable lexicon from the generated piece database. */
+.piece-panel input[type='search'] {
+  flex: 1;
+  min-inline-size: 0;
+  font: inherit;
+  font-size: max(1rem, 0.8em);
+  padding: 3px 6px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+#pieces-list {
+  margin-block-start: 6px;
+  max-block-size: 240px;
+  overflow-y: auto;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding-block: 2px;
+}
+#pieces-list .hint {
+  margin-block: 2px 4px;
+  padding-inline: 8px;
+}
+#pieces-list .piece-rows {
+  display: flex;
+  flex-direction: column;
+}
+#pieces-list .piece-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 10px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+#pieces-list .piece-row:last-child {
+  border-bottom: 0;
+}
+#pieces-list .piece-row:hover,
+#pieces-list .piece-row:focus-visible {
+  background: var(--bg-panel);
+  color: var(--accent-2);
+}
+#pieces-list .pieces-back {
+  margin-block-end: 6px;
+  background: var(--bg);
+}
+#pieces-list .pieces-back:hover,
+#pieces-list .pieces-back:focus-visible {
+  border-color: var(--accent);
+}
+#pieces-list .piece-detail-title {
+  margin-block-end: 6px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
 /* Isolate sidebar panels so live updates do not reflow the whole page. */
 .panel {
   content-visibility: auto;

@@ -31,6 +31,7 @@ import {
 } from './game/export';
 import { Controller } from './ui/controller';
 import { bindScoreChartScrub, updatePanels } from './ui/panel';
+import { pieceByAbbrev, renderPieceDetail, renderPieceIndex } from './ui/pieces';
 import { fitZoom, MAX_AI_DEPTH, MAX_ZOOM, MIN_ZOOM } from './game/view';
 import { themeTemplate, type Theme } from './game/themes';
 import { describeSearch, telemetrySeries } from './ui/telemetry';
@@ -529,6 +530,39 @@ function exportGame(format: GameFormat): void {
 
 $('btn-export-game').addEventListener('click', () => exportGame('json'));
 $('btn-export-game-pgn').addEventListener('click', () => exportGame('pgn'));
+
+// ── Piece index (browsable lexicon from the generated piece database) ──
+
+const piecesFilter = $<HTMLInputElement>('pieces-filter');
+const piecesList = $('pieces-list');
+let piecesQuery = '';
+
+function renderPieces(): void {
+  renderPieceIndex(piecesList, piecesQuery, (piece) => {
+    renderPieceDetail(piecesList, piece, () => {
+      piecesQuery = piecesFilter.value;
+      renderPieces();
+    });
+  });
+}
+
+piecesFilter.addEventListener('input', () => {
+  piecesQuery = piecesFilter.value;
+  renderPieces();
+});
+
+// Render the full lexicon on boot (empty query = all piece types).
+renderPieces();
+
+piecesList.addEventListener('click', (event: MouseEvent) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  const button = target.closest('button');
+  const abbrev = button?.dataset['piece'];
+  if (!abbrev) return;
+  const piece = pieceByAbbrev(abbrev);
+  if (piece) renderPieceDetail(piecesList, piece, () => renderPieces());
+});
 
 // ── Developer tools ───────────────────────────────────────────────
 

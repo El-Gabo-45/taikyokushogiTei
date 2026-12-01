@@ -257,6 +257,15 @@
             <div class="engine-note">Last search telemetry reported by the Rust engine.</div>
           </section>
 
+          <section class="panel piece-panel" aria-label="Piece index">
+            <h2>Piece Index</h2>
+            <div class="engine-tool-row">
+              <label for="pieces-filter">Filter</label>
+              <input id="pieces-filter" type="search" placeholder="Filter pieces…" autocomplete="off" spellcheck="false" />
+            </div>
+            <div id="pieces-list"></div>
+          </section>
+
           <section class="panel" aria-label="Piece inspector">
             <h2>Piece Inspector <span id="inspect-title" style="color:var(--muted);text-transform:none;letter-spacing:0">—</span></h2>
             <div class="inspect-preview">
@@ -504,6 +513,7 @@
           <li>Focus the board, then use <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> to move the cursor and <kbd>Enter</kbd> to select or move.</li>
           <li><strong>AI vs AI / Random vs Random:</strong> press <em>▶ Start game</em> in the toolbar to watch the two engines play.</li>
           <li><strong>Theme:</strong> cycle built-ins with the Theme button, or use the Appearance panel to edit colours, styles and load a JSON theme.</li>
+          <li><strong>Piece index:</strong> the sidebar lists all 301 piece types, searchable by name or kanji; open a piece for its movement details.</li>
         </ul>
         <div class="help-project">
           <p class="hint">Open-source project, documentation and theme format:</p>

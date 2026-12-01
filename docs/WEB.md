@@ -177,6 +177,13 @@ cd web && npm install && npm run build && cd ..
   button; on touch screens disabling it restores native board panning.
 - Click a piece to see its legal moves highlighted on the board
   (green = move, red = capture); a modal disambiguates promotion/igui moves
+- **Piece Index**: the sidebar hosts a browsable lexicon of all 301 piece
+  types (the same database behind the engine's `/api/pieces` endpoint and the
+  WebAssembly backend, generated into `web/src/data/pieces.json`), searchable
+  by English name or kanji glyph; a per-piece detail view shows the abbreviation,
+  value, promotion and movement metadata, with a **← Back** control to return to
+  the list. Ported from the GitHub Pages play page piece index
+  (https://taikyoku-shogi.github.io/play).
 - **Piece Inspector**: click any piece to see its name, value, promotion,
   Betza notation, slides/jumps, area and range-capture capabilities
 - **Engine panel**: version, evaluation backend, hash size, piece database

@@ -24,8 +24,9 @@ npm run test:watch
 
 The suite covers the API client (URLs, payloads, error mapping), the game
 state machine (init/play/undo/AI/analysis/auto-play guard), the pure view
-helpers (flip, zoom clamp, score formatting/chart), the kanji table and the
-game-file exporters (JSON shape/CLI compatibility and PGN tags/move text).
+helpers (flip, zoom clamp, score formatting/chart), the kanji table, the
+piece lexicon (filtering, lookup and labels) and the game-file exporters
+(JSON shape/CLI compatibility and PGN tags/move text).
 
 ## Tooling (lint / type check / tests / format)
 
@@ -65,6 +66,18 @@ a game in the CLI.
 
 Both buttons use the timestamped name
 `taikyoku-game-YYYYMMDD-HHMMSS-move-N.{json,pgn}`.
+
+## Piece index
+
+The sidebar hosts a browsable piece lexicon backed by the generated piece
+database (`web/src/data/pieces.json` in the frontend source, the same source
+behind the WASM engine and the REST `/api/pieces` endpoint). The list is
+searchable by English name or kanji glyph and renders all 301 piece types;
+selecting one shows its detail (abbreviation, value, promotion, movement
+metadata) with a **← Back** control to return to the list.
+
+This is a port of the piece index from the GitHub Pages play page
+(https://taikyoku-shogi.github.io/play).
 
 ## Themes and appearance
 

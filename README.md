@@ -194,7 +194,7 @@ game** instead — per-session state, no shared board. Id-less `/api/*`
 requests get a fresh session by default (`TAIKYOKU_ANON=auto`), never the
 shared board.
 
-Game modes (human/human/AI), piece inspector, analysis mode, TSFEN panel,
+Game modes (human/human/AI), piece index and inspector, analysis mode, TSFEN panel,
 material chart, JSON/PGN game export. Feature list, the
 full REST API reference, the session mode details and the safety limits
 (128 KiB request-body cap, max 4 concurrent searches with 429 + `Retry-After`,

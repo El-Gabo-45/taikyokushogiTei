@@ -1,4 +1,4 @@
-import { S as undoResponseSchema, _ as pieceListSchema, a as evalInfoSchema, b as searchResponseSchema, c as historyInfoSchema, d as moveListSchema, f as moveResponseSchema, g as pieceInfoSchema, h as perftInfoSchema, i as engineInfoSchema, l as legalMovesSchema, m as newGameSchema, n as boardStateSchema, o as gpuResponseSchema, p as navigateSchema, r as configSchema, s as healthInfoSchema, t as ApiError, u as logsResponseSchema, v as positionInfoSchema, x as statusInfoSchema, y as saveInfoSchema } from "./index-UCz0_dHB.js";
+import { C as undoResponseSchema, S as statusInfoSchema, _ as pieceInfoSchema, a as engineInfoSchema, b as saveInfoSchema, c as healthInfoSchema, d as logsResponseSchema, f as moveListSchema, g as perftInfoSchema, h as newGameSchema, i as configSchema, l as historyInfoSchema, m as navigateSchema, n as ApiError, o as evalInfoSchema, p as moveResponseSchema, r as boardStateSchema, s as gpuResponseSchema, u as legalMovesSchema, v as pieceListSchema, x as searchResponseSchema, y as positionInfoSchema } from "./index-i-RBryah.js";
 // src/api/tauri.ts
 function nativeInvoke(command, args) {
 	const global = window;

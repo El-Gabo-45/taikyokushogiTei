@@ -74,8 +74,8 @@
       }
     </script>
     <title>Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine</title>
-    <script type="module" crossorigin src="./assets/index-UCz0_dHB.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-ChBBvSrT.css">
+    <script type="module" crossorigin src="./assets/index-i-RBryah.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Br0P6pbS.css">
   </head>
   <body>
     <a href="#content" class="skip-link">Skip to main content</a>
@@ -257,6 +257,15 @@
               <div class="info-row"><span class="label">Time</span><span class="value" id="search-time">—</span></div>
             </div>
             <div class="engine-note">Last search telemetry reported by the Rust engine.</div>
+          </section>
+
+          <section class="panel piece-panel" aria-label="Piece index">
+            <h2>Piece Index</h2>
+            <div class="engine-tool-row">
+              <label for="pieces-filter">Filter</label>
+              <input id="pieces-filter" type="search" placeholder="Filter pieces…" autocomplete="off" spellcheck="false" />
+            </div>
+            <div id="pieces-list"></div>
           </section>
 
           <section class="panel" aria-label="Piece inspector">
@@ -506,6 +515,7 @@
           <li>Focus the board, then use <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> to move the cursor and <kbd>Enter</kbd> to select or move.</li>
           <li><strong>AI vs AI / Random vs Random:</strong> press <em>▶ Start game</em> in the toolbar to watch the two engines play.</li>
           <li><strong>Theme:</strong> cycle built-ins with the Theme button, or use the Appearance panel to edit colours, styles and load a JSON theme.</li>
+          <li><strong>Piece index:</strong> the sidebar lists all 301 piece types, searchable by name or kanji; open a piece for its movement details.</li>
         </ul>
         <div class="help-project">
           <p class="hint">Open-source project, documentation and theme format:</p>
