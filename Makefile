@@ -524,6 +524,14 @@ web-check:
 	$(MAKE) -s web-typecheck
 	$(MAKE) -s web-test
 
+# Build the web frontend and start the Rust HTTP server.
+#   make serve
+#   make serve SERVER_ARGS=--sessions
+SERVER_ARGS ?=
+.PHONY: serve
+serve:
+	bash scripts/serve.sh $(SERVER_ARGS)
+
 # Container workflows (local build, run, and inspection).
 .PHONY: docker-config docker-build docker-update docker-up docker-down docker-logs
 

@@ -5,10 +5,14 @@ The server (REST API + static web frontend, port 8000) lives behind the
 
 ```bash
 # Start the HTTP server: REST API + static web frontend
-./scripts/serve.sh              # rebuilds web/dist and starts the server
-# equivalent: cargo run --release   (server is the default binary)
+make serve                      # rebuilds web/dist and starts the server
+# equivalent: ./scripts/serve.sh
 # Then open http://localhost:8000 in your browser
 ```
+
+`cargo build` only compiles the server; it does not run it. To start in
+per-session mode, use `make serve SERVER_ARGS=--sessions`. The frontend build
+requires dependencies installed with `cd web && npm ci`.
 
 ## Frontend tooling (TypeScript / web/)
 
