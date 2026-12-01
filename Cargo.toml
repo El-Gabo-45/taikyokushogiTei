@@ -1,11 +1,12 @@
 [package]
-name = "taikyokushogi"
+name = "taikyokushogi-tei"
 version = "5.1.4"
 edition = "2024"
 rust-version = "1.89"
 description = "Taikyoku Shogi engine — the largest known shogi variant (36x36 board, 804 pieces, 301 piece types: 209 initial + 92 promoted)"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/El-Gabo-45/taikyokushogiTei"
+homepage = "https://el-gabo-45.github.io/taikyokushogiTei/"
 readme = "README.md"
 # `cargo run` starts the web server out of the box. Without this key Cargo
 # refuses to choose among the seven binaries (the original startup failure).
@@ -14,6 +15,18 @@ keywords = ["shogi", "taikyoku", "board-game", "chess-variant", "game-engine"]
 categories = ["games", "game-engines"]
 exclude = [
     "web/",
+    ".cargo/",
+    ".github/",
+    ".vscode/",
+    "deploy/",
+    "training/",
+    "nets/",
+    "scripts/",
+    "Dockerfile",
+    ".dockerignore",
+    "docker-compose.yml",
+    "Makefile",
+    "CONTRIBUTING.md",
 ]
 
 # wasm-opt's bundled binary rejects the bulk-memory ops emitted by current

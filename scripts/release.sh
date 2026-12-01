@@ -55,7 +55,9 @@ step "preflight: release $VERSION (tag $TAG)"
 echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
     || die "'$VERSION' is not in X.Y.Z format"
 
+PACKAGE_NAME="$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 CUR="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+[ -n "$PACKAGE_NAME" ] || die "could not read the package name from Cargo.toml"
 [ -n "$CUR" ] || die "could not read the current version from Cargo.toml"
 if [ "$VERSION" = "$CUR" ]; then
     echo "    note: Cargo.toml is already at $VERSION — nothing to bump (idempotent re-run)"
@@ -155,10 +157,10 @@ grep -q "^version = \"$VERSION\"$" Cargo.toml || die "Cargo.toml bump failed (no
 # Refresh the lock's own-package entry and VERIFY it — a stale Cargo.lock was
 # a real past incident, so this hard-fails instead of shipping drift.
 cargo update -w --quiet 2>/dev/null || true
-if ! grep -A1 '^name = "taikyokushogi"$' Cargo.lock | grep -q "^version = \"$VERSION\"$"; then
+if ! grep -A1 "^name = \"$PACKAGE_NAME\"$" Cargo.lock | grep -q "^version = \"$VERSION\"$"; then
     cargo metadata --format-version 1 >/dev/null 2>&1 || true
 fi
-grep -A1 '^name = "taikyokushogi"$' Cargo.lock | grep -q "^version = \"$VERSION\"$" \
+grep -A1 "^name = \"$PACKAGE_NAME\"$" Cargo.lock | grep -q "^version = \"$VERSION\"$" \
     || die "Cargo.lock did not pick up $VERSION (stale lock). Aborting; fix manually with 'cargo update -w'"
 echo "    Cargo.lock says $VERSION ✓"
 

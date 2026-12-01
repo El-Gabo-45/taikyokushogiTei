@@ -21,7 +21,7 @@ describe how much stronger one depth is than another *under these exact
 conditions*; they are not comparable to external rating lists.
 
 The report below is historical: it was measured with engine version `1.0.2`
-on 2026-11-14. It does not characterize the current engine; `4.0.0` was the
+on 2026-11-14. It does not characterize the current engine; `5.1.4` was the
 source version when this note was added. Refresh it with `make strength`
 before using it as an estimate of the current checkout; the full default run
 is intentionally more expensive than a smoke test.
