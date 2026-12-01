@@ -19,14 +19,15 @@ cargo install tauri-cli --locked
 Linux also needs the WebKitGTK development packages:
 
 ```sh
-sudo apt-get install libwebkit2gtk-4.0-dev libappindicator3-dev \
-  librsvg2-dev patchelf libssl-dev
+sudo apt-get install libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 ```
 
 Then install the frontend dependencies and build the native desktop bundle:
 
 ```sh
 cd web && npm ci && cd ..
+cargo tauri icon src-tauri/icons/app-icon.svg
 cargo tauri dev
 cargo tauri build
 ```

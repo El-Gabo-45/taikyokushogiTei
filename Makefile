@@ -424,34 +424,37 @@ pages:
 # Native Tauri shell. The Rust engine is embedded in src-tauri and is called
 # through invoke; it does not use the WASM engine. Install the CLI once with
 # `cargo install tauri-cli --locked`.
+tauri-icons:
+	cargo tauri icon src-tauri/icons/app-icon.svg
+
 tauri-init:
 	cd src-tauri && cargo tauri info
 
 tauri-dev:
 	cargo tauri dev
 
-tauri-build:
+tauri-build: tauri-icons
 	cargo tauri build
 
-tauri-linux:
+tauri-linux: tauri-icons
 	cargo tauri build --bundles deb,rpm,appimage
 
-tauri-windows:
+tauri-windows: tauri-icons
 	cargo tauri build --bundles nsis,msi
 
-tauri-macos:
+tauri-macos: tauri-icons
 	cargo tauri build --bundles dmg,app
 
 tauri-android-init:
 	cargo tauri android init
 
-tauri-android:
+tauri-android: tauri-android-init tauri-icons
 	cargo tauri android build --apk --split-per-abi --target aarch64 --target armv7
 
-tauri-android-arm64:
+tauri-android-arm64: tauri-android-init tauri-icons
 	cargo tauri android build --apk --target aarch64
 
-tauri-android-armv7:
+tauri-android-armv7: tauri-android-init tauri-icons
 	cargo tauri android build --apk --target armv7
 
 # ── Web frontend (TypeScript) ───────────────────────────────────

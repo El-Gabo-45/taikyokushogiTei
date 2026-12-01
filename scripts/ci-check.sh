@@ -13,7 +13,8 @@
 #   7. web (vitest/build/lint)     -> 'web-build' job (skipped without node_modules)
 #   8. ruff + pyright              -> 'python-lint' job (Ruff needs python-setup;
 #                                     Pyright also needs training dependencies)
-#   9. docker compose config       -> container-build job (skipped without Docker)
+#   9. Tauri native compile        -> tauri.yml (skipped without cargo-tauri)
+#  10. docker compose/build        -> CI/release container jobs (skipped without Docker)
 #
 # Deliberately NOT run locally (delegated to CI, which has its own caches):
 #   - 'msrv' (needs a second Rust toolchain installed)
@@ -113,6 +114,9 @@ cargo test --features server --test server_api
 if [ -d web/node_modules ]; then
     step "web: vitest + tsc + vite build + eslint"
     (cd web && npm test && npm run build && npm run lint)
+    test -s web/dist/screenshots/full-view.png
+    cmp -s docs/screenshots/full-view.png web/dist/screenshots/full-view.png
+    echo "    WASM interface screenshot preserved"
 else
     step "web checks SKIPPED (web/node_modules missing — CI covers them)"
 fi
@@ -138,10 +142,23 @@ else
     step "pyright SKIPPED (install training/requirements-lock.txt to enable it locally)"
 fi
 
-# 9) Validate the container definition locally; CI performs the actual image build.
+# 9) Exercise the native Tauri compilation locally when the CLI is installed.
+# The workflow performs the full bundle after generating platform icons; the
+# local check uses --no-bundle so it does not leave generated installers behind.
+if cargo tauri --version >/dev/null 2>&1; then
+    step "tauri: generate icons + native compile (no bundle)"
+    cargo tauri icon src-tauri/icons/app-icon.svg
+    cargo tauri build --no-bundle
+else
+    step "tauri checks SKIPPED (install cargo-tauri and Linux WebKitGTK 4.1 deps to enable them)"
+fi
+
+# 10) Validate the container definition and build it locally; this catches
+# Dockerfile failures before release.yml reaches Build and publish image.
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    step "docker compose config"
+    step "docker compose config + image build"
     docker compose config --quiet
+    docker build --file Dockerfile --tag taikyokushogi-ci:local .
 else
     step "docker checks SKIPPED (Docker Compose is not installed)"
 fi

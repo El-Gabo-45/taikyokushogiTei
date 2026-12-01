@@ -3,6 +3,8 @@ FROM rust:1.89-bookworm AS rust-build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    pkg-config \
+    libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
 RUN cargo build --release --features server --bin taikyokushogi-server
@@ -12,7 +14,10 @@ WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ .
-COPY docs/screenshots/full-view.png public/screenshots/full-view.png
+# vite.config.ts resolves this source as ../docs/screenshots/full-view.png.
+# Keep it in that location in the isolated frontend build stage; otherwise
+# both CI's docker-build and release's container publish fail at npm run build.
+COPY docs/screenshots/full-view.png /app/docs/screenshots/full-view.png
 RUN npm run build
 
 # ── Stage 2: runtime ──
