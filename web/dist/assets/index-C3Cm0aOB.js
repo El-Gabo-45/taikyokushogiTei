@@ -5593,7 +5593,12 @@ var pieceInfoSchema = checked(object({
 	has_range_capture: boolean(),
 	has_igui: boolean(),
 	is_royal: boolean(),
-	betza: string().nullable()
+	betza: string().nullable(),
+	slides: array(tuple([number(), number()])),
+	jumps: array(tuple([number(), number()])),
+	hook: _enum(["orthogonal", "diagonal"]).nullable(),
+	area: number(),
+	range_capture: array(number())
 }));
 var pieceListSchema = checked(object({
 	count: number(),
@@ -5893,78 +5898,140 @@ function fetchLogs(limit = 50) {
 	if (activeBackend) return activeBackend.fetchLogs(limit);
 	return get(`/api/logs?limit=${limit}`, logsResponseSchema);
 }
-var MIN_ZOOM = .3;
-var MAX_ZOOM = 1.8;
-/** Canvas size for a zoom factor. Mirrors renderer.layoutFor (kept here so
-*  the view helpers stay free of canvas/DOM imports). */
-function layoutWidth(zoom) {
-	const cell = Math.max(8, Math.round(28 * zoom));
-	return Math.max(10, Math.round(18 * zoom)) * 2 + cell * 36;
+// src/game/export.ts
+/** Marker that identifies a file written by the web GUI. */
+var GAME_FILE_FORMAT = "taikyokushogi-game";
+/** Build the JSON-serialisable game record from a board snapshot. */
+function buildGameFile(board, options = {}) {
+	const exportedAt = options.exportedAt ?? /* @__PURE__ */ new Date();
+	const engine = options.engine;
+	return {
+		format: GAME_FILE_FORMAT,
+		version: 1,
+		exported_at: exportedAt.toISOString(),
+		app: "taikyokushogi-web",
+		engine: engine ? {
+			name: engine.name,
+			version: engine.version
+		} : null,
+		tsfen: board.tsfen,
+		moves: [...board.move_log],
+		side: board.side_to_move === 0 ? "b" : "w",
+		move_number: board.move_number,
+		result: board.game_result,
+		black_pieces: board.black_pieces,
+		white_pieces: board.white_pieces,
+		no_progress_plies: board.no_progress_plies
+	};
 }
-/** Largest zoom whose board fits `available` CSS pixels (mobile "Fit" button). */
-function fitZoom(available) {
-	if (!Number.isFinite(available) || available <= 0) return 1;
-	let zoom = clampZoom((available - 8) / 1044);
-	while (zoom > .3 && layoutWidth(zoom) > available) zoom = Math.max(MIN_ZOOM, zoom - .01);
-	return Math.floor(zoom * 100) / 100;
+/** Pretty-print a game record with a trailing newline (text-file friendly). */
+function serializeGameFile(file) {
+	return `${JSON.stringify(file, null, 2)}\n`;
 }
-/** Map a board square to its on-screen square (flip = 180° rotation). */
-function toViewSquare([r, c], flip) {
-	return flip ? [35 - r, 35 - c] : [r, c];
+/** Matches the move-log lines produced by `record_move` in the Rust server. */
+var MOVE_LOG_RE = /^(\d+)\.\s+(Black|White):\s+(\S+)\s+\((\d+),(\d+)\)-\((\d+),(\d+)\)(\+)?$/;
+function parseMoveLogEntry(entry) {
+	const match = MOVE_LOG_RE.exec(entry.trim());
+	if (!match) return null;
+	const [, , side, piece, fromRow, fromCol, toRow, toCol, promotion] = match;
+	if (!side || !piece || !fromRow || !fromCol || !toRow || !toCol) return null;
+	return {
+		side: side === "Black" ? "b" : "w",
+		piece,
+		from: [Number(fromRow), Number(fromCol)],
+		to: [Number(toRow), Number(toCol)],
+		promotion: promotion === "+"
+	};
 }
-/** Map an on-screen square back to the engine's board coordinates. */
-function fromViewSquare([vr, vc], flip) {
-	return flip ? [35 - vr, 35 - vc] : [vr, vc];
-}
-function clampZoom(zoom) {
-	if (!Number.isFinite(zoom)) return 1;
-	return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
-}
-function sideName(color) {
-	return color === 0 ? "Black" : "White";
-}
-/** Human-readable text for the `game_result` field. */
-function describeResult(result) {
-	switch (result) {
-		case "black_wins": return "Black wins";
-		case "white_wins": return "White wins";
-		case "draw": return "Draw";
-		default: return "";
-	}
-}
-/** "+12" / "-7" / "0". */
-function formatScore(score) {
-	return score > 0 ? `+${score}` : String(score);
+/** Columns 0–25 are files a–z; 26–35 are A–J (same as the CLI). */
+function squareName([row, col]) {
+	return `${col < 26 ? String.fromCharCode(97 + col) : String.fromCharCode(65 + col - 26)}${row + 1}`;
 }
 /**
-* Fraction of the evaluation bar occupied by Black, in [0, 100].
-*
-* `score` is the engine's material score from Black's perspective (pawn =
-* 500). `cap` is the score that fills the bar completely; Taikyoku pieces
-* range up to ~20,000, so 10,000 gives a readable bar for normal games while
-* still saturating on huge material swings.
+* Full-move number for every ply. The engine increments `move_number` after
+* White's move, so the last ply's number can be derived from the current
+* snapshot and then walked back to the first logged ply.
 */
-function evalBarShare(score, cap = 1e4) {
-	if (!Number.isFinite(score)) return 50;
-	return 50 + Math.max(-1, Math.min(1, score / cap)) * 50;
+function pgnMoveNumbers(moves, board) {
+	if (moves.length === 0) return [];
+	let full = board.move_number - (board.side_to_move === 0 ? 1 : 0);
+	for (const move of moves.slice(0, -1)) if (move.side === "w") full -= 1;
+	full = Math.max(1, full);
+	const numbers = [];
+	for (const move of moves) {
+		numbers.push(full);
+		if (move.side === "w") full += 1;
+	}
+	return numbers;
 }
-/** Compact node counts: 12, 4.3k, 1.2M. */
-function formatNodes(nodes) {
-	if (nodes >= 1e6) return `${(nodes / 1e6).toFixed(1)}M`;
-	if (nodes >= 1e3) return `${(nodes / 1e3).toFixed(1)}k`;
-	return String(nodes);
+function pgnMoveToken(move) {
+	const suffix = move.promotion ? "+" : "";
+	return `${move.piece}.${squareName(move.from)}-${squareName(move.to)}${suffix}`;
 }
-/** Convert the material score history into chart coordinates. */
-function chartPoints(values, width, height, padding = 3) {
-	if (values.length === 0) return [];
-	const maxAbs = Math.max(1, ...values.map((v) => Math.abs(v)));
-	const usableW = Math.max(1, width - padding * 2);
-	const usableH = Math.max(1, height - padding * 2);
-	const step = values.length > 1 ? usableW / (values.length - 1) : 0;
-	return values.map((v, i) => ({
-		x: padding + i * step,
-		y: padding + usableH / 2 - v / maxAbs * (usableH / 2)
-	}));
+function wrapWords(text, width = 80) {
+	const words = text.split(/\s+/).filter(Boolean);
+	const lines = [];
+	let line = "";
+	for (const word of words) if (line.length === 0) line = word;
+	else if (line.length + 1 + word.length <= width) line += ` ${word}`;
+	else {
+		lines.push(line);
+		line = word;
+	}
+	if (line.length > 0) lines.push(line);
+	return lines.join("\n");
+}
+function pgnResult(result) {
+	switch (result) {
+		case "black_wins": return "1-0";
+		case "white_wins": return "0-1";
+		case "draw": return "1/2-1/2";
+		default: return "*";
+	}
+}
+function pgnDate(when) {
+	const pad = (value) => String(value).padStart(2, "0");
+	return `${when.getFullYear()}.${pad(when.getMonth() + 1)}.${pad(when.getDate())}`;
+}
+function pgnTag(name, value) {
+	return `[${name} "${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"]`;
+}
+/** Build a PGN-style record. See the module comment for the format caveat. */
+function buildPgn(board, options = {}) {
+	const exportedAt = options.exportedAt ?? /* @__PURE__ */ new Date();
+	const engine = options.engine;
+	const moves = board.move_log.map(parseMoveLogEntry).filter((move) => move !== null);
+	const result = pgnResult(board.game_result);
+	const tags = [
+		["Event", "Taikyoku Shogi - Web Game"],
+		["Site", "Taikyoku Shogi Web GUI"],
+		["Date", pgnDate(exportedAt)],
+		["Round", "-"],
+		["White", "?"],
+		["Black", "?"],
+		["Result", result],
+		["Variant", "Taikyoku Shogi"],
+		["BoardSize", "36x36"],
+		["MoveFormat", "piece.from-to"],
+		["Mode", board.mode],
+		["PlyCount", String(moves.length)]
+	];
+	if (engine) tags.push(["Engine", `${engine.name} ${engine.version}`]);
+	if (board.game_result) tags.push(["Termination", board.game_result.replace(/_/g, " ")]);
+	const numbers = pgnMoveNumbers(moves, board);
+	const parts = [];
+	moves.forEach((move, index) => {
+		const token = pgnMoveToken(move);
+		if (move.side === "b" || index === 0) parts.push(`${numbers[index]}${move.side === "b" ? "." : "..."}`);
+		parts.push(token);
+	});
+	parts.push(result);
+	return `${tags.map(([name, value]) => pgnTag(name, value)).join("\n")}\n\n${wrapWords(parts.join(" "))}\n`;
+}
+/** Timestamped download name, e.g. `taikyoku-game-20261110-153012-move-42.json`. */
+function gameFileName(when, moveNumber, format = "json") {
+	const pad = (value, width = 2) => String(value).padStart(width, "0");
+	return `taikyoku-game-${`${when.getFullYear()}${pad(when.getMonth() + 1)}${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}${pad(when.getSeconds())}`}-move-${moveNumber}.${format}`;
 }
 // src/game/themes.ts
 /**
@@ -6156,7 +6223,8 @@ var BUILTIN_THEMES = [
 ];
 /** A starting point for the "copy template" button and docs/THEMES.md. */
 function themeTemplate() {
-	const base = BUILTIN_THEMES[3];
+	const base = BUILTIN_THEMES[3] ?? BUILTIN_THEMES[0];
+	if (!base) throw new Error("No built-in themes are available");
 	return {
 		...base,
 		id: "my-theme",
@@ -6166,7 +6234,9 @@ function themeTemplate() {
 }
 /** Resolve a theme id against the built-ins and the user's imported themes. */
 function resolveTheme(id, custom = []) {
-	return BUILTIN_THEMES.find((t) => t.id === id) ?? custom.find((t) => t.id === id) ?? BUILTIN_THEMES[0];
+	const fallback = BUILTIN_THEMES[0];
+	if (!fallback) throw new Error("No built-in themes are available");
+	return BUILTIN_THEMES.find((t) => t.id === id) ?? custom.find((t) => t.id === id) ?? fallback;
 }
 /** True when `id` names an existing built-in or imported theme. */
 function isThemeId(id, custom = []) {
@@ -6177,7 +6247,9 @@ function mixHex(a, b, t) {
 	const parse = (hex) => {
 		const m = /^#([0-9a-f]{6})$/i.exec(hex);
 		if (!m) return null;
-		const n = Number.parseInt(m[1], 16);
+		const value = m[1];
+		if (!value) return null;
+		const n = Number.parseInt(value, 16);
 		return [
 			n >> 16 & 255,
 			n >> 8 & 255,
@@ -6187,9 +6259,90 @@ function mixHex(a, b, t) {
 	const ca = parse(a);
 	const cb = parse(b);
 	if (!ca || !cb) return a;
-	return `#${ca.map((v, i) => Math.round(v + (cb[i] - v) * Math.min(1, Math.max(0, t)))).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+	return `#${ca.map((v, i) => Math.round(v + ((cb[i] ?? 0) - v) * Math.min(1, Math.max(0, t)))).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+var MIN_ZOOM = .3;
+var MAX_ZOOM = 1.8;
+/** Canvas size for a zoom factor. Mirrors renderer.layoutFor (kept here so
+*  the view helpers stay free of canvas/DOM imports). */
+function layoutWidth(zoom) {
+	const cell = Math.max(8, Math.round(28 * zoom));
+	return Math.max(10, Math.round(18 * zoom)) * 2 + cell * 36;
+}
+/** Largest zoom whose board fits `available` CSS pixels (mobile "Fit" button). */
+function fitZoom(available) {
+	if (!Number.isFinite(available) || available <= 0) return 1;
+	let zoom = clampZoom((available - 8) / 1044);
+	while (zoom > .3 && layoutWidth(zoom) > available) zoom = Math.max(MIN_ZOOM, zoom - .01);
+	return Math.floor(zoom * 100) / 100;
+}
+/** Map a board square to its on-screen square (flip = 180° rotation). */
+function toViewSquare([r, c], flip) {
+	return flip ? [35 - r, 35 - c] : [r, c];
+}
+/** Map an on-screen square back to the engine's board coordinates. */
+function fromViewSquare([vr, vc], flip) {
+	return flip ? [35 - vr, 35 - vc] : [vr, vc];
+}
+function clampZoom(zoom) {
+	if (!Number.isFinite(zoom)) return 1;
+	return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+}
+function sideName(color) {
+	return color === 0 ? "Black" : "White";
+}
+/** Human-readable text for the `game_result` field. */
+function describeResult(result) {
+	switch (result) {
+		case "black_wins": return "Black wins";
+		case "white_wins": return "White wins";
+		case "draw": return "Draw";
+		default: return "";
+	}
+}
+/** "+12" / "-7" / "0". */
+function formatScore(score) {
+	return score > 0 ? `+${score}` : String(score);
+}
+/**
+* Fraction of the evaluation bar occupied by Black, in [0, 100].
+*
+* `score` is the engine's material score from Black's perspective (pawn =
+* 500). `cap` is the score that fills the bar completely; Taikyoku pieces
+* range up to ~20,000, so 10,000 gives a readable bar for normal games while
+* still saturating on huge material swings.
+*/
+function evalBarShare(score, cap = 1e4) {
+	if (!Number.isFinite(score)) return 50;
+	return 50 + Math.max(-1, Math.min(1, score / cap)) * 50;
+}
+/** Compact node counts: 12, 4.3k, 1.2M. */
+function formatNodes(nodes) {
+	if (nodes >= 1e6) return `${(nodes / 1e6).toFixed(1)}M`;
+	if (nodes >= 1e3) return `${(nodes / 1e3).toFixed(1)}k`;
+	return String(nodes);
+}
+/** Convert the material score history into chart coordinates. */
+function chartPoints(values, width, height, padding = 3) {
+	if (values.length === 0) return [];
+	const maxAbs = Math.max(1, ...values.map((v) => Math.abs(v)));
+	const usableW = Math.max(1, width - padding * 2);
+	const usableH = Math.max(1, height - padding * 2);
+	const step = values.length > 1 ? usableW / (values.length - 1) : 0;
+	return values.map((v, i) => ({
+		x: padding + i * step,
+		y: padding + usableH / 2 - v / maxAbs * (usableH / 2)
+	}));
 }
 // src/game/state.ts
+/**
+* Game state machine.
+*
+* Owns the authoritative board state and exposes actions that synchronise
+* with the backend and update the UI subscription. All network errors are
+* converted into a `message` shown by the panels instead of throwing into
+* the void.
+*/
 var PREFS_KEY = "taikyokushogi.prefs.v1";
 var GAMES_KEY = "taikyokushogi.games.v1";
 var THEMES_KEY = "taikyokushogi.themes.v1";
@@ -7050,139 +7203,6 @@ function errorText(err) {
 	if (err instanceof Error) return err.message;
 	return String(err);
 }
-// src/game/export.ts
-/** Marker that identifies a file written by the web GUI. */
-var GAME_FILE_FORMAT = "taikyokushogi-game";
-/** Build the JSON-serialisable game record from a board snapshot. */
-function buildGameFile(board, options = {}) {
-	const exportedAt = options.exportedAt ?? /* @__PURE__ */ new Date();
-	const engine = options.engine;
-	return {
-		format: GAME_FILE_FORMAT,
-		version: 1,
-		exported_at: exportedAt.toISOString(),
-		app: "taikyokushogi-web",
-		engine: engine ? {
-			name: engine.name,
-			version: engine.version
-		} : null,
-		tsfen: board.tsfen,
-		moves: [...board.move_log],
-		side: board.side_to_move === 0 ? "b" : "w",
-		move_number: board.move_number,
-		result: board.game_result,
-		black_pieces: board.black_pieces,
-		white_pieces: board.white_pieces,
-		no_progress_plies: board.no_progress_plies
-	};
-}
-/** Pretty-print a game record with a trailing newline (text-file friendly). */
-function serializeGameFile(file) {
-	return `${JSON.stringify(file, null, 2)}\n`;
-}
-/** Matches the move-log lines produced by `record_move` in the Rust server. */
-var MOVE_LOG_RE = /^(\d+)\.\s+(Black|White):\s+(\S+)\s+\((\d+),(\d+)\)-\((\d+),(\d+)\)(\+)?$/;
-function parseMoveLogEntry(entry) {
-	const match = MOVE_LOG_RE.exec(entry.trim());
-	if (!match) return null;
-	return {
-		side: match[2] === "Black" ? "b" : "w",
-		piece: match[3],
-		from: [Number(match[4]), Number(match[5])],
-		to: [Number(match[6]), Number(match[7])],
-		promotion: match[8] === "+"
-	};
-}
-/** Columns 0–25 are files a–z; 26–35 are A–J (same as the CLI). */
-function squareName([row, col]) {
-	return `${col < 26 ? String.fromCharCode(97 + col) : String.fromCharCode(65 + col - 26)}${row + 1}`;
-}
-/**
-* Full-move number for every ply. The engine increments `move_number` after
-* White's move, so the last ply's number can be derived from the current
-* snapshot and then walked back to the first logged ply.
-*/
-function pgnMoveNumbers(moves, board) {
-	if (moves.length === 0) return [];
-	let full = board.move_number - (board.side_to_move === 0 ? 1 : 0);
-	for (const move of moves.slice(0, -1)) if (move.side === "w") full -= 1;
-	full = Math.max(1, full);
-	const numbers = [];
-	for (const move of moves) {
-		numbers.push(full);
-		if (move.side === "w") full += 1;
-	}
-	return numbers;
-}
-function pgnMoveToken(move) {
-	const suffix = move.promotion ? "+" : "";
-	return `${move.piece}.${squareName(move.from)}-${squareName(move.to)}${suffix}`;
-}
-function wrapWords(text, width = 80) {
-	const words = text.split(/\s+/).filter(Boolean);
-	const lines = [];
-	let line = "";
-	for (const word of words) if (line.length === 0) line = word;
-	else if (line.length + 1 + word.length <= width) line += ` ${word}`;
-	else {
-		lines.push(line);
-		line = word;
-	}
-	if (line.length > 0) lines.push(line);
-	return lines.join("\n");
-}
-function pgnResult(result) {
-	switch (result) {
-		case "black_wins": return "1-0";
-		case "white_wins": return "0-1";
-		case "draw": return "1/2-1/2";
-		default: return "*";
-	}
-}
-function pgnDate(when) {
-	const pad = (value) => String(value).padStart(2, "0");
-	return `${when.getFullYear()}.${pad(when.getMonth() + 1)}.${pad(when.getDate())}`;
-}
-function pgnTag(name, value) {
-	return `[${name} "${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"]`;
-}
-/** Build a PGN-style record. See the module comment for the format caveat. */
-function buildPgn(board, options = {}) {
-	const exportedAt = options.exportedAt ?? /* @__PURE__ */ new Date();
-	const engine = options.engine;
-	const moves = board.move_log.map(parseMoveLogEntry).filter((move) => move !== null);
-	const result = pgnResult(board.game_result);
-	const tags = [
-		["Event", "Taikyoku Shogi - Web Game"],
-		["Site", "Taikyoku Shogi Web GUI"],
-		["Date", pgnDate(exportedAt)],
-		["Round", "-"],
-		["White", "?"],
-		["Black", "?"],
-		["Result", result],
-		["Variant", "Taikyoku Shogi"],
-		["BoardSize", "36x36"],
-		["MoveFormat", "piece.from-to"],
-		["Mode", board.mode],
-		["PlyCount", String(moves.length)]
-	];
-	if (engine) tags.push(["Engine", `${engine.name} ${engine.version}`]);
-	if (board.game_result) tags.push(["Termination", board.game_result.replace(/_/g, " ")]);
-	const numbers = pgnMoveNumbers(moves, board);
-	const parts = [];
-	moves.forEach((move, index) => {
-		const token = pgnMoveToken(move);
-		if (move.side === "b" || index === 0) parts.push(`${numbers[index]}${move.side === "b" ? "." : "..."}`);
-		parts.push(token);
-	});
-	parts.push(result);
-	return `${tags.map(([name, value]) => pgnTag(name, value)).join("\n")}\n\n${wrapWords(parts.join(" "))}\n`;
-}
-/** Timestamped download name, e.g. `taikyoku-game-20261110-153012-move-42.json`. */
-function gameFileName(when, moveNumber, format = "json") {
-	const pad = (value, width = 2) => String(value).padStart(width, "0");
-	return `taikyoku-game-${`${when.getFullYear()}${pad(when.getMonth() + 1)}${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}${pad(when.getSeconds())}`}-move-${moveNumber}.${format}`;
-}
 // src/data/kanji.ts
 /**
 * Kanji symbols for all Taikyoku Shogi piece types.
@@ -7192,221 +7212,363 @@ function gameFileName(when, moveNumber, format = "json") {
 * two-letter (or three-letter) abbreviation used internally by the engine.
 */
 var KANJI_MAP = {
-	"K": "王将",
-	"CP": "太子",
-	"GG": "大将",
-	"G": "金将",
-	"RG": "右将",
-	"LG": "左将",
-	"RS": "後旗",
-	"Q": "奔王",
-	"FT": "奔獏",
-	"WO": "鳩槃",
-	"CD": "鳩盤",
-	"ED": "地龍",
-	"FR": "奔鬼",
-	"HR": "走馬",
-	"BC": "獣曹",
-	"LO": "天狗",
-	"MR": "右山鷲",
-	"ML": "左山鷲",
-	"DM": "火鬼",
-	"W": "鯨鯢",
-	"RR": "走兎",
-	"WT": "白虎",
-	"TS": "玄武",
-	"L": "香車",
-	"RV": "反車",
-	"FG": "香象",
-	"WE": "白象",
-	"TD": "山鳩",
-	"FS": "飛燕",
-	"CO": "禽吏",
-	"RA": "雨龍",
-	"FO": "森鬼",
-	"MS": "山鹿",
-	"RP": "走狗",
-	"RU": "走蛇",
-	"SS": "横蛇",
-	"GR": "大鳩",
-	"RT": "走虎",
-	"BA": "走熊",
-	"YA": "夜叉",
-	"BD": "羅刹",
-	"GU": "金剛",
-	"WR": "力士",
-	"S": "銀将",
-	"DE": "酔象",
-	"NK": "近王",
-	"GC": "金車",
-	"SI": "横龍",
-	"RN": "走鹿",
-	"RW": "走狼",
-	"BG": "角将",
-	"RO": "飛将",
-	"TT": "右虎",
-	"LT": "左虎",
-	"RI": "右龍",
-	"LE": "左龍",
-	"BO": "獣吏",
-	"WD": "風龍",
-	"FP": "奔狗",
-	"RB": "行鳥",
-	"OK": "古鵄",
-	"PC": "孔雀",
-	"WA": "水龍",
-	"FI": "火龍",
-	"C": "銅将",
-	"PM": "鳳師",
-	"KM": "麟師",
-	"SV": "銀車",
-	"VE": "竪熊",
-	"N": "桂馬",
-	"PI": "豚将",
-	"CG": "鶏将",
-	"PG": "狗将",
-	"H": "馬将",
-	"O": "牛将",
-	"CN": "中旗",
-	"SA": "横猪",
-	"SR": "銀兎",
-	"GL": "金鹿",
-	"LN": "獅子",
-	"CT": "禽曹",
-	"GS": "大鹿",
-	"VD": "猛龍",
-	"WL": "林鬼",
-	"VG": "副将",
-	"CI": "石車",
-	"CE": "雲鷲",
-	"B": "角行",
-	"R": "飛車",
-	"WF": "横狼",
-	"FC": "飛猫",
-	"MF": "山鷹",
-	"VT": "竪虎",
-	"SO": "兵士",
-	"LS": "小旗",
-	"CL": "雲龍",
-	"CR": "銅車",
-	"RH": "走車",
-	"HE": "羊兵",
-	"VO": "猛牛",
-	"GD": "大龍",
-	"GO": "金翅",
-	"DS": "無明",
-	"DV": "提婆",
-	"WC": "木車",
-	"WH": "白駒",
-	"DL": "𠵇犬",
-	"DR": "𠵇犬",
-	"SM": "横行",
-	"PR": "踊鹿",
-	"WB": "水牛",
-	"FL": "猛豹",
-	"EG": "猛鷲",
-	"FD": "飛龍",
-	"PS": "毒蛇",
-	"FY": "鳫飛",
-	"ST": "烏行",
-	"BI": "盲犬",
-	"WG": "水将",
-	"F": "火将",
-	"PH": "鳳凰",
-	"KR": "麒麟",
-	"HM": "鉤行",
-	"LL": "小亀",
-	"GT": "大亀",
-	"CA": "摩羯",
-	"TC": "瓦車",
-	"VW": "竪狼",
-	"SX": "横牛",
-	"DO": "驢馬",
-	"FH": "馬麟",
-	"VB": "猛熊",
-	"AB": "嗔猪",
-	"EW": "悪狼",
-	"WI": "風馬",
-	"CK": "鶏飛",
-	"OM": "古猿",
-	"CC": "淮鶏",
-	"NB": "北狄",
-	"SU": "南蛮",
-	"WS": "西戎",
-	"ES": "東夷",
-	"VS": "猛鹿",
-	"NT": "猛狼",
-	"TF": "隠狐",
-	"MT": "中師",
-	"PE": "鵬師",
-	"EC": "土車",
-	"VI": "朱雀",
-	"BL": "青龍",
-	"EB": "変狸",
-	"HO": "騎兵",
-	"OW": "鴟行",
-	"CM": "登猿",
-	"CS": "猫刀",
-	"SW": "燕羽",
-	"BM": "盲猿",
-	"BT": "盲虎",
-	"OC": "牛車",
-	"SF": "横飛",
-	"BB": "盲熊",
-	"OR": "老鼠",
-	"SQ": "方行",
-	"SN": "蟠蛇",
-	"RD": "臥龍",
-	"FE": "奔鷲",
-	"LI": "獅鷹",
-	"CH": "車兵",
-	"SL": "横兵",
-	"VR": "竪兵",
-	"WN": "風将",
-	"RE": "川将",
-	"M": "山将",
-	"SD": "前旗",
-	"HS": "馬兵",
-	"GN": "木将",
-	"OS": "牛兵",
-	"EA": "土将",
-	"BS": "猪兵",
-	"SG": "石将",
-	"LP": "豹兵",
-	"T": "瓦将",
-	"BE": "熊兵",
-	"I": "鉄将",
-	"GE": "大旗",
-	"GM": "大師",
-	"RC": "右車",
-	"LC": "左車",
-	"MK": "横猿",
-	"VM": "竪行",
-	"OX": "飛牛",
-	"LB": "弩兵",
-	"VP": "竪狗",
-	"VH": "竪馬",
-	"BN": "炮兵",
-	"DH": "龍馬",
-	"DK": "龍王",
-	"SE": "刀兵",
-	"HF": "角鷹",
-	"EL": "飛鷲",
-	"SP": "鎗兵",
-	"VL": "竪豹",
-	"TG": "猛虎",
-	"SC": "弓兵",
-	"DG": "吼犬",
-	"LD": "狛犬",
-	"D": "犬",
-	"GB": "仲人",
-	"P": "歩兵"
+	K: "王将",
+	CP: "太子",
+	GG: "大将",
+	G: "金将",
+	RG: "右将",
+	LG: "左将",
+	RS: "後旗",
+	Q: "奔王",
+	FT: "奔獏",
+	WO: "鳩槃",
+	CD: "鳩盤",
+	ED: "地龍",
+	FR: "奔鬼",
+	HR: "走馬",
+	BC: "獣曹",
+	LO: "天狗",
+	MR: "右山鷲",
+	ML: "左山鷲",
+	DM: "火鬼",
+	W: "鯨鯢",
+	RR: "走兎",
+	WT: "白虎",
+	TS: "玄武",
+	L: "香車",
+	RV: "反車",
+	FG: "香象",
+	WE: "白象",
+	TD: "山鳩",
+	FS: "飛燕",
+	CO: "禽吏",
+	RA: "雨龍",
+	FO: "森鬼",
+	MS: "山鹿",
+	RP: "走狗",
+	RU: "走蛇",
+	SS: "横蛇",
+	GR: "大鳩",
+	RT: "走虎",
+	BA: "走熊",
+	YA: "夜叉",
+	BD: "羅刹",
+	GU: "金剛",
+	WR: "力士",
+	S: "銀将",
+	DE: "酔象",
+	NK: "近王",
+	GC: "金車",
+	SI: "横龍",
+	RN: "走鹿",
+	RW: "走狼",
+	BG: "角将",
+	RO: "飛将",
+	TT: "右虎",
+	LT: "左虎",
+	RI: "右龍",
+	LE: "左龍",
+	BO: "獣吏",
+	WD: "風龍",
+	FP: "奔狗",
+	RB: "行鳥",
+	OK: "古鵄",
+	PC: "孔雀",
+	WA: "水龍",
+	FI: "火龍",
+	C: "銅将",
+	PM: "鳳師",
+	KM: "麟師",
+	SV: "銀車",
+	VE: "竪熊",
+	N: "桂馬",
+	PI: "豚将",
+	CG: "鶏将",
+	PG: "狗将",
+	H: "馬将",
+	O: "牛将",
+	CN: "中旗",
+	SA: "横猪",
+	SR: "銀兎",
+	GL: "金鹿",
+	LN: "獅子",
+	CT: "禽曹",
+	GS: "大鹿",
+	VD: "猛龍",
+	WL: "林鬼",
+	VG: "副将",
+	CI: "石車",
+	CE: "雲鷲",
+	B: "角行",
+	R: "飛車",
+	WF: "横狼",
+	FC: "飛猫",
+	MF: "山鷹",
+	VT: "竪虎",
+	SO: "兵士",
+	LS: "小旗",
+	CL: "雲龍",
+	CR: "銅車",
+	RH: "走車",
+	HE: "羊兵",
+	VO: "猛牛",
+	GD: "大龍",
+	GO: "金翅",
+	DS: "無明",
+	DV: "提婆",
+	WC: "木車",
+	WH: "白駒",
+	DL: "𠵇犬",
+	DR: "𠵇犬",
+	SM: "横行",
+	PR: "踊鹿",
+	WB: "水牛",
+	FL: "猛豹",
+	EG: "猛鷲",
+	FD: "飛龍",
+	PS: "毒蛇",
+	FY: "鳫飛",
+	ST: "烏行",
+	BI: "盲犬",
+	WG: "水将",
+	F: "火将",
+	PH: "鳳凰",
+	KR: "麒麟",
+	HM: "鉤行",
+	LL: "小亀",
+	GT: "大亀",
+	CA: "摩羯",
+	TC: "瓦車",
+	VW: "竪狼",
+	SX: "横牛",
+	DO: "驢馬",
+	FH: "馬麟",
+	VB: "猛熊",
+	AB: "嗔猪",
+	EW: "悪狼",
+	WI: "風馬",
+	CK: "鶏飛",
+	OM: "古猿",
+	CC: "淮鶏",
+	NB: "北狄",
+	SU: "南蛮",
+	WS: "西戎",
+	ES: "東夷",
+	VS: "猛鹿",
+	NT: "猛狼",
+	TF: "隠狐",
+	MT: "中師",
+	PE: "鵬師",
+	EC: "土車",
+	VI: "朱雀",
+	BL: "青龍",
+	EB: "変狸",
+	HO: "騎兵",
+	OW: "鴟行",
+	CM: "登猿",
+	CS: "猫刀",
+	SW: "燕羽",
+	BM: "盲猿",
+	BT: "盲虎",
+	OC: "牛車",
+	SF: "横飛",
+	BB: "盲熊",
+	OR: "老鼠",
+	SQ: "方行",
+	SN: "蟠蛇",
+	RD: "臥龍",
+	FE: "奔鷲",
+	LI: "獅鷹",
+	CH: "車兵",
+	SL: "横兵",
+	VR: "竪兵",
+	WN: "風将",
+	RE: "川将",
+	M: "山将",
+	SD: "前旗",
+	HS: "馬兵",
+	GN: "木将",
+	OS: "牛兵",
+	EA: "土将",
+	BS: "猪兵",
+	SG: "石将",
+	LP: "豹兵",
+	T: "瓦将",
+	BE: "熊兵",
+	I: "鉄将",
+	GE: "大旗",
+	GM: "大師",
+	RC: "右車",
+	LC: "左車",
+	MK: "横猿",
+	VM: "竪行",
+	OX: "飛牛",
+	LB: "弩兵",
+	VP: "竪狗",
+	VH: "竪馬",
+	BN: "炮兵",
+	DH: "龍馬",
+	DK: "龍王",
+	SE: "刀兵",
+	HF: "角鷹",
+	EL: "飛鷲",
+	SP: "鎗兵",
+	VL: "竪豹",
+	TG: "猛虎",
+	SC: "弓兵",
+	DG: "吼犬",
+	LD: "狛犬",
+	D: "犬",
+	GB: "仲人",
+	P: "歩兵",
+	ADR: "元龍",
+	BBR: "獣鳥",
+	BEY: "熊眼",
+	BSP: "法性",
+	CBG: "弓将",
+	CCH: "炮車",
+	CDR: "蟠龍",
+	CEL: "銅象",
+	CNG: "炮将",
+	CVL: "騎士",
+	DDR: "神龍",
+	DSP: "神雀",
+	DTI: "神虎",
+	DTU: "神亀",
+	EKI: "象王",
+	FB: "奔猪",
+	FBR: "奔熊",
+	FBI: "奔翅",
+	FCK: "奔鶏",
+	FCR: "飛鰐",
+	FDG: "奔犬",
+	FDR: "奔龍",
+	FFI: "奮迅",
+	FFR: "奔火",
+	FHK: "飛鷹",
+	FHO: "奔馬",
+	FLE: "奔豹",
+	FOI: "火牛",
+	FOW: "禽鳥",
+	FOX: "奔牛",
+	FPI: "奔豚",
+	FSE: "奔蛇",
+	FSG: "飛鹿",
+	FST: "奔鹿",
+	FTI: "奔虎",
+	FWI: "暴風",
+	FWO: "奔狼",
+	GBR: "大熊",
+	GDE: "大獏",
+	GEA: "大鷲",
+	GEL: "大象",
+	GFO: "大駒",
+	GHK: "大鷹",
+	GSH: "大鱗",
+	GSW: "燕行",
+	GTI: "大虎",
+	GLE: "大豹",
+	GWH: "大鯨",
+	GWI: "鴻翼",
+	HHO: "天馬",
+	HRI: "淮川",
+	HT: "四天",
+	HTK: "四天王",
+	KTE: "教王",
+	LAR: "左軍",
+	LBG: "弩将",
+	LDG: "左犬",
+	LIC: "左鉄車",
+	LKI: "豹王",
+	MBI: "古寺時鳥",
+	MCR: "山鶻",
+	MTA: "泰山",
+	MUG: "雜将",
+	MWI: "山母",
+	POX: "歬牛",
+	PPR: "遊䳇",
+	PWO: "毒狼",
+	RAR: "右軍",
+	RBI: "芦鳥",
+	RBO: "走猪",
+	RDG: "右犬",
+	RDM: "霖鬼",
+	RDR: "走龍",
+	RHK: "延鷹",
+	RIC: "右鉄車",
+	RLE: "走豹",
+	ROX: "走牛",
+	RTI: "走瓦",
+	RUB: "行猪",
+	SBR: "強熊",
+	SCH: "強車",
+	SEA: "勁鷲",
+	SPE: "石鵬",
+	SPG: "鎗将",
+	SPT: "霊亀",
+	SWG: "刀将",
+	THR: "雷走",
+	TRT: "宝亀",
+	TSO: "虎兵",
+	WHR: "歩䳲",
+	WST: "仙而鷦",
+	WST2: "風鼈"
 };
 /** Look up the kanji abbreviation for a piece code. */
 function pieceKanji(abbrev) {
 	return KANJI_MAP[abbrev] ?? abbrev;
 }
+// src/ui/modal.ts
+function openChoiceModal(title, description, options) {
+	const dialog = document.getElementById("choice-dialog");
+	const titleEl = document.getElementById("choice-title");
+	const descEl = document.getElementById("choice-description");
+	const list = document.getElementById("choice-options");
+	if (!dialog || !titleEl || !descEl || !list) throw new Error("choice-dialog elements missing from index.html");
+	return new Promise((resolve) => {
+		titleEl.textContent = title;
+		descEl.textContent = description;
+		list.replaceChildren();
+		const listeners = new AbortController();
+		const signal = listeners.signal;
+		let settled = false;
+		const close = (value) => {
+			if (settled) return;
+			settled = true;
+			listeners.abort();
+			dialog.close();
+			resolve(value);
+			dialog.returnValue = "";
+		};
+		options.forEach((option, index) => {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.value = String(index);
+			button.textContent = option.label;
+			if (option.detail) button.title = option.detail;
+			button.addEventListener("click", () => close(option.value), { signal });
+			list.appendChild(button);
+		});
+		dialog.querySelector(".cancel-row")?.addEventListener("click", () => close(null), { signal });
+		const onClose = () => {
+			if (!settled) {
+				settled = true;
+				listeners.abort();
+				resolve(null);
+			}
+		};
+		dialog.addEventListener("close", onClose, { signal });
+		dialog.showModal();
+		list.querySelector("button")?.focus();
+	});
+}
 // src/ui/renderer.ts
+/**
+* Canvas-based board renderer.
+*
+* Draws the 36×36 board, pieces, highlights and overlay indicators. Supports
+* zooming (cell size scale) and flipping the board 180°.
+*/
 var BASE_CELL = 28;
 var BASE_COORD = 18;
 /** Compute the canvas geometry for a zoom factor. */
@@ -7421,7 +7583,9 @@ function layoutFor(zoom) {
 		width: coord * 2 + boardPx
 	};
 }
-var DEFAULT_THEME = BUILTIN_THEMES[0];
+var FALLBACK_THEME = BUILTIN_THEMES[0];
+if (!FALLBACK_THEME) throw new Error("No built-in themes are available");
+var DEFAULT_THEME = FALLBACK_THEME;
 /** Font size for vertical kanji, fitted inside the pentagon.
 *
 * The glyphs are stacked vertically, so the available height must be shared
@@ -7488,7 +7652,9 @@ function drawToken(ctx, x, y, cell, color, promoted, symbol, style = "classic", 
 	ctx.translate(cx, cy);
 	if (faceDown) ctx.rotate(Math.PI);
 	const startY = -((chars.length - 1) * line) / 2;
-	chars.forEach((ch, i) => ctx.fillText(ch, 0, startY + i * line, size * .72));
+	chars.forEach((ch, i) => {
+		ctx.fillText(ch, 0, startY + i * line, size * .72);
+	});
 	ctx.restore();
 }
 function render(ctx, opts) {
@@ -7687,51 +7853,14 @@ function renderOverlay(ctx, opts) {
 		if (opts.choice.decline) token(opts.choice.decline, "=", "#f4f0e6", "#2f5d50");
 	}
 }
-// src/ui/modal.ts
-function openChoiceModal(title, description, options) {
-	const dialog = document.getElementById("choice-dialog");
-	const titleEl = document.getElementById("choice-title");
-	const descEl = document.getElementById("choice-description");
-	const list = document.getElementById("choice-options");
-	if (!dialog || !titleEl || !descEl || !list) throw new Error("choice-dialog elements missing from index.html");
-	return new Promise((resolve) => {
-		titleEl.textContent = title;
-		descEl.textContent = description;
-		list.replaceChildren();
-		const listeners = new AbortController();
-		const signal = listeners.signal;
-		let settled = false;
-		const close = (value) => {
-			if (settled) return;
-			settled = true;
-			listeners.abort();
-			dialog.close();
-			resolve(value);
-			dialog.returnValue = "";
-		};
-		options.forEach((option, index) => {
-			const button = document.createElement("button");
-			button.type = "button";
-			button.value = String(index);
-			button.textContent = option.label;
-			if (option.detail) button.title = option.detail;
-			button.addEventListener("click", () => close(option.value), { signal });
-			list.appendChild(button);
-		});
-		dialog.querySelector(".cancel-row").addEventListener("click", () => close(null), { signal });
-		const onClose = () => {
-			if (!settled) {
-				settled = true;
-				listeners.abort();
-				resolve(null);
-			}
-		};
-		dialog.addEventListener("close", onClose, { signal });
-		dialog.showModal();
-		list.querySelector("button")?.focus();
-	});
-}
 // src/ui/controller.ts
+/**
+* Input controller.
+*
+* Translates mouse events on the canvas into game actions, triggers
+* re-renders when the game state changes, and offers a modal dialog when
+* one destination square has several legal moves (promotion / igui).
+*/
 var Controller = class {
 	canvas;
 	ctx;
@@ -8136,7 +8265,8194 @@ function describeMove(m, index) {
 	const suffix = m.promotion ? " +" : "";
 	return `${index + 1}. Move to ${dest}${suffix}`;
 }
+// src/ui/movementDiagram.ts
+/** Engine direction constants → screen deltas (x right, y down). */
+var DIR_VECTORS = [
+	[0, -1],
+	[1, -1],
+	[1, 0],
+	[1, 1],
+	[0, 1],
+	[-1, 1],
+	[-1, 0],
+	[-1, -1]
+];
+var SVG_NS = "http://www.w3.org/2000/svg";
+/** Unique marker ids: several diagrams can live on one page at once. */
+var diagramSeq = 0;
+/** Normalise the engine's slide list (it can repeat a direction). */
+function movementPatternFrom(piece) {
+	const byDir = /* @__PURE__ */ new Map();
+	for (const [dir, range] of piece.slides ?? []) {
+		if (!Number.isInteger(dir) || dir < 0 || dir > 7) continue;
+		const next = Math.max(range, 0);
+		const current = byDir.get(dir);
+		if (current === void 0 || next === 0) byDir.set(dir, next);
+		else if (current !== 0) byDir.set(dir, Math.max(current, next));
+	}
+	return {
+		slides: [...byDir.entries()].sort((a, b) => a[0] - b[0]),
+		jumps: (piece.jumps ?? []).filter(([dr, dc]) => Number.isFinite(dr) && Number.isFinite(dc) && (dr !== 0 || dc !== 0)),
+		hook: piece.hook ?? null,
+		area: piece.area ?? 0,
+		rangeCapture: [...new Set(piece.range_capture ?? [])].filter((d) => d >= 0 && d <= 7).sort(),
+		igui: piece.has_igui
+	};
+}
+/** Number of squares from the centre that the diagram must cover. */
+function diagramRadius(pattern, cap = 5) {
+	let radius = 1;
+	for (const [, range] of pattern.slides) radius = Math.max(radius, range === 0 ? cap : Math.min(range, cap));
+	for (const [dr, dc] of pattern.jumps) radius = Math.max(radius, Math.min(cap, Math.max(Math.abs(dr), Math.abs(dc))));
+	if (pattern.area > 0) radius = Math.max(radius, Math.min(cap, pattern.area));
+	if (pattern.hook) radius = Math.max(radius, 2);
+	return Math.max(1, Math.min(cap, radius));
+}
+/** Short human-readable summary used as the diagram's accessible name. */
+function describeMovement(pattern) {
+	const parts = [];
+	const steps = pattern.slides.filter(([, range]) => range === 1).length;
+	const slides = pattern.slides.length - steps;
+	const jumpCount = pattern.jumps.length;
+	if (steps) parts.push(`${steps} ${steps === 1 ? "step" : "steps"}`);
+	if (slides) parts.push(`${slides} slide ${slides === 1 ? "direction" : "directions"}`);
+	if (jumpCount) parts.push(`${jumpCount} ${jumpCount === 1 ? "jump" : "jumps"}`);
+	if (pattern.rangeCapture.length) parts.push("range capture");
+	if (pattern.hook) parts.push(`${pattern.hook} hook`);
+	if (pattern.area > 0) parts.push(`area ×${pattern.area}`);
+	if (pattern.igui) parts.push("igui");
+	return parts.length ? parts.join(" · ") : "no movement";
+}
+/**
+* Build the diagram for a piece. Returns a wrapper with the SVG plus a short
+* symbol legend, so callers only have to append one node.
+*/
+function createMovementDiagram(piece, glyph) {
+	const pattern = movementPatternFrom(piece);
+	const radius = diagramRadius(pattern);
+	const cell = 22;
+	const size = cell * (radius * 2 + 1);
+	const center = (radius + .5) * cell;
+	const wrap = document.createElement("div");
+	wrap.className = "movement-diagram";
+	const svg = document.createElementNS(SVG_NS, "svg");
+	svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+	svg.setAttribute("role", "img");
+	svg.setAttribute("aria-label", `${piece.name}: ${describeMovement(pattern)}`);
+	svg.classList.add("movement-diagram-svg");
+	const title = document.createElementNS(SVG_NS, "title");
+	title.textContent = `${piece.name}: ${describeMovement(pattern)}`;
+	svg.appendChild(title);
+	const arrowId = `md-arrow-${++diagramSeq}`;
+	const captureArrowId = `md-arrow-capture-${diagramSeq}`;
+	const defs = document.createElementNS(SVG_NS, "defs");
+	for (const [id, className] of [[arrowId, "md-arrow-normal"], [captureArrowId, "md-arrow-capture"]]) {
+		const marker = document.createElementNS(SVG_NS, "marker");
+		marker.setAttribute("id", id);
+		marker.setAttribute("viewBox", "0 0 8 8");
+		marker.setAttribute("refX", "7");
+		marker.setAttribute("refY", "4");
+		marker.setAttribute("markerWidth", "5");
+		marker.setAttribute("markerHeight", "5");
+		marker.setAttribute("orient", "auto-start-reverse");
+		const path = document.createElementNS(SVG_NS, "path");
+		path.setAttribute("d", "M0,0 L8,4 L0,8 z");
+		path.classList.add(className);
+		marker.appendChild(path);
+		defs.appendChild(marker);
+	}
+	svg.appendChild(defs);
+	const board = document.createElementNS(SVG_NS, "rect");
+	board.setAttribute("x", "0.5");
+	board.setAttribute("y", "0.5");
+	board.setAttribute("width", String(size - 1));
+	board.setAttribute("height", String(size - 1));
+	board.setAttribute("rx", "4");
+	board.classList.add("md-board");
+	svg.appendChild(board);
+	for (let i = 1; i < radius * 2 + 1; i++) {
+		const offset = i * cell;
+		const vertical = document.createElementNS(SVG_NS, "line");
+		vertical.setAttribute("x1", String(offset));
+		vertical.setAttribute("x2", String(offset));
+		vertical.setAttribute("y1", "0");
+		vertical.setAttribute("y2", String(size));
+		vertical.classList.add("md-grid");
+		svg.appendChild(vertical);
+		const horizontal = document.createElementNS(SVG_NS, "line");
+		horizontal.setAttribute("x1", "0");
+		horizontal.setAttribute("x2", String(size));
+		horizontal.setAttribute("y1", String(offset));
+		horizontal.setAttribute("y2", String(offset));
+		horizontal.classList.add("md-grid");
+		svg.appendChild(horizontal);
+	}
+	const point = (dx, dy) => [center + dx * cell, center + dy * cell];
+	for (const dir of pattern.rangeCapture) {
+		const vector = DIR_VECTORS[dir];
+		if (!vector) continue;
+		const [ux, uy] = vector;
+		const [x2, y2] = point(ux * radius, uy * radius);
+		const line = document.createElementNS(SVG_NS, "line");
+		line.setAttribute("x1", String(center));
+		line.setAttribute("y1", String(center));
+		line.setAttribute("x2", String(x2));
+		line.setAttribute("y2", String(y2));
+		line.setAttribute("marker-end", `url(#${captureArrowId})`);
+		line.classList.add("md-capture");
+		svg.appendChild(line);
+	}
+	for (const [dir, range] of pattern.slides) {
+		const vector = DIR_VECTORS[dir];
+		if (!vector) continue;
+		const [ux, uy] = vector;
+		const steps = range === 0 ? radius : Math.min(range, radius);
+		if (steps <= 0) continue;
+		const [x2, y2] = point(ux * steps, uy * steps);
+		if (steps === 1) {
+			const dot = document.createElementNS(SVG_NS, "circle");
+			dot.setAttribute("cx", String(x2));
+			dot.setAttribute("cy", String(y2));
+			dot.setAttribute("r", "4");
+			dot.classList.add("md-step");
+			svg.appendChild(dot);
+			continue;
+		}
+		const line = document.createElementNS(SVG_NS, "line");
+		line.setAttribute("x1", String(center));
+		line.setAttribute("y1", String(center));
+		line.setAttribute("x2", String(x2));
+		line.setAttribute("y2", String(y2));
+		if (range === 0 || range > radius) {
+			line.setAttribute("marker-end", `url(#${arrowId})`);
+			line.classList.add("md-unlimited");
+		} else {
+			const end = document.createElementNS(SVG_NS, "circle");
+			end.setAttribute("cx", String(x2));
+			end.setAttribute("cy", String(y2));
+			end.setAttribute("r", "2.5");
+			end.classList.add("md-range-end");
+			svg.appendChild(end);
+		}
+		line.classList.add("md-slide");
+		svg.appendChild(line);
+	}
+	for (const [dr, dc] of pattern.jumps) {
+		const [x, y] = point(dc, dr);
+		const star = document.createElementNS(SVG_NS, "text");
+		star.setAttribute("x", String(x));
+		star.setAttribute("y", String(y));
+		star.setAttribute("text-anchor", "middle");
+		star.setAttribute("dominant-baseline", "central");
+		star.classList.add("md-jump");
+		star.textContent = "☆";
+		svg.appendChild(star);
+	}
+	const token = document.createElementNS(SVG_NS, "circle");
+	token.setAttribute("cx", String(center));
+	token.setAttribute("cy", String(center));
+	token.setAttribute("r", String(cell * .42));
+	token.classList.add("md-token");
+	svg.appendChild(token);
+	const label = document.createElementNS(SVG_NS, "text");
+	label.setAttribute("x", String(center));
+	label.setAttribute("text-anchor", "middle");
+	label.classList.add("md-glyph");
+	const chars = [...glyph];
+	const fontSize = Math.min(cell * .55, cell * .78 / (chars.length * .92));
+	const line = fontSize * .92;
+	const startY = center - (chars.length - 1) * line / 2;
+	label.setAttribute("font-size", String(fontSize));
+	chars.forEach((ch, index) => {
+		const span = document.createElementNS(SVG_NS, "tspan");
+		span.setAttribute("x", String(center));
+		span.setAttribute("y", String(startY + index * line));
+		span.setAttribute("dominant-baseline", "central");
+		span.textContent = ch;
+		label.appendChild(span);
+	});
+	svg.appendChild(label);
+	wrap.appendChild(svg);
+	const legend = document.createElement("p");
+	legend.className = "movement-legend";
+	const symbols = [
+		"○ step",
+		"— slide",
+		"☆ jump"
+	];
+	if (pattern.rangeCapture.length) symbols.push("orange = range capture");
+	if (pattern.area > 0) symbols.push(`area ×${pattern.area}`);
+	if (pattern.hook) symbols.push(`${pattern.hook} hook`);
+	if (pattern.igui) symbols.push("igui");
+	legend.textContent = symbols.join(" · ");
+	wrap.appendChild(legend);
+	return wrap;
+}
+/**
+* Draw `piece` into `container`, skipping the work when the same piece is
+* already displayed (the inspector calls this on every state change).
+*/
+function paintMovementDiagram(container, piece, glyph) {
+	const signature = `${piece.abbrev}|${glyph}`;
+	if (container.dataset["movement"] === signature) return;
+	container.dataset["movement"] = signature;
+	container.replaceChildren(createMovementDiagram(piece, glyph));
+	container.hidden = false;
+}
+var pieces_default = {
+	count: 301,
+	pieces: [
+		{
+			"abbrev": "AB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Angry Boar",
+			"promotes_to": "+FB",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[2, 1], [6, 1]],
+			"value": 1600
+		},
+		{
+			"abbrev": "B",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Angle Mover",
+			"promotes_to": "DH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "BA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Bear",
+			"promotes_to": "+FBR",
+			"range_capture": [],
+			"slide_directions": 10,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1],
+				[1, 0],
+				[5, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "BB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Blind Bear",
+			"promotes_to": "+FSG",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[2, 1], [6, 1]],
+			"value": 1600
+		},
+		{
+			"abbrev": "BC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B2fsR2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Beast Cadet",
+			"promotes_to": "BO",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 2],
+				[1, 2],
+				[2, 2],
+				[3, 2],
+				[5, 2],
+				[6, 2],
+				[7, 2]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "BD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB3bsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Buddhist Devil",
+			"promotes_to": "+HT",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 3],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 3]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "BE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR2fQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Bear Soldier",
+			"promotes_to": "+SBR",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "BG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": true,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Angle General",
+			"promotes_to": "+RDM",
+			"range_capture": [
+				1,
+				3,
+				5,
+				7
+			],
+			"slide_directions": 0,
+			"slides": [],
+			"value": 12e3
+		},
+		{
+			"abbrev": "BI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Blind Dog",
+			"promotes_to": "VS",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 1400
+		},
+		{
+			"abbrev": "BL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sR2vRfrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Blue Dragon",
+			"promotes_to": "+DDR",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[4, 0],
+				[6, 2]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "BM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Blind Monkey",
+			"promotes_to": "+FSG",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[2, 1], [6, 1]],
+			"value": 1600
+		},
+		{
+			"abbrev": "BN",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB5bWsR3fR7",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cannon Soldier",
+			"promotes_to": "+CNG",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 7],
+				[1, 5],
+				[2, 3],
+				[4, 1],
+				[6, 3],
+				[7, 5]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "BO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3sR2fR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Beast Officer",
+			"promotes_to": "+BBR",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 3],
+				[1, 3],
+				[2, 2],
+				[3, 3],
+				[5, 3],
+				[6, 2],
+				[7, 3]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "BS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR2fQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Boar Soldier",
+			"promotes_to": "+RBO",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "BT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FbWsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Blind Tiger",
+			"promotes_to": "+FSG",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 1800
+		},
+		{
+			"abbrev": "C",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Copper General",
+			"promotes_to": "SM",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "CA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": true,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": "diagonal",
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Capricorn",
+			"promotes_to": "HM",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "CC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Huai Chicken",
+			"promotes_to": "+WST",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 1400
+		},
+		{
+			"abbrev": "CD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R2B",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Ceramic Dove",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 2],
+				[1, 0],
+				[2, 2],
+				[3, 0],
+				[4, 2],
+				[5, 0],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "CE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sWfF3vWW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cloud Eagle",
+			"promotes_to": "+SEA",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 1],
+				[1, 3],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 3]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "CG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bFfR4",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Chicken General",
+			"promotes_to": "+FCK",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 4],
+				[3, 1],
+				[5, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "CH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sR2vQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Chariot Soldier",
+			"promotes_to": "+HTK",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 2],
+				[4, 0],
+				[6, 2]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "CI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFsR2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Stone Chariot",
+			"promotes_to": "+WHR",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 2],
+				[4, 0],
+				[6, 2],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "CK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Chicken",
+			"promotes_to": "+RHK",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "CL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BWbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cloud Dragon",
+			"promotes_to": "GD",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[2, 1],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "CM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Climbing Monkey",
+			"promotes_to": "VS",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "CN",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3R",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Center Standard",
+			"promotes_to": "SD",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 3],
+				[2, 0],
+				[3, 3],
+				[4, 0],
+				[5, 3],
+				[6, 0],
+				[7, 3]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "CO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3fsR2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fowl Officer",
+			"promotes_to": "+FOW",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 2],
+				[1, 3],
+				[2, 2],
+				[3, 3],
+				[5, 3],
+				[6, 2],
+				[7, 3]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "CP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "K",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": true,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Crown Prince",
+			"promotes_to": "K",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 5e4
+		},
+		{
+			"abbrev": "CR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB3vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Copper Chariot",
+			"promotes_to": "+CEL",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 3],
+				[4, 0],
+				[7, 3]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "CS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "F",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cat Sword",
+			"promotes_to": "DH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 1],
+				[3, 1],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "CT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3fsR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fowl Cadet",
+			"promotes_to": "CO",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 3],
+				[1, 3],
+				[2, 3],
+				[3, 3],
+				[5, 3],
+				[6, 3],
+				[7, 3]
+			],
+			"value": 3200
+		},
+		{
+			"abbrev": "D",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Dog",
+			"promotes_to": "+MUG",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[7, 1]
+			],
+			"value": 600
+		},
+		{
+			"abbrev": "DE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fsK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Drunken Elephant",
+			"promotes_to": "CP",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "DG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 6,
+			"jumps": [
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3],
+				[-3, 3],
+				[-3, -3]
+			],
+			"name": "Roaring Dog",
+			"promotes_to": "LD",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[1, 0],
+				[7, 0],
+				[3, 3],
+				[5, 3]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "DH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Dragon Horse",
+			"promotes_to": "HF",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[2, 1],
+				[3, 0],
+				[4, 1],
+				[5, 0],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "DK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Dragon King",
+			"promotes_to": "EL",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 0],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "DL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Howling Dog (Left)",
+			"promotes_to": "+LDG",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 0], [4, 1]],
+			"value": 2500
+		},
+		{
+			"abbrev": "DM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vR2sQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fire Demon",
+			"promotes_to": "+FFR",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[2, 0],
+				[4, 2],
+				[6, 0]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "DO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Donkey",
+			"promotes_to": "CD",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[2, 2],
+				[4, 2],
+				[6, 2]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "DR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Howling Dog (Right)",
+			"promotes_to": "+RDG",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 0], [4, 1]],
+			"value": 2500
+		},
+		{
+			"abbrev": "DS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfrFbF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Dark Spirit",
+			"promotes_to": "+BSP",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "DV",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WflFbF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Deva",
+			"promotes_to": "+KTE",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "EA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Earth General",
+			"promotes_to": "WE",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 1], [4, 1]],
+			"value": 700
+		},
+		{
+			"abbrev": "EB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Enchanted Badger",
+			"promotes_to": "CD",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[2, 2],
+				[4, 2],
+				[6, 2]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "EC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Earth Chariot",
+			"promotes_to": "+RBI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 1],
+				[4, 0],
+				[6, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "ED",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWfR2bB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Earth Dragon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[3, 0],
+				[4, 1],
+				[5, 0],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "EG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B2fsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Eagle",
+			"promotes_to": "EL",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 1],
+				[1, 2],
+				[2, 1],
+				[3, 2],
+				[5, 2],
+				[6, 1],
+				[7, 2]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "EL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-2, 2], [-2, -2]],
+			"name": "Flying Eagle",
+			"promotes_to": "+GEA",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "ES",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sWvW2fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Eastern Barbarian",
+			"promotes_to": "LN",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[2, 1],
+				[4, 2],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "EW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFfsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Evil Wolf",
+			"promotes_to": "+PWO",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 1400
+		},
+		{
+			"abbrev": "F",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFvR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fire General",
+			"promotes_to": "GG",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[1, 1],
+				[4, 3],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "FC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 5,
+			"jumps": [
+				[-3, 0],
+				[0, 3],
+				[0, -3],
+				[-3, 3],
+				[-3, -3]
+			],
+			"name": "Flying Cat",
+			"promotes_to": "R",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[4, 1],
+				[3, 1],
+				[5, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "FD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "A",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-2, 2],
+				[2, 2],
+				[2, -2],
+				[-2, -2]
+			],
+			"name": "Flying Dragon",
+			"promotes_to": "DK",
+			"range_capture": [],
+			"slide_directions": 0,
+			"slides": [],
+			"value": 1500
+		},
+		{
+			"abbrev": "FE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": true,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 16,
+			"jumps": [
+				[-2, 0],
+				[0, 2],
+				[2, 0],
+				[0, -2],
+				[-2, 2],
+				[2, 2],
+				[2, -2],
+				[-2, -2],
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3],
+				[-3, 3],
+				[3, 3],
+				[3, -3],
+				[-3, -3]
+			],
+			"name": "Free Eagle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 9e3
+		},
+		{
+			"abbrev": "FG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fragrant Elephant",
+			"promotes_to": "+EKI",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 2],
+				[1, 2],
+				[2, 2],
+				[3, 2],
+				[4, 2],
+				[5, 2],
+				[6, 2],
+				[7, 2]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "FH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Horse",
+			"promotes_to": "Q",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 2],
+				[3, 2],
+				[5, 2],
+				[7, 2]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "FI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RbB2fB4",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fire Dragon",
+			"promotes_to": "KM",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 4],
+				[2, 0],
+				[3, 2],
+				[4, 0],
+				[5, 2],
+				[6, 0],
+				[7, 4]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "FL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Leopard",
+			"promotes_to": "B",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 1], [4, 1]],
+			"value": 1800
+		},
+		{
+			"abbrev": "FO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fsR3fBbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Forest Demon",
+			"promotes_to": "+THR",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 3],
+				[1, 0],
+				[2, 3],
+				[4, 0],
+				[6, 3],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "FP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsR2vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Pup",
+			"promotes_to": "+FDG",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "FR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BvR5sR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Demon",
+			"promotes_to": "Q",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 5],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 5],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "FS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Swallow",
+			"promotes_to": "R",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[1, 0],
+				[4, 1],
+				[7, 0]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "FT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vQsR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Dream-eater",
+			"promotes_to": "Q",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 5],
+				[4, 0],
+				[6, 5]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "FY",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Goose",
+			"promotes_to": "SW",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "G",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Gold General",
+			"promotes_to": "R",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "GB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Go-between",
+			"promotes_to": "DE",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 1], [4, 1]],
+			"value": 400
+		},
+		{
+			"abbrev": "GC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsR2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Gold Chariot",
+			"promotes_to": "+PPR",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 2],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 2],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "GD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BvR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Dragon",
+			"promotes_to": "+ADR",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 3],
+				[1, 0],
+				[3, 0],
+				[4, 3],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "GE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RbB3fB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Standard",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 3],
+				[4, 0],
+				[5, 3],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "GG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": true,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great General",
+			"promotes_to": null,
+			"range_capture": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"slide_directions": 0,
+			"slides": [],
+			"value": 2e4
+		},
+		{
+			"abbrev": "GL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBbB2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Gold Stag",
+			"promotes_to": "WH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 0],
+				[3, 2],
+				[5, 2],
+				[7, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "GM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 3,
+			"jumps": [
+				[-3, 3],
+				[-3, -3],
+				[-3, 0]
+			],
+			"name": "Great Master",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[1, 0],
+				[7, 0],
+				[0, 0],
+				[4, 0],
+				[3, 5],
+				[5, 5],
+				[2, 5],
+				[6, 5]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "GN",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wood General",
+			"promotes_to": "WE",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[1, 2], [7, 2]],
+			"value": 1e3
+		},
+		{
+			"abbrev": "GO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Gold Bird",
+			"promotes_to": "+FBI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[3, 3],
+				[5, 3],
+				[0, 0],
+				[4, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "GR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R3B",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Dove",
+			"promotes_to": "WO",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 3],
+				[1, 0],
+				[2, 3],
+				[3, 0],
+				[4, 3],
+				[5, 0],
+				[6, 3],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "GS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-2, 2], [-2, -2]],
+			"name": "Great Stag",
+			"promotes_to": "+FST",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[3, 2],
+				[5, 2]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "GT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-2, 0], [2, 0]],
+			"name": "Great Turtle",
+			"promotes_to": "+SPT",
+			"range_capture": [],
+			"slide_directions": 10,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0],
+				[2, 2],
+				[6, 2]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "GU",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Guardian of the Gods",
+			"promotes_to": "+HT",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[2, 3],
+				[4, 3],
+				[6, 3]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "H",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWfR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Horse General",
+			"promotes_to": "+FHO",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "HE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Ram's-head Soldier",
+			"promotes_to": "+TSO",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[1, 0],
+				[4, 1],
+				[7, 0]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "HF",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 1,
+			"jumps": [[-2, 0]],
+			"name": "Horned Hawk",
+			"promotes_to": "+GHK",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "HM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": true,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": "orthogonal",
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Hook Mover",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "HO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sR2vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Horseman",
+			"promotes_to": "+CVL",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[4, 0],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "HR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[2, 2], [2, -2]],
+			"name": "Running Horse",
+			"promotes_to": "FR",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[4, 1],
+				[0, 0],
+				[1, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "HS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR3fQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Horse Soldier",
+			"promotes_to": "HR",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 3],
+				[4, 1],
+				[6, 3],
+				[7, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "I",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Iron General",
+			"promotes_to": "WE",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[7, 1]
+			],
+			"value": 1e3
+		},
+		{
+			"abbrev": "K",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": true,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "King",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 2],
+				[1, 2],
+				[2, 2],
+				[3, 2],
+				[4, 2],
+				[5, 2],
+				[6, 2],
+				[7, 2]
+			],
+			"value": 1e5
+		},
+		{
+			"abbrev": "KM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-3, 0], [3, 0]],
+			"name": "Kirin Master",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[4, 0],
+				[1, 0],
+				[7, 0],
+				[3, 0],
+				[5, 0],
+				[2, 3],
+				[6, 3]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "KR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FvWsD",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[0, 2], [0, -2]],
+			"name": "Kirin",
+			"promotes_to": "GO",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "L",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Incense Chariot",
+			"promotes_to": "WH",
+			"range_capture": [],
+			"slide_directions": 1,
+			"slides": [[0, 0]],
+			"value": 2e3
+		},
+		{
+			"abbrev": "LB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR2fRfB5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Longbow Soldier",
+			"promotes_to": "+LBG",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 5],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 5]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "LC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "lWfRfrBblB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left Chariot",
+			"promotes_to": "+LIC",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[5, 0],
+				[6, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "LD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 8,
+			"jumps": [
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3],
+				[-3, 3],
+				[3, 3],
+				[3, -3],
+				[-3, -3]
+			],
+			"name": "Lion Dog",
+			"promotes_to": "+GEL",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "LE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "lR2rQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left Dragon",
+			"promotes_to": "VI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[6, 2]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "LG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "rFvWrW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left General",
+			"promotes_to": "+LAR",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "LI",
+			"area": 2,
+			"area_steps": 2,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": true,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 16,
+			"jumps": [
+				[-2, -2],
+				[-2, -1],
+				[-2, 0],
+				[-2, 1],
+				[-2, 2],
+				[-1, -2],
+				[-1, 2],
+				[0, -2],
+				[0, 2],
+				[1, -2],
+				[1, 2],
+				[2, -2],
+				[2, -1],
+				[2, 0],
+				[2, 1],
+				[2, 2]
+			],
+			"name": "Lion Hawk",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 9e3
+		},
+		{
+			"abbrev": "LL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-2, 0], [2, 0]],
+			"name": "Little Turtle",
+			"promotes_to": "+TRT",
+			"range_capture": [],
+			"slide_directions": 10,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0],
+				[2, 2],
+				[6, 2]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "LN",
+			"area": 2,
+			"area_steps": 2,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": true,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 16,
+			"jumps": [
+				[-2, -2],
+				[-2, -1],
+				[-2, 0],
+				[-2, 1],
+				[-2, 2],
+				[-1, -2],
+				[-1, 2],
+				[0, -2],
+				[0, 2],
+				[1, -2],
+				[1, 2],
+				[2, -2],
+				[2, -1],
+				[2, 0],
+				[2, 1],
+				[2, 2]
+			],
+			"name": "Lion",
+			"promotes_to": "+FFI",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "LO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": true,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": "diagonal",
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Tengu",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "LP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR2fRfB3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Leopard Soldier",
+			"promotes_to": "+RLE",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 3],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 3]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "LS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RfB2bF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Little Standard",
+			"promotes_to": "RS",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 2],
+				[2, 0],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 0],
+				[7, 2]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "LT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FrQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left Tiger",
+			"promotes_to": "TS",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "M",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB3vW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Mountain General",
+			"promotes_to": "+MTA",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[1, 3],
+				[4, 1],
+				[7, 3]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "MF",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 1,
+			"jumps": [[-2, 0]],
+			"name": "Mountain Hawk",
+			"promotes_to": "HF",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[1, 0],
+				[7, 0],
+				[3, 2],
+				[5, 2]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "MK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfFsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Monkey",
+			"promotes_to": "SL",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 1],
+				[2, 0],
+				[4, 1],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "ML",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 1,
+			"jumps": [[-2, -2]],
+			"name": "Left Mountain Eagle",
+			"promotes_to": "EL",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[1, 0],
+				[7, 0],
+				[5, 0],
+				[3, 2]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "MR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 1,
+			"jumps": [[-2, 2]],
+			"name": "Right Mountain Eagle",
+			"promotes_to": "EL",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[1, 0],
+				[7, 0],
+				[3, 0],
+				[5, 2]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "MS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB3fWsR2bR4",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Mountain Stag",
+			"promotes_to": "GS",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 1],
+				[1, 3],
+				[2, 2],
+				[4, 4],
+				[6, 2],
+				[7, 3]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "MT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-2, 0],
+				[2, 0],
+				[-2, 2],
+				[-2, -2]
+			],
+			"name": "Center Master",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[4, 0],
+				[1, 0],
+				[7, 0],
+				[2, 3],
+				[6, 3],
+				[3, 3],
+				[5, 3]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "N",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "ffN",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-2, 1], [-2, -1]],
+			"name": "Cassia Horse",
+			"promotes_to": "SL",
+			"range_capture": [],
+			"slide_directions": 0,
+			"slides": [],
+			"value": 1500
+		},
+		{
+			"abbrev": "NB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vWsW2fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Northern Barbarian",
+			"promotes_to": "WO",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "NK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fsK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Neighboring King",
+			"promotes_to": "SD",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "NT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FfW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Wolf",
+			"promotes_to": "+BEY",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[3, 1],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 1800
+		},
+		{
+			"abbrev": "O",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWfR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Ox General",
+			"promotes_to": "+FOX",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "OC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Ox Chariot",
+			"promotes_to": "+POX",
+			"range_capture": [],
+			"slide_directions": 1,
+			"slides": [[0, 0]],
+			"value": 2e3
+		},
+		{
+			"abbrev": "OK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B2sW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Old Kite",
+			"promotes_to": "LO",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 2],
+				[2, 1],
+				[3, 2],
+				[5, 2],
+				[6, 1],
+				[7, 2]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "OM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FbW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Old Monkey",
+			"promotes_to": "+MWI",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "OR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fWbF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Old Rat",
+			"promotes_to": "+MBI",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 1],
+				[3, 1],
+				[5, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "OS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR3fQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Ox Soldier",
+			"promotes_to": "+ROX",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 3],
+				[4, 1],
+				[6, 3],
+				[7, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "OW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fWbF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Swooping Owl",
+			"promotes_to": "CE",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 1],
+				[3, 1],
+				[5, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "OX",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Ox",
+			"promotes_to": "+FOI",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "P",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Pawn",
+			"promotes_to": "G",
+			"range_capture": [],
+			"slide_directions": 1,
+			"slides": [[0, 1]],
+			"value": 500
+		},
+		{
+			"abbrev": "PC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": true,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": "diagonal",
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Peacock",
+			"promotes_to": "LO",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[3, 2],
+				[5, 2],
+				[1, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "PE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-3, 3], [-3, -3]],
+			"name": "Peng Master",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[4, 0],
+				[1, 0],
+				[7, 0],
+				[3, 5],
+				[5, 5],
+				[2, 5],
+				[6, 5]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "PG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWfR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Pup General",
+			"promotes_to": "FP",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "PH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WA",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-2, 2],
+				[2, 2],
+				[2, -2],
+				[-2, -2]
+			],
+			"name": "Phoenix",
+			"promotes_to": "GO",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "PI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2fB4",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Pig General",
+			"promotes_to": "+FPI",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[1, 4],
+				[4, 2],
+				[7, 4]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "PM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-3, 3], [-3, -3]],
+			"name": "Phoenix Master",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[4, 0],
+				[1, 0],
+				[7, 0],
+				[3, 0],
+				[5, 0],
+				[2, 3],
+				[6, 3]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "PR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B2sW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Prancing Stag",
+			"promotes_to": "SQ",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 2],
+				[2, 1],
+				[3, 2],
+				[5, 2],
+				[6, 1],
+				[7, 2]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "PS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sfW2bW1fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Poisonous Serpent",
+			"promotes_to": "HM",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 1]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "Q",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free King",
+			"promotes_to": "GG",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 1e4
+		},
+		{
+			"abbrev": "R",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Chariot",
+			"promotes_to": "DK",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "RA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WbsRFbB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Rain Dragon",
+			"promotes_to": "GD",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "RB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsWfW2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Rushing Bird",
+			"promotes_to": "FR",
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "RC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "rWfRflBbrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right Chariot",
+			"promotes_to": "+RIC",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 1],
+				[3, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "RD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "W",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Reclining Dragon",
+			"promotes_to": "GD",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "RE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWfR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "River General",
+			"promotes_to": "+HRI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "RG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "lFvWlW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right General",
+			"promotes_to": "+RAR",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "RH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfBvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Chariot",
+			"promotes_to": "+CCH",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 1],
+				[4, 0],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "RI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "rR2lQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right Dragon",
+			"promotes_to": "BL",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[2, 2],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "RN",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2sRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Stag",
+			"promotes_to": "+FST",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[4, 2],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "RO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": true,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying General",
+			"promotes_to": "+FCR",
+			"range_capture": [
+				0,
+				2,
+				4,
+				6
+			],
+			"slide_directions": 0,
+			"slides": [],
+			"value": 12e3
+		},
+		{
+			"abbrev": "RP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfRblB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Pup",
+			"promotes_to": "+FLE",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 0],
+				[4, 1],
+				[5, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "RR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bKfQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Rabbit",
+			"promotes_to": "TF",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "RS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B2R",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Rear Standard",
+			"promotes_to": "CN",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 2],
+				[2, 0],
+				[3, 2],
+				[4, 0],
+				[5, 2],
+				[6, 0],
+				[7, 2]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "RT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfRbrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Tiger",
+			"promotes_to": "+FTI",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 0],
+				[3, 0],
+				[4, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "RU",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfRblB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Serpent",
+			"promotes_to": "+FSE",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 0],
+				[4, 1],
+				[5, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "RV",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Reverse Chariot",
+			"promotes_to": "W",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 0], [4, 0]],
+			"value": 2500
+		},
+		{
+			"abbrev": "RW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fWfBsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Wolf",
+			"promotes_to": "+FWO",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[2, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "S",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FfW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Silver General",
+			"promotes_to": "VM",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[3, 1],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "SA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Boar",
+			"promotes_to": "+FBI",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 0],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB3bWsR3fR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Crossbow Soldier",
+			"promotes_to": "+CBG",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 5],
+				[1, 3],
+				[2, 3],
+				[4, 1],
+				[6, 3],
+				[7, 3]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "SD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3R",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Front Standard",
+			"promotes_to": "GE",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 3],
+				[2, 0],
+				[3, 3],
+				[4, 0],
+				[5, 3],
+				[6, 0],
+				[7, 3]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "SE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Sword Soldier",
+			"promotes_to": "+SWG",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "SF",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Flyer",
+			"promotes_to": "SI",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 1],
+				[2, 0],
+				[3, 1],
+				[5, 1],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "SG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Stone General",
+			"promotes_to": "WE",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[1, 1], [7, 1]],
+			"value": 800
+		},
+		{
+			"abbrev": "SI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Dragon",
+			"promotes_to": "+RDR",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[6, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfR2sR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Soldier",
+			"promotes_to": "WB",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[2, 0],
+				[4, 1],
+				[6, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Mover",
+			"promotes_to": "+FBI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[2, 0],
+				[4, 1],
+				[6, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SN",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vWbF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Coiled Serpent",
+			"promotes_to": "+CDR",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "SO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfBvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Soldier",
+			"promotes_to": "+CVL",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 1],
+				[4, 0],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "SP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Spear Soldier",
+			"promotes_to": "+SPG",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 1],
+				[4, 1],
+				[6, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SQ",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Square Mover",
+			"promotes_to": "+SCH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "SR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB2bB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Silver Rabbit",
+			"promotes_to": "W",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 2],
+				[3, 0],
+				[5, 0],
+				[7, 2]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfR3sR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Serpent",
+			"promotes_to": "+GSH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[2, 0],
+				[4, 1],
+				[6, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "ST",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fWbF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Strutting Crow",
+			"promotes_to": "+FHK",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 1],
+				[3, 1],
+				[5, 1]
+			],
+			"value": 1200
+		},
+		{
+			"abbrev": "SU",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sWvW2fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Southern Barbarian",
+			"promotes_to": "GO",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[2, 1],
+				[4, 2],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "SV",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bFfB2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Silver Chariot",
+			"promotes_to": "+GWI",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 2],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[7, 2]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "SW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Swallow's Wings",
+			"promotes_to": "+GSW",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[2, 0],
+				[4, 1],
+				[6, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "SX",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "frFblFsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Ox",
+			"promotes_to": "OX",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 1],
+				[2, 0],
+				[5, 1],
+				[6, 0]
+			],
+			"value": 2800
+		},
+		{
+			"abbrev": "T",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Tile General",
+			"promotes_to": "WE",
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 900
+		},
+		{
+			"abbrev": "TC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "frFblFvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Tile Chariot",
+			"promotes_to": "+RTI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[4, 0],
+				[5, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "TD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB5bsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Turtle Dove",
+			"promotes_to": "GR",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 5],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 5]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "TF",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 12,
+			"jumps": [
+				[-2, 0],
+				[0, 2],
+				[2, 0],
+				[0, -2],
+				[-2, 2],
+				[2, 2],
+				[2, -2],
+				[-2, -2],
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3]
+			],
+			"name": "Treacherous Fox",
+			"promotes_to": "+MCR",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "TG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Tiger",
+			"promotes_to": "+GTI",
+			"range_capture": [],
+			"slide_directions": 1,
+			"slides": [[0, 0]],
+			"value": 2e3
+		},
+		{
+			"abbrev": "TS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KfrBblB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Turtle-snake",
+			"promotes_to": "+DTU",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 0],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "TT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FlQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right Tiger",
+			"promotes_to": "WT",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 1],
+				[3, 1],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "VB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB2fsW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Bear",
+			"promotes_to": "+GBR",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 2],
+				[2, 1],
+				[6, 1],
+				[7, 2]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "VD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": true,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Dragon",
+			"promotes_to": "GD",
+			"range_capture": [
+				1,
+				3,
+				5,
+				7
+			],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[2, 2],
+				[4, 2],
+				[6, 2]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "VE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR2fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Bear",
+			"promotes_to": "+FBR",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 2],
+				[4, 1],
+				[6, 2]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "VG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": true,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-2, 0],
+				[0, 2],
+				[2, 0],
+				[0, -2]
+			],
+			"name": "Vice General",
+			"promotes_to": "GG",
+			"range_capture": [
+				1,
+				3,
+				5,
+				7
+			],
+			"slide_directions": 0,
+			"slides": [],
+			"value": 15e3
+		},
+		{
+			"abbrev": "VH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Horse",
+			"promotes_to": "DH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[4, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "VI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KflBbrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vermillion Sparrow",
+			"promotes_to": "+DSP",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 0],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "VL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfFfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Leopard",
+			"promotes_to": "+GLE",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "VM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Mover",
+			"promotes_to": "OX",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 1],
+				[4, 0],
+				[6, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "VO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vWfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Ox",
+			"promotes_to": "OX",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[4, 1],
+				[7, 0]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "VP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bFbWfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Pup",
+			"promotes_to": "+LKI",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[3, 1],
+				[4, 1],
+				[5, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "VR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfR2sR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Soldier",
+			"promotes_to": "CH",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[2, 0],
+				[4, 1],
+				[6, 0]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "VS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FfW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Stag",
+			"promotes_to": "+RUB",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[3, 1],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 1800
+		},
+		{
+			"abbrev": "VT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fRbR2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Tiger",
+			"promotes_to": "+FTI",
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 0], [4, 2]],
+			"value": 2500
+		},
+		{
+			"abbrev": "VW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sWbR3fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Vertical Wolf",
+			"promotes_to": "RW",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 1],
+				[4, 3],
+				[6, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "W",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Whale",
+			"promotes_to": "+GWH",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "WA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RfB2bB4",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Water Dragon",
+			"promotes_to": "PM",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 2],
+				[2, 0],
+				[3, 4],
+				[4, 0],
+				[5, 4],
+				[6, 0],
+				[7, 2]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "WB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsR2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Water Ox",
+			"promotes_to": "+GDE",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 2],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 2],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "WC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "flFbrFvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wood Chariot",
+			"promotes_to": "+WST2",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[3, 1],
+				[4, 0],
+				[7, 1]
+			],
+			"value": 3e3
+		},
+		{
+			"abbrev": "WD",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FfBbrBsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wind Dragon",
+			"promotes_to": "+FDR",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[5, 1],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "WE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "White Elephant",
+			"promotes_to": "+EKI",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 2],
+				[1, 2],
+				[2, 2],
+				[3, 2],
+				[4, 2],
+				[5, 2],
+				[6, 2],
+				[7, 2]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "WF",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "flFbrFsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Side Wolf",
+			"promotes_to": "+FWO",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[2, 0],
+				[3, 1],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "WG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB3vW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Water General",
+			"promotes_to": "VG",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[1, 3],
+				[4, 1],
+				[7, 3]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "WH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "White Foal",
+			"promotes_to": "+GFO",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[4, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "WI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbR2fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wind Horse",
+			"promotes_to": "+HHO",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[4, 2],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "WL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sR2bB2vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Woodland Demon",
+			"promotes_to": "+SPE",
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[3, 2],
+				[4, 0],
+				[5, 2],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "WN",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sfW2bW1fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wind General",
+			"promotes_to": "+FWI",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 1]
+			],
+			"value": 1500
+		},
+		{
+			"abbrev": "WO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-3, 3],
+				[3, 3],
+				[3, -3],
+				[-3, -3]
+			],
+			"name": "Wooden Dove",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 2],
+				[2, 2],
+				[4, 2],
+				[6, 2],
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "WR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Sumo Wrestler",
+			"promotes_to": "+HT",
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 3],
+				[3, 3],
+				[5, 3],
+				[7, 3]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "WS",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sWvW2fF",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Western Barbarian",
+			"promotes_to": "LD",
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 2],
+				[1, 1],
+				[2, 1],
+				[4, 2],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "WT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vR2sRflB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "White Tiger",
+			"promotes_to": "+DTI",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 2],
+				[2, 0],
+				[4, 2],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "YA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbWsR3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Nature Spirit",
+			"promotes_to": "+HT",
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 1],
+				[2, 3],
+				[4, 1],
+				[6, 3],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "+ADR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Ancient Dragon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0],
+				[0, 0],
+				[4, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+BBR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BbR2sR3fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Beast Bird",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 3],
+				[3, 0],
+				[4, 2],
+				[5, 0],
+				[6, 3],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+BEY",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "K",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Bear's Eyes",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "+BSP",
+			"area": 2,
+			"area_steps": 2,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": true,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 16,
+			"jumps": [
+				[-2, -2],
+				[-2, -1],
+				[-2, 0],
+				[-2, 1],
+				[-2, 2],
+				[-1, -2],
+				[-1, 2],
+				[0, -2],
+				[0, 2],
+				[1, -2],
+				[1, 2],
+				[2, -2],
+				[2, -1],
+				[2, 0],
+				[2, 1],
+				[2, 2]
+			],
+			"name": "Buddhist Spirit",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 9e3
+		},
+		{
+			"abbrev": "+CBG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2sR3fRfB5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Crossbow General",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 5],
+				[2, 3],
+				[4, 2],
+				[6, 3],
+				[7, 5]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+CCH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfBvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cannon Chariot",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 1],
+				[4, 0],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+CDR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRbB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Coiled Dragon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+CEL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Copper Elephant",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+CNG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2sR3fQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cannon General",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 3],
+				[4, 2],
+				[6, 3],
+				[7, 0]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "+CVL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Cavalier",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "+DDR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "lR2vrRfrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Divine Dragon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 0],
+				[6, 2]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+DSP",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfrFflBbB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Divine Sparrow",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 0],
+				[4, 1],
+				[5, 0],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+DTI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2fsRflB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Divine Tiger",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 2],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+DTU",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KfrBbB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Divine Turtle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[2, 1],
+				[3, 0],
+				[4, 1],
+				[5, 0],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+EKI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R2B",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Elephant King",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 2],
+				[1, 0],
+				[2, 2],
+				[3, 0],
+				[4, 2],
+				[5, 0],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+FB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfsRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Boar",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 1],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+FBR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Bear",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+FBI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Bird",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[3, 3],
+				[5, 3]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+FCK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFsWfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Chicken",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+FCR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": true,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Crocodile",
+			"promotes_to": null,
+			"range_capture": [
+				0,
+				2,
+				4,
+				6
+			],
+			"slide_directions": 4,
+			"slides": [
+				[3, 2],
+				[5, 2],
+				[1, 3],
+				[7, 3]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+FDG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsR2vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Dog",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 2],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 2],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+FDR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BbsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Dragon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+FFI",
+			"area": 2,
+			"area_steps": 2,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": true,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 16,
+			"jumps": [
+				[-2, -2],
+				[-2, -1],
+				[-2, 0],
+				[-2, 1],
+				[-2, 2],
+				[-1, -2],
+				[-1, 2],
+				[0, -2],
+				[0, 2],
+				[1, -2],
+				[1, 2],
+				[2, -2],
+				[2, -1],
+				[2, 0],
+				[2, 1],
+				[2, 2]
+			],
+			"name": "Furious Fiend",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 3],
+				[1, 3],
+				[2, 3],
+				[3, 3],
+				[4, 3],
+				[5, 3],
+				[6, 3],
+				[7, 3]
+			],
+			"value": 1e4
+		},
+		{
+			"abbrev": "+FFR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sQvR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Fire",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 5],
+				[2, 0],
+				[4, 5],
+				[6, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+FHK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BfW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Hawk",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+FHO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBfsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Horse",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+FLE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBsbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Leopard",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+FOI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vQW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fire Ox",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 1],
+				[4, 0],
+				[6, 1]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+FOW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "B3fsR2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fowl",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 2],
+				[1, 3],
+				[2, 2],
+				[3, 3],
+				[5, 3],
+				[6, 2],
+				[7, 3]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "+FOX",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBfsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Ox",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+FPI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBfsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Pig",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+FSE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRbB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Serpent",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+FSG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Flying Stag",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "+FST",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Stag",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 1e4
+		},
+		{
+			"abbrev": "+FTI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fRbR2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Tiger",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 2,
+			"slides": [[0, 0], [4, 2]],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+FWI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFbR2fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Fierce Wind",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[4, 2],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+FWO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBfsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Free Wolf",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+GBR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WfQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Bear",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 1],
+				[4, 1],
+				[6, 1],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+GDE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[0, 3], [0, -3]],
+			"name": "Great Dream-eater",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+GEA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 2,
+			"jumps": [[-2, 2], [-2, -2]],
+			"name": "Great Eagle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 9e3
+		},
+		{
+			"abbrev": "+GEL",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Elephant",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 3],
+				[7, 3],
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0]
+			],
+			"value": 9e3
+		},
+		{
+			"abbrev": "+GFO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Foal",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[4, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+GHK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 1,
+			"jumps": [[-2, 0]],
+			"name": "Great Hawk",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+GSH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RbB2fB5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Shark",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 5],
+				[2, 0],
+				[3, 2],
+				[4, 0],
+				[5, 2],
+				[6, 0],
+				[7, 5]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+GSW",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "R",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Gliding Swallow",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+GTI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WbsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Tiger",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[2, 0],
+				[4, 0],
+				[6, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+GLE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWsR2fRfB3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Leopard",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 3],
+				[2, 2],
+				[4, 1],
+				[6, 2],
+				[7, 3]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+GWH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Great Whale",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "+GWI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FsW3vWW",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Goose Wing",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 3],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 3],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "+HHO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-2, 1],
+				[-2, -1],
+				[2, 1],
+				[2, -1]
+			],
+			"name": "Heavenly Horse",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 1,
+			"slides": [[0, 0]],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+HRI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "WsQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Huai River",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 1],
+				[2, 0],
+				[4, 1],
+				[6, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+HT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q4",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Heavenly Tetrarch",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 4],
+				[1, 4],
+				[2, 4],
+				[3, 4],
+				[4, 4],
+				[5, 4],
+				[6, 4],
+				[7, 4]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+HTK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 8,
+			"jumps": [
+				[-2, 0],
+				[0, 2],
+				[2, 0],
+				[0, -2],
+				[-2, 2],
+				[2, 2],
+				[2, -2],
+				[-2, -2]
+			],
+			"name": "Heavenly Tetrarch King",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+KTE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 8,
+			"jumps": [
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3],
+				[-3, 3],
+				[3, 3],
+				[3, -3],
+				[-3, -3]
+			],
+			"name": "King of Teachings",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+LAR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KlQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left Army",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+LBG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBvRsR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Longbow General",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 5],
+				[4, 0],
+				[6, 5],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+LDG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfRbrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left Dog",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 0],
+				[3, 0],
+				[4, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+LIC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "lWbBfrB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Left Iron Chariot",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[5, 0],
+				[6, 1]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+LKI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Leopard King",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 5],
+				[1, 5],
+				[2, 5],
+				[3, 5],
+				[4, 5],
+				[5, 5],
+				[6, 5],
+				[7, 5]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+MBI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Mocking Bird",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[4, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+MCR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 8,
+			"jumps": [
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3],
+				[-3, 3],
+				[3, 3],
+				[3, -3],
+				[-3, -3]
+			],
+			"name": "Mountain Crane",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 9e3
+		},
+		{
+			"abbrev": "+MTA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BfsR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Mount Tai",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 7,
+			"slides": [
+				[0, 5],
+				[1, 0],
+				[2, 5],
+				[3, 0],
+				[5, 0],
+				[6, 5],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+MUG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Multi General",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[4, 0],
+				[7, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+MWI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Mountain Witch",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+POX",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "FvR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Plodding Ox",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[3, 1],
+				[4, 0],
+				[5, 1],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+PPR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bB2fB3sR5vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Playful Parrot",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 3],
+				[2, 5],
+				[3, 2],
+				[4, 0],
+				[5, 2],
+				[6, 5],
+				[7, 3]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+PWO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "K",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Poisonous Wolf",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2e3
+		},
+		{
+			"abbrev": "+RAR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KrQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right Army",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 1],
+				[5, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+RBI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sR2bB2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Reed Bird",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[2, 2],
+				[3, 2],
+				[4, 0],
+				[5, 2],
+				[6, 2]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+RBO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "KsR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Boar",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 0],
+				[3, 1],
+				[4, 1],
+				[5, 1],
+				[6, 0],
+				[7, 1]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "+RDG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfRblB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right Dog",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 3,
+			"slides": [
+				[0, 0],
+				[4, 1],
+				[5, 0]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+RDM",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Rain Demon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 3],
+				[2, 2],
+				[6, 2],
+				[4, 0],
+				[3, 2],
+				[5, 2]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "+RDR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fsQbR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Dragon",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 5],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+RHK",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fFsWfR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Raiding Hawk",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 0],
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+RIC",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "rWbBflB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Right Iron Chariot",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[2, 1],
+				[3, 0],
+				[5, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+RLE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2sR3fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Leopard",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 3],
+				[4, 2],
+				[6, 3]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+ROX",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2fsRfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Ox",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 2],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5e3
+		},
+		{
+			"abbrev": "+RTI",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "vRsR2",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Running Tile",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 2],
+				[4, 0],
+				[6, 2]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+RUB",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fsK",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Rushing Boar",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[0, 1],
+				[1, 1],
+				[2, 1],
+				[6, 1],
+				[7, 1]
+			],
+			"value": 2500
+		},
+		{
+			"abbrev": "+SBR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2fsQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Strong Bear",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 2],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "+SCH",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "RfB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Strong Chariot",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+SEA",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "Q",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Strong Eagle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 1e4
+		},
+		{
+			"abbrev": "+SPE",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "BsR5",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Stone Peng",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[1, 0],
+				[2, 5],
+				[3, 0],
+				[5, 0],
+				[6, 5],
+				[7, 0]
+			],
+			"value": 6e3
+		},
+		{
+			"abbrev": "+SPG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bR2sR3fR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Spear General",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[2, 3],
+				[4, 2],
+				[6, 3]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+SPT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-3, 0],
+				[0, 3],
+				[3, 0],
+				[0, -3]
+			],
+			"name": "Spirit Turtle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 8e3
+		},
+		{
+			"abbrev": "+SWG",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfQ3",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Sword General",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 3],
+				[1, 3],
+				[4, 1],
+				[7, 3]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "+THR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bsR4fQ",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Thunder Runner",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 4],
+				[4, 4],
+				[6, 4],
+				[7, 0]
+			],
+			"value": 5500
+		},
+		{
+			"abbrev": "+TRT",
+			"area": 0,
+			"area_steps": 0,
+			"betza": null,
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 4,
+			"jumps": [
+				[-2, 0],
+				[0, 2],
+				[2, 0],
+				[0, -2]
+			],
+			"name": "Treasure Turtle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 8,
+			"slides": [
+				[0, 0],
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 7e3
+		},
+		{
+			"abbrev": "+TSO",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "bWfR2fB",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Tiger Soldier",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 2],
+				[1, 0],
+				[4, 1],
+				[7, 0]
+			],
+			"value": 3500
+		},
+		{
+			"abbrev": "+WHR",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "sR2fB2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Walking Heron",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 6,
+			"slides": [
+				[0, 0],
+				[1, 2],
+				[2, 2],
+				[4, 0],
+				[6, 2],
+				[7, 2]
+			],
+			"value": 4e3
+		},
+		{
+			"abbrev": "+WST",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fBsbR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wizard Stork",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 5,
+			"slides": [
+				[1, 0],
+				[2, 0],
+				[4, 0],
+				[6, 0],
+				[7, 0]
+			],
+			"value": 4500
+		},
+		{
+			"abbrev": "+WST2",
+			"area": 0,
+			"area_steps": 0,
+			"betza": "fB2vR",
+			"has_hook": false,
+			"has_igui": false,
+			"has_range_capture": false,
+			"hook": null,
+			"is_royal": false,
+			"jump_destinations": 0,
+			"jumps": [],
+			"name": "Wind Snapping Turtle",
+			"promotes_to": null,
+			"range_capture": [],
+			"slide_directions": 4,
+			"slides": [
+				[0, 0],
+				[1, 2],
+				[4, 0],
+				[7, 2]
+			],
+			"value": 3500
+		}
+	]
+};
+// src/ui/pieces.ts
+/**
+* Piece database browser: renders the full piece index from the generated
+* pieces database (`web/src/data/pieces.json`, the same source behind the
+* WASM engine and the REST `/api/pieces` endpoint) into the sidebar panel.
+*
+* Ported from the GitHub Pages play page piece index
+* (https://taikyoku-shogi.github.io/play): a browsable lexicon of all 301
+* piece types, searchable by English name or kanji glyph, with a per-piece
+* detail view that carries the movement metadata and a movement diagram.
+*/
+var PIECES = pieces_default;
+/** Pieces that promote into a given code, used by the detail view. */
+var PROMOTED_FROM = /* @__PURE__ */ new Map();
+for (const piece of PIECES.pieces) {
+	if (!piece.promotes_to) continue;
+	const list = PROMOTED_FROM.get(piece.promotes_to) ?? [];
+	list.push(piece.abbrev);
+	PROMOTED_FROM.set(piece.promotes_to, list);
+}
+/** Kanji glyph for a piece code; promoted codes strip the leading `+` first. */
+function pieceGlyph(abbrev) {
+	return pieceKanji(abbrev.startsWith("+") ? abbrev.slice(1) : abbrev) || abbrev;
+}
+/** Human-readable label: `King (王将)`, `Angry Boar (嗔猪)`. */
+function pieceLabel(piece) {
+	const glyph = pieceGlyph(piece.abbrev);
+	return glyph === piece.abbrev ? piece.name : `${piece.name} (${glyph})`;
+}
+/** Lowercase haystack over the English name, kanji glyph and code. */
+function haystack(piece) {
+	return `${piece.name} ${pieceGlyph(piece.abbrev)} ${piece.abbrev}`.toLowerCase();
+}
+/** Case-insensitive substring match over name, kanji and abbreviation. */
+function filterPieces(query) {
+	const needle = query.trim().toLowerCase();
+	const out = [];
+	for (const piece of PIECES.pieces) if (!needle || haystack(piece).includes(needle)) out.push(piece);
+	return out;
+}
+/** Look up a single piece by engine abbreviation (including promoted codes). */
+function pieceByAbbrev(abbrev) {
+	return PIECES.pieces.find((piece) => piece.abbrev === abbrev);
+}
+/** Rebuild the searchable piece list (empty query = full index). */
+function renderPieceIndex(container, query, onPick) {
+	const pieces = filterPieces(query);
+	container.replaceChildren();
+	const status = document.createElement("p");
+	status.className = "hint";
+	status.textContent = pieces.length ? `${pieces.length} ${pieces.length === 1 ? "piece" : "pieces"} found.` : "No pieces found.";
+	container.appendChild(status);
+	const list = document.createElement("div");
+	list.className = "piece-rows";
+	for (const piece of pieces) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "piece-row";
+		button.dataset["piece"] = piece.abbrev;
+		button.textContent = pieceLabel(piece);
+		button.addEventListener("click", () => onPick(piece));
+		list.appendChild(button);
+	}
+	container.appendChild(list);
+}
+/** Render the selected piece's detail view, with a Back control to the list. */
+function renderPieceDetail(container, piece, onBack) {
+	container.replaceChildren();
+	const back = document.createElement("button");
+	back.type = "button";
+	back.className = "pieces-back";
+	back.textContent = "← Back";
+	back.addEventListener("click", onBack);
+	const title = document.createElement("h3");
+	title.className = "piece-detail-title";
+	title.textContent = `${pieceGlyph(piece.abbrev)} (${piece.name})`;
+	const addRow = (label, value) => {
+		const row = document.createElement("div");
+		row.className = "info-row";
+		const labelEl = document.createElement("span");
+		labelEl.className = "label";
+		labelEl.textContent = label;
+		const valueEl = document.createElement("span");
+		valueEl.className = "value";
+		if (typeof value === "string") valueEl.textContent = value;
+		else valueEl.appendChild(value);
+		row.appendChild(labelEl);
+		row.appendChild(valueEl);
+		return row;
+	};
+	/** Inner button handled by the delegated listener in main.ts. */
+	const pieceLink = (abbrev) => {
+		const target = pieceByAbbrev(abbrev);
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "piece-link";
+		button.dataset["piece"] = abbrev;
+		button.textContent = target ? pieceGlyph(abbrev) : abbrev;
+		button.title = target?.name ?? abbrev;
+		return button;
+	};
+	const meta = document.createElement("div");
+	meta.appendChild(addRow("Abbrev", `[${piece.abbrev}]`));
+	meta.appendChild(addRow("Value", `value ${piece.value}`));
+	meta.appendChild(addRow("Promotes to", piece.promotes_to ? pieceLink(piece.promotes_to) : "no promotion"));
+	const promotedFrom = PROMOTED_FROM.get(piece.abbrev);
+	if (promotedFrom?.length) {
+		const links = document.createElement("span");
+		promotedFrom.forEach((abbrev, index) => {
+			if (index) links.append(", ");
+			links.appendChild(pieceLink(abbrev));
+		});
+		meta.appendChild(addRow("Promoted from", links));
+	}
+	const tags = [];
+	if (piece.slide_directions > 0) tags.push(`${piece.slide_directions} slides`);
+	if (piece.jump_destinations > 0) tags.push(`${piece.jump_destinations} jumps`);
+	if (piece.area_steps > 0) tags.push(`area ×${piece.area_steps}`);
+	if (piece.has_hook) tags.push("hook");
+	if (piece.has_range_capture) tags.push("range capture");
+	if (piece.has_igui) tags.push("igui");
+	const tagRow = document.createElement("div");
+	tagRow.className = "piece-tags";
+	tagRow.textContent = tags.join(" · ");
+	const movement = document.createElement("div");
+	const movementTitle = document.createElement("h4");
+	movementTitle.className = "piece-movement-title";
+	movementTitle.textContent = "Movement";
+	movement.appendChild(movementTitle);
+	const diagram = document.createElement("div");
+	movement.appendChild(diagram);
+	paintMovementDiagram(diagram, piece, pieceGlyph(piece.abbrev));
+	container.appendChild(back);
+	container.appendChild(title);
+	container.appendChild(meta);
+	container.appendChild(tagRow);
+	container.appendChild(movement);
+}
 // src/ui/panel.ts
+/**
+* Updates the sidebar DOM panels from the game state.
+*
+* Everything is written with `textContent` (never HTML injection) and the
+* move log/score chart are only rebuilt when their contents change.
+*/
 var $$1 = (id) => document.getElementById(id);
 function setText(id, text) {
 	const el = $$1(id);
@@ -8271,7 +16587,7 @@ function updateGamesPanel(state) {
 	if (!list) return;
 	const filter = $$1("games-filter")?.value.trim().toLowerCase() ?? "";
 	const shown = state.games.filter((g) => g.name.toLowerCase().includes(filter));
-	const signature = shown.map((g) => g.name).join("|") + "/" + list.value;
+	const signature = `${shown.map((g) => g.name).join("|")}/${list.value}`;
 	if (list.dataset["signature"] !== signature) {
 		list.dataset["signature"] = signature;
 		list.replaceChildren(...shown.map((g) => {
@@ -8373,12 +16689,14 @@ function updateInspector(state) {
 		setText("inspect-promotes", "");
 		setText("inspect-betza", "");
 		setText("inspect-tags", "");
+		setInspectorMovement(null, null);
 		if (hint) hint.textContent = "Hover/click any piece to inspect its movement data.";
 		drawPiecePreview(null, state.activeTheme);
 		return;
 	}
 	const { piece, info, square } = inspection;
 	drawPiecePreview(piece, state.activeTheme);
+	setInspectorMovement($$1("inspect-movement"), info);
 	setText("inspect-title", `(${square[0]}, ${square[1]}) · ${sideName(piece.color)}`);
 	setText("inspect-name", info?.name ?? piece.name);
 	setText("inspect-abbrev", `[${piece.piece}]`);
@@ -8397,6 +16715,17 @@ function updateInspector(state) {
 	}
 	setText("inspect-tags", tags.join(" · "));
 	if (hint) hint.textContent = info ? "" : "Loading movement data…";
+}
+/** Movement diagram shown under the inspector metadata (hidden until loaded). */
+function setInspectorMovement(container, info) {
+	if (!container) return;
+	if (!info) {
+		container.hidden = true;
+		container.replaceChildren();
+		delete container.dataset["movement"];
+		return;
+	}
+	paintMovementDiagram(container, info, pieceGlyph(info.abbrev));
 }
 /** Enlarged token of the inspected piece, using the same renderer as the board. */
 function drawPiecePreview(piece, theme) {
@@ -8466,7 +16795,10 @@ function drawScoreChart(history) {
 	ctx.strokeStyle = "#4a90d9";
 	ctx.lineWidth = 1.5;
 	ctx.beginPath();
-	points.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+	points.forEach((p, i) => {
+		if (i === 0) ctx.moveTo(p.x, p.y);
+		else ctx.lineTo(p.x, p.y);
+	});
 	ctx.stroke();
 	const last = points[points.length - 1];
 	if (!last) return;
@@ -8474,4325 +16806,6 @@ function drawScoreChart(history) {
 	ctx.beginPath();
 	ctx.arc(last.x, last.y, 2.5, 0, Math.PI * 2);
 	ctx.fill();
-}
-var pieces_default = {
-	count: 301,
-	pieces: [
-		{
-			"abbrev": "AB",
-			"area_steps": 0,
-			"betza": "sK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Angry Boar",
-			"promotes_to": "+FB",
-			"slide_directions": 2,
-			"value": 1600
-		},
-		{
-			"abbrev": "B",
-			"area_steps": 0,
-			"betza": "B",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Angle Mover",
-			"promotes_to": "DH",
-			"slide_directions": 4,
-			"value": 4500
-		},
-		{
-			"abbrev": "BA",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Bear",
-			"promotes_to": "+FBR",
-			"slide_directions": 10,
-			"value": 4e3
-		},
-		{
-			"abbrev": "BB",
-			"area_steps": 0,
-			"betza": "sK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Blind Bear",
-			"promotes_to": "+FSG",
-			"slide_directions": 2,
-			"value": 1600
-		},
-		{
-			"abbrev": "BC",
-			"area_steps": 0,
-			"betza": "B2fsR2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Beast Cadet",
-			"promotes_to": "BO",
-			"slide_directions": 7,
-			"value": 2800
-		},
-		{
-			"abbrev": "BD",
-			"area_steps": 0,
-			"betza": "fB3bsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Buddhist Devil",
-			"promotes_to": "+HT",
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "BE",
-			"area_steps": 0,
-			"betza": "bWsR2fQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Bear Soldier",
-			"promotes_to": "+SBR",
-			"slide_directions": 6,
-			"value": 3e3
-		},
-		{
-			"abbrev": "BG",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": true,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Angle General",
-			"promotes_to": "+RDM",
-			"slide_directions": 0,
-			"value": 12e3
-		},
-		{
-			"abbrev": "BI",
-			"area_steps": 0,
-			"betza": "fFbsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Blind Dog",
-			"promotes_to": "VS",
-			"slide_directions": 5,
-			"value": 1400
-		},
-		{
-			"abbrev": "BL",
-			"area_steps": 0,
-			"betza": "sR2vRfrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Blue Dragon",
-			"promotes_to": "+DDR",
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "BM",
-			"area_steps": 0,
-			"betza": "sK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Blind Monkey",
-			"promotes_to": "+FSG",
-			"slide_directions": 2,
-			"value": 1600
-		},
-		{
-			"abbrev": "BN",
-			"area_steps": 0,
-			"betza": "fB5bWsR3fR7",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cannon Soldier",
-			"promotes_to": "+CNG",
-			"slide_directions": 6,
-			"value": 4500
-		},
-		{
-			"abbrev": "BO",
-			"area_steps": 0,
-			"betza": "B3sR2fR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Beast Officer",
-			"promotes_to": "+BBR",
-			"slide_directions": 7,
-			"value": 3500
-		},
-		{
-			"abbrev": "BS",
-			"area_steps": 0,
-			"betza": "bWsR2fQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Boar Soldier",
-			"promotes_to": "+RBO",
-			"slide_directions": 6,
-			"value": 3e3
-		},
-		{
-			"abbrev": "BT",
-			"area_steps": 0,
-			"betza": "FbWsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Blind Tiger",
-			"promotes_to": "+FSG",
-			"slide_directions": 7,
-			"value": 1800
-		},
-		{
-			"abbrev": "C",
-			"area_steps": 0,
-			"betza": "vWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Copper General",
-			"promotes_to": "SM",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "CA",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": true,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Capricorn",
-			"promotes_to": "HM",
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "CC",
-			"area_steps": 0,
-			"betza": "fFbsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Huai Chicken",
-			"promotes_to": "+WST",
-			"slide_directions": 5,
-			"value": 1400
-		},
-		{
-			"abbrev": "CD",
-			"area_steps": 0,
-			"betza": "R2B",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Ceramic Dove",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "CE",
-			"area_steps": 0,
-			"betza": "sWfF3vWW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cloud Eagle",
-			"promotes_to": "+SEA",
-			"slide_directions": 6,
-			"value": 3e3
-		},
-		{
-			"abbrev": "CG",
-			"area_steps": 0,
-			"betza": "bFfR4",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Chicken General",
-			"promotes_to": "+FCK",
-			"slide_directions": 3,
-			"value": 2500
-		},
-		{
-			"abbrev": "CH",
-			"area_steps": 0,
-			"betza": "sR2vQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Chariot Soldier",
-			"promotes_to": "+HTK",
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "CI",
-			"area_steps": 0,
-			"betza": "fFsR2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Stone Chariot",
-			"promotes_to": "+WHR",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "CK",
-			"area_steps": 0,
-			"betza": "sWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Chicken",
-			"promotes_to": "+RHK",
-			"slide_directions": 4,
-			"value": 1200
-		},
-		{
-			"abbrev": "CL",
-			"area_steps": 0,
-			"betza": "BWbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cloud Dragon",
-			"promotes_to": "GD",
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "CM",
-			"area_steps": 0,
-			"betza": "vWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Climbing Monkey",
-			"promotes_to": "VS",
-			"slide_directions": 4,
-			"value": 1500
-		},
-		{
-			"abbrev": "CN",
-			"area_steps": 0,
-			"betza": "B3R",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Center Standard",
-			"promotes_to": "SD",
-			"slide_directions": 8,
-			"value": 4500
-		},
-		{
-			"abbrev": "CO",
-			"area_steps": 0,
-			"betza": "B3fsR2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fowl Officer",
-			"promotes_to": "+FOW",
-			"slide_directions": 7,
-			"value": 3e3
-		},
-		{
-			"abbrev": "CP",
-			"area_steps": 0,
-			"betza": "K",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": true,
-			"jump_destinations": 0,
-			"name": "Crown Prince",
-			"promotes_to": "K",
-			"slide_directions": 8,
-			"value": 5e4
-		},
-		{
-			"abbrev": "CR",
-			"area_steps": 0,
-			"betza": "fB3vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Copper Chariot",
-			"promotes_to": "+CEL",
-			"slide_directions": 4,
-			"value": 3500
-		},
-		{
-			"abbrev": "CS",
-			"area_steps": 0,
-			"betza": "F",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cat Sword",
-			"promotes_to": "DH",
-			"slide_directions": 4,
-			"value": 1200
-		},
-		{
-			"abbrev": "CT",
-			"area_steps": 0,
-			"betza": "B3fsR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fowl Cadet",
-			"promotes_to": "CO",
-			"slide_directions": 7,
-			"value": 3200
-		},
-		{
-			"abbrev": "D",
-			"area_steps": 0,
-			"betza": "fWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Dog",
-			"promotes_to": "+MUG",
-			"slide_directions": 3,
-			"value": 600
-		},
-		{
-			"abbrev": "DE",
-			"area_steps": 0,
-			"betza": "fsK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Drunken Elephant",
-			"promotes_to": "CP",
-			"slide_directions": 5,
-			"value": 3e3
-		},
-		{
-			"abbrev": "DG",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 6,
-			"name": "Roaring Dog",
-			"promotes_to": "LD",
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "DH",
-			"area_steps": 0,
-			"betza": "WB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Dragon Horse",
-			"promotes_to": "HF",
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "DK",
-			"area_steps": 0,
-			"betza": "RF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Dragon King",
-			"promotes_to": "EL",
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "DL",
-			"area_steps": 0,
-			"betza": "bWfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Howling Dog (Left)",
-			"promotes_to": "+LDG",
-			"slide_directions": 2,
-			"value": 2500
-		},
-		{
-			"abbrev": "DM",
-			"area_steps": 0,
-			"betza": "vR2sQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fire Demon",
-			"promotes_to": "+FFR",
-			"slide_directions": 4,
-			"value": 7e3
-		},
-		{
-			"abbrev": "DO",
-			"area_steps": 0,
-			"betza": "R2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Donkey",
-			"promotes_to": "CD",
-			"slide_directions": 4,
-			"value": 1500
-		},
-		{
-			"abbrev": "DR",
-			"area_steps": 0,
-			"betza": "bWfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Howling Dog (Right)",
-			"promotes_to": "+RDG",
-			"slide_directions": 2,
-			"value": 2500
-		},
-		{
-			"abbrev": "DS",
-			"area_steps": 0,
-			"betza": "WfrFbF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Dark Spirit",
-			"promotes_to": "+BSP",
-			"slide_directions": 7,
-			"value": 2500
-		},
-		{
-			"abbrev": "DV",
-			"area_steps": 0,
-			"betza": "WflFbF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Deva",
-			"promotes_to": "+KTE",
-			"slide_directions": 7,
-			"value": 2500
-		},
-		{
-			"abbrev": "EA",
-			"area_steps": 0,
-			"betza": "vW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Earth General",
-			"promotes_to": "WE",
-			"slide_directions": 2,
-			"value": 700
-		},
-		{
-			"abbrev": "EB",
-			"area_steps": 0,
-			"betza": "R2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Enchanted Badger",
-			"promotes_to": "CD",
-			"slide_directions": 4,
-			"value": 1500
-		},
-		{
-			"abbrev": "EC",
-			"area_steps": 0,
-			"betza": "WvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Earth Chariot",
-			"promotes_to": "+RBI",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "ED",
-			"area_steps": 0,
-			"betza": "fFbWfR2bB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Earth Dragon",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "EG",
-			"area_steps": 0,
-			"betza": "B2fsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Eagle",
-			"promotes_to": "EL",
-			"slide_directions": 7,
-			"value": 2500
-		},
-		{
-			"abbrev": "EL",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Flying Eagle",
-			"promotes_to": "+GEA",
-			"slide_directions": 8,
-			"value": 7e3
-		},
-		{
-			"abbrev": "ES",
-			"area_steps": 0,
-			"betza": "sWvW2fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Eastern Barbarian",
-			"promotes_to": "LN",
-			"slide_directions": 6,
-			"value": 2e3
-		},
-		{
-			"abbrev": "EW",
-			"area_steps": 0,
-			"betza": "fFfsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Evil Wolf",
-			"promotes_to": "+PWO",
-			"slide_directions": 5,
-			"value": 1400
-		},
-		{
-			"abbrev": "F",
-			"area_steps": 0,
-			"betza": "fFvR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fire General",
-			"promotes_to": "GG",
-			"slide_directions": 4,
-			"value": 3500
-		},
-		{
-			"abbrev": "FC",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 5,
-			"name": "Flying Cat",
-			"promotes_to": "R",
-			"slide_directions": 3,
-			"value": 2e3
-		},
-		{
-			"abbrev": "FD",
-			"area_steps": 0,
-			"betza": "A",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Flying Dragon",
-			"promotes_to": "DK",
-			"slide_directions": 0,
-			"value": 1500
-		},
-		{
-			"abbrev": "FE",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": true,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 16,
-			"name": "Free Eagle",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 9e3
-		},
-		{
-			"abbrev": "FG",
-			"area_steps": 0,
-			"betza": "Q2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fragrant Elephant",
-			"promotes_to": "+EKI",
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "FH",
-			"area_steps": 0,
-			"betza": "B2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Horse",
-			"promotes_to": "Q",
-			"slide_directions": 4,
-			"value": 2e3
-		},
-		{
-			"abbrev": "FI",
-			"area_steps": 0,
-			"betza": "RbB2fB4",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fire Dragon",
-			"promotes_to": "KM",
-			"slide_directions": 8,
-			"value": 5500
-		},
-		{
-			"abbrev": "FL",
-			"area_steps": 0,
-			"betza": "vK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Leopard",
-			"promotes_to": "B",
-			"slide_directions": 2,
-			"value": 1800
-		},
-		{
-			"abbrev": "FO",
-			"area_steps": 0,
-			"betza": "fsR3fBbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Forest Demon",
-			"promotes_to": "+THR",
-			"slide_directions": 6,
-			"value": 4500
-		},
-		{
-			"abbrev": "FP",
-			"area_steps": 0,
-			"betza": "FsR2vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Pup",
-			"promotes_to": "+FDG",
-			"slide_directions": 8,
-			"value": 4500
-		},
-		{
-			"abbrev": "FR",
-			"area_steps": 0,
-			"betza": "BvR5sR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Demon",
-			"promotes_to": "Q",
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "FS",
-			"area_steps": 0,
-			"betza": "bWfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Swallow",
-			"promotes_to": "R",
-			"slide_directions": 3,
-			"value": 2e3
-		},
-		{
-			"abbrev": "FT",
-			"area_steps": 0,
-			"betza": "vQsR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Dream-eater",
-			"promotes_to": "Q",
-			"slide_directions": 4,
-			"value": 6e3
-		},
-		{
-			"abbrev": "FY",
-			"area_steps": 0,
-			"betza": "vWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Goose",
-			"promotes_to": "SW",
-			"slide_directions": 4,
-			"value": 1500
-		},
-		{
-			"abbrev": "G",
-			"area_steps": 0,
-			"betza": "WfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Gold General",
-			"promotes_to": "R",
-			"slide_directions": 6,
-			"value": 3e3
-		},
-		{
-			"abbrev": "GB",
-			"area_steps": 0,
-			"betza": "vW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Go-between",
-			"promotes_to": "DE",
-			"slide_directions": 2,
-			"value": 400
-		},
-		{
-			"abbrev": "GC",
-			"area_steps": 0,
-			"betza": "FsR2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Gold Chariot",
-			"promotes_to": "+PPR",
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "GD",
-			"area_steps": 0,
-			"betza": "BvR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Dragon",
-			"promotes_to": "+ADR",
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "GE",
-			"area_steps": 0,
-			"betza": "RbB3fB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Standard",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 5500
-		},
-		{
-			"abbrev": "GG",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": true,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great General",
-			"promotes_to": null,
-			"slide_directions": 0,
-			"value": 2e4
-		},
-		{
-			"abbrev": "GL",
-			"area_steps": 0,
-			"betza": "fBbB2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Gold Stag",
-			"promotes_to": "WH",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "GM",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 3,
-			"name": "Great Master",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 7e3
-		},
-		{
-			"abbrev": "GN",
-			"area_steps": 0,
-			"betza": "fB2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wood General",
-			"promotes_to": "WE",
-			"slide_directions": 2,
-			"value": 1e3
-		},
-		{
-			"abbrev": "GO",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Gold Bird",
-			"promotes_to": "+FBI",
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "GR",
-			"area_steps": 0,
-			"betza": "R3B",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Dove",
-			"promotes_to": "WO",
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "GS",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Great Stag",
-			"promotes_to": "+FST",
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "GT",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Great Turtle",
-			"promotes_to": "+SPT",
-			"slide_directions": 10,
-			"value": 6e3
-		},
-		{
-			"abbrev": "GU",
-			"area_steps": 0,
-			"betza": "R3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Guardian of the Gods",
-			"promotes_to": "+HT",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "H",
-			"area_steps": 0,
-			"betza": "fFbWfR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Horse General",
-			"promotes_to": "+FHO",
-			"slide_directions": 4,
-			"value": 2800
-		},
-		{
-			"abbrev": "HE",
-			"area_steps": 0,
-			"betza": "bWfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Ram's-head Soldier",
-			"promotes_to": "+TSO",
-			"slide_directions": 3,
-			"value": 2e3
-		},
-		{
-			"abbrev": "HF",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 1,
-			"name": "Horned Hawk",
-			"promotes_to": "+GHK",
-			"slide_directions": 8,
-			"value": 7e3
-		},
-		{
-			"abbrev": "HM",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": true,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Hook Mover",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "HO",
-			"area_steps": 0,
-			"betza": "sR2vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Horseman",
-			"promotes_to": "+CVL",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "HR",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Running Horse",
-			"promotes_to": "FR",
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "HS",
-			"area_steps": 0,
-			"betza": "bWsR3fQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Horse Soldier",
-			"promotes_to": "HR",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "I",
-			"area_steps": 0,
-			"betza": "fWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Iron General",
-			"promotes_to": "WE",
-			"slide_directions": 3,
-			"value": 1e3
-		},
-		{
-			"abbrev": "K",
-			"area_steps": 0,
-			"betza": "Q2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": true,
-			"jump_destinations": 0,
-			"name": "King",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 1e5
-		},
-		{
-			"abbrev": "KM",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Kirin Master",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "KR",
-			"area_steps": 0,
-			"betza": "FvWsD",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Kirin",
-			"promotes_to": "GO",
-			"slide_directions": 6,
-			"value": 2500
-		},
-		{
-			"abbrev": "L",
-			"area_steps": 0,
-			"betza": "fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Incense Chariot",
-			"promotes_to": "WH",
-			"slide_directions": 1,
-			"value": 2e3
-		},
-		{
-			"abbrev": "LB",
-			"area_steps": 0,
-			"betza": "bWsR2fRfB5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Longbow Soldier",
-			"promotes_to": "+LBG",
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "LC",
-			"area_steps": 0,
-			"betza": "lWfRfrBblB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left Chariot",
-			"promotes_to": "+LIC",
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "LD",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 8,
-			"name": "Lion Dog",
-			"promotes_to": "+GEL",
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "LE",
-			"area_steps": 0,
-			"betza": "lR2rQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left Dragon",
-			"promotes_to": "VI",
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "LG",
-			"area_steps": 0,
-			"betza": "rFvWrW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left General",
-			"promotes_to": "+LAR",
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "LI",
-			"area_steps": 2,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": true,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 16,
-			"name": "Lion Hawk",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 9e3
-		},
-		{
-			"abbrev": "LL",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Little Turtle",
-			"promotes_to": "+TRT",
-			"slide_directions": 10,
-			"value": 5500
-		},
-		{
-			"abbrev": "LN",
-			"area_steps": 2,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": true,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 16,
-			"name": "Lion",
-			"promotes_to": "+FFI",
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "LO",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": true,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Tengu",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "LP",
-			"area_steps": 0,
-			"betza": "bWsR2fRfB3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Leopard Soldier",
-			"promotes_to": "+RLE",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "LS",
-			"area_steps": 0,
-			"betza": "RfB2bF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Little Standard",
-			"promotes_to": "RS",
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "LT",
-			"area_steps": 0,
-			"betza": "FrQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left Tiger",
-			"promotes_to": "TS",
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "M",
-			"area_steps": 0,
-			"betza": "fB3vW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Mountain General",
-			"promotes_to": "+MTA",
-			"slide_directions": 4,
-			"value": 2e3
-		},
-		{
-			"abbrev": "MF",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 1,
-			"name": "Mountain Hawk",
-			"promotes_to": "HF",
-			"slide_directions": 8,
-			"value": 5500
-		},
-		{
-			"abbrev": "MK",
-			"area_steps": 0,
-			"betza": "bWfFsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Monkey",
-			"promotes_to": "SL",
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "ML",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 1,
-			"name": "Left Mountain Eagle",
-			"promotes_to": "EL",
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "MR",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 1,
-			"name": "Right Mountain Eagle",
-			"promotes_to": "EL",
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "MS",
-			"area_steps": 0,
-			"betza": "fB3fWsR2bR4",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Mountain Stag",
-			"promotes_to": "GS",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "MT",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Center Master",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "N",
-			"area_steps": 0,
-			"betza": "ffN",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Cassia Horse",
-			"promotes_to": "SL",
-			"slide_directions": 0,
-			"value": 1500
-		},
-		{
-			"abbrev": "NB",
-			"area_steps": 0,
-			"betza": "vWsW2fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Northern Barbarian",
-			"promotes_to": "WO",
-			"slide_directions": 6,
-			"value": 2e3
-		},
-		{
-			"abbrev": "NK",
-			"area_steps": 0,
-			"betza": "fsK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Neighboring King",
-			"promotes_to": "SD",
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "NT",
-			"area_steps": 0,
-			"betza": "FfW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Wolf",
-			"promotes_to": "+BEY",
-			"slide_directions": 5,
-			"value": 1800
-		},
-		{
-			"abbrev": "O",
-			"area_steps": 0,
-			"betza": "fFbWfR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Ox General",
-			"promotes_to": "+FOX",
-			"slide_directions": 4,
-			"value": 2800
-		},
-		{
-			"abbrev": "OC",
-			"area_steps": 0,
-			"betza": "fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Ox Chariot",
-			"promotes_to": "+POX",
-			"slide_directions": 1,
-			"value": 2e3
-		},
-		{
-			"abbrev": "OK",
-			"area_steps": 0,
-			"betza": "B2sW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Old Kite",
-			"promotes_to": "LO",
-			"slide_directions": 6,
-			"value": 2e3
-		},
-		{
-			"abbrev": "OM",
-			"area_steps": 0,
-			"betza": "FbW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Old Monkey",
-			"promotes_to": "+MWI",
-			"slide_directions": 5,
-			"value": 1500
-		},
-		{
-			"abbrev": "OR",
-			"area_steps": 0,
-			"betza": "fWbF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Old Rat",
-			"promotes_to": "+MBI",
-			"slide_directions": 3,
-			"value": 1200
-		},
-		{
-			"abbrev": "OS",
-			"area_steps": 0,
-			"betza": "bWsR3fQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Ox Soldier",
-			"promotes_to": "+ROX",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "OW",
-			"area_steps": 0,
-			"betza": "fWbF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Swooping Owl",
-			"promotes_to": "CE",
-			"slide_directions": 3,
-			"value": 1200
-		},
-		{
-			"abbrev": "OX",
-			"area_steps": 0,
-			"betza": "BvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Ox",
-			"promotes_to": "+FOI",
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "P",
-			"area_steps": 0,
-			"betza": "fW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Pawn",
-			"promotes_to": "G",
-			"slide_directions": 1,
-			"value": 500
-		},
-		{
-			"abbrev": "PC",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": true,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Peacock",
-			"promotes_to": "LO",
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "PE",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Peng Master",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 7e3
-		},
-		{
-			"abbrev": "PG",
-			"area_steps": 0,
-			"betza": "fFbWfR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Pup General",
-			"promotes_to": "FP",
-			"slide_directions": 4,
-			"value": 2800
-		},
-		{
-			"abbrev": "PH",
-			"area_steps": 0,
-			"betza": "WA",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Phoenix",
-			"promotes_to": "GO",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "PI",
-			"area_steps": 0,
-			"betza": "bR2fB4",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Pig General",
-			"promotes_to": "+FPI",
-			"slide_directions": 3,
-			"value": 2500
-		},
-		{
-			"abbrev": "PM",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Phoenix Master",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "PR",
-			"area_steps": 0,
-			"betza": "B2sW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Prancing Stag",
-			"promotes_to": "SQ",
-			"slide_directions": 6,
-			"value": 2e3
-		},
-		{
-			"abbrev": "PS",
-			"area_steps": 0,
-			"betza": "sfW2bW1fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Poisonous Serpent",
-			"promotes_to": "HM",
-			"slide_directions": 6,
-			"value": 1500
-		},
-		{
-			"abbrev": "Q",
-			"area_steps": 0,
-			"betza": "Q",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free King",
-			"promotes_to": "GG",
-			"slide_directions": 8,
-			"value": 1e4
-		},
-		{
-			"abbrev": "R",
-			"area_steps": 0,
-			"betza": "R",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Chariot",
-			"promotes_to": "DK",
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "RA",
-			"area_steps": 0,
-			"betza": "WbsRFbB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Rain Dragon",
-			"promotes_to": "GD",
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "RB",
-			"area_steps": 0,
-			"betza": "FsWfW2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Rushing Bird",
-			"promotes_to": "FR",
-			"slide_directions": 7,
-			"value": 2e3
-		},
-		{
-			"abbrev": "RC",
-			"area_steps": 0,
-			"betza": "rWfRflBbrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right Chariot",
-			"promotes_to": "+RIC",
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "RD",
-			"area_steps": 0,
-			"betza": "W",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Reclining Dragon",
-			"promotes_to": "GD",
-			"slide_directions": 4,
-			"value": 1200
-		},
-		{
-			"abbrev": "RE",
-			"area_steps": 0,
-			"betza": "fFbWfR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "River General",
-			"promotes_to": "+HRI",
-			"slide_directions": 4,
-			"value": 2800
-		},
-		{
-			"abbrev": "RG",
-			"area_steps": 0,
-			"betza": "lFvWlW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right General",
-			"promotes_to": "+RAR",
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "RH",
-			"area_steps": 0,
-			"betza": "WfBvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Chariot",
-			"promotes_to": "+CCH",
-			"slide_directions": 6,
-			"value": 4500
-		},
-		{
-			"abbrev": "RI",
-			"area_steps": 0,
-			"betza": "rR2lQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right Dragon",
-			"promotes_to": "BL",
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "RN",
-			"area_steps": 0,
-			"betza": "bR2sRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Stag",
-			"promotes_to": "+FST",
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "RO",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": true,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying General",
-			"promotes_to": "+FCR",
-			"slide_directions": 0,
-			"value": 12e3
-		},
-		{
-			"abbrev": "RP",
-			"area_steps": 0,
-			"betza": "bWfRblB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Pup",
-			"promotes_to": "+FLE",
-			"slide_directions": 3,
-			"value": 3500
-		},
-		{
-			"abbrev": "RR",
-			"area_steps": 0,
-			"betza": "bKfQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Rabbit",
-			"promotes_to": "TF",
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "RS",
-			"area_steps": 0,
-			"betza": "B2R",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Rear Standard",
-			"promotes_to": "CN",
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "RT",
-			"area_steps": 0,
-			"betza": "bWfRbrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Tiger",
-			"promotes_to": "+FTI",
-			"slide_directions": 3,
-			"value": 3500
-		},
-		{
-			"abbrev": "RU",
-			"area_steps": 0,
-			"betza": "bWfRblB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Serpent",
-			"promotes_to": "+FSE",
-			"slide_directions": 3,
-			"value": 3500
-		},
-		{
-			"abbrev": "RV",
-			"area_steps": 0,
-			"betza": "vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Reverse Chariot",
-			"promotes_to": "W",
-			"slide_directions": 2,
-			"value": 2500
-		},
-		{
-			"abbrev": "RW",
-			"area_steps": 0,
-			"betza": "fWfBsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Wolf",
-			"promotes_to": "+FWO",
-			"slide_directions": 5,
-			"value": 3500
-		},
-		{
-			"abbrev": "S",
-			"area_steps": 0,
-			"betza": "FfW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Silver General",
-			"promotes_to": "VM",
-			"slide_directions": 5,
-			"value": 2800
-		},
-		{
-			"abbrev": "SA",
-			"area_steps": 0,
-			"betza": "KsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Boar",
-			"promotes_to": "+FBI",
-			"slide_directions": 8,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SC",
-			"area_steps": 0,
-			"betza": "fB3bWsR3fR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Crossbow Soldier",
-			"promotes_to": "+CBG",
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "SD",
-			"area_steps": 0,
-			"betza": "B3R",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Front Standard",
-			"promotes_to": "GE",
-			"slide_directions": 8,
-			"value": 4500
-		},
-		{
-			"abbrev": "SE",
-			"area_steps": 0,
-			"betza": "bWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Sword Soldier",
-			"promotes_to": "+SWG",
-			"slide_directions": 3,
-			"value": 1200
-		},
-		{
-			"abbrev": "SF",
-			"area_steps": 0,
-			"betza": "FsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Flyer",
-			"promotes_to": "SI",
-			"slide_directions": 6,
-			"value": 2500
-		},
-		{
-			"abbrev": "SG",
-			"area_steps": 0,
-			"betza": "fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Stone General",
-			"promotes_to": "WE",
-			"slide_directions": 2,
-			"value": 800
-		},
-		{
-			"abbrev": "SI",
-			"area_steps": 0,
-			"betza": "fsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Dragon",
-			"promotes_to": "+RDR",
-			"slide_directions": 3,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SL",
-			"area_steps": 0,
-			"betza": "bWfR2sR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Soldier",
-			"promotes_to": "WB",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SM",
-			"area_steps": 0,
-			"betza": "WsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Mover",
-			"promotes_to": "+FBI",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SN",
-			"area_steps": 0,
-			"betza": "vWbF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Coiled Serpent",
-			"promotes_to": "+CDR",
-			"slide_directions": 4,
-			"value": 1500
-		},
-		{
-			"abbrev": "SO",
-			"area_steps": 0,
-			"betza": "WfBvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Soldier",
-			"promotes_to": "+CVL",
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "SP",
-			"area_steps": 0,
-			"betza": "WfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Spear Soldier",
-			"promotes_to": "+SPG",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SQ",
-			"area_steps": 0,
-			"betza": "R",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Square Mover",
-			"promotes_to": "+SCH",
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "SR",
-			"area_steps": 0,
-			"betza": "fB2bB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Silver Rabbit",
-			"promotes_to": "W",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SS",
-			"area_steps": 0,
-			"betza": "bWfR3sR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Serpent",
-			"promotes_to": "+GSH",
-			"slide_directions": 4,
-			"value": 3500
-		},
-		{
-			"abbrev": "ST",
-			"area_steps": 0,
-			"betza": "fWbF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Strutting Crow",
-			"promotes_to": "+FHK",
-			"slide_directions": 3,
-			"value": 1200
-		},
-		{
-			"abbrev": "SU",
-			"area_steps": 0,
-			"betza": "sWvW2fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Southern Barbarian",
-			"promotes_to": "GO",
-			"slide_directions": 6,
-			"value": 2e3
-		},
-		{
-			"abbrev": "SV",
-			"area_steps": 0,
-			"betza": "bFfB2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Silver Chariot",
-			"promotes_to": "+GWI",
-			"slide_directions": 6,
-			"value": 3500
-		},
-		{
-			"abbrev": "SW",
-			"area_steps": 0,
-			"betza": "WsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Swallow's Wings",
-			"promotes_to": "+GSW",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "SX",
-			"area_steps": 0,
-			"betza": "frFblFsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Ox",
-			"promotes_to": "OX",
-			"slide_directions": 4,
-			"value": 2800
-		},
-		{
-			"abbrev": "T",
-			"area_steps": 0,
-			"betza": "bWfF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Tile General",
-			"promotes_to": "WE",
-			"slide_directions": 3,
-			"value": 900
-		},
-		{
-			"abbrev": "TC",
-			"area_steps": 0,
-			"betza": "frFblFvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Tile Chariot",
-			"promotes_to": "+RTI",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "TD",
-			"area_steps": 0,
-			"betza": "fB5bsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Turtle Dove",
-			"promotes_to": "GR",
-			"slide_directions": 5,
-			"value": 3e3
-		},
-		{
-			"abbrev": "TF",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 12,
-			"name": "Treacherous Fox",
-			"promotes_to": "+MCR",
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "TG",
-			"area_steps": 0,
-			"betza": "fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Tiger",
-			"promotes_to": "+GTI",
-			"slide_directions": 1,
-			"value": 2e3
-		},
-		{
-			"abbrev": "TS",
-			"area_steps": 0,
-			"betza": "KfrBblB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Turtle-snake",
-			"promotes_to": "+DTU",
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "TT",
-			"area_steps": 0,
-			"betza": "FlQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right Tiger",
-			"promotes_to": "WT",
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "VB",
-			"area_steps": 0,
-			"betza": "fB2fsW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Bear",
-			"promotes_to": "+GBR",
-			"slide_directions": 5,
-			"value": 2e3
-		},
-		{
-			"abbrev": "VD",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": true,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Dragon",
-			"promotes_to": "GD",
-			"slide_directions": 4,
-			"value": 6e3
-		},
-		{
-			"abbrev": "VE",
-			"area_steps": 0,
-			"betza": "bWsR2fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Bear",
-			"promotes_to": "+FBR",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "VG",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": true,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Vice General",
-			"promotes_to": "GG",
-			"slide_directions": 0,
-			"value": 15e3
-		},
-		{
-			"abbrev": "VH",
-			"area_steps": 0,
-			"betza": "fFbWfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Horse",
-			"promotes_to": "DH",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "VI",
-			"area_steps": 0,
-			"betza": "KflBbrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vermillion Sparrow",
-			"promotes_to": "+DSP",
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "VL",
-			"area_steps": 0,
-			"betza": "WfFfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Leopard",
-			"promotes_to": "+GLE",
-			"slide_directions": 6,
-			"value": 3e3
-		},
-		{
-			"abbrev": "VM",
-			"area_steps": 0,
-			"betza": "WvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Mover",
-			"promotes_to": "OX",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "VO",
-			"area_steps": 0,
-			"betza": "vWfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Ox",
-			"promotes_to": "OX",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "VP",
-			"area_steps": 0,
-			"betza": "bFbWfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Pup",
-			"promotes_to": "+LKI",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "VR",
-			"area_steps": 0,
-			"betza": "bWfR2sR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Soldier",
-			"promotes_to": "CH",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "VS",
-			"area_steps": 0,
-			"betza": "FfW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Stag",
-			"promotes_to": "+RUB",
-			"slide_directions": 5,
-			"value": 1800
-		},
-		{
-			"abbrev": "VT",
-			"area_steps": 0,
-			"betza": "fRbR2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Tiger",
-			"promotes_to": "+FTI",
-			"slide_directions": 2,
-			"value": 2500
-		},
-		{
-			"abbrev": "VW",
-			"area_steps": 0,
-			"betza": "sWbR3fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Vertical Wolf",
-			"promotes_to": "RW",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "W",
-			"area_steps": 0,
-			"betza": "BbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Whale",
-			"promotes_to": "+GWH",
-			"slide_directions": 5,
-			"value": 5e3
-		},
-		{
-			"abbrev": "WA",
-			"area_steps": 0,
-			"betza": "RfB2bB4",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Water Dragon",
-			"promotes_to": "PM",
-			"slide_directions": 8,
-			"value": 5500
-		},
-		{
-			"abbrev": "WB",
-			"area_steps": 0,
-			"betza": "FsR2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Water Ox",
-			"promotes_to": "+GDE",
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "WC",
-			"area_steps": 0,
-			"betza": "flFbrFvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wood Chariot",
-			"promotes_to": "+WST2",
-			"slide_directions": 4,
-			"value": 3e3
-		},
-		{
-			"abbrev": "WD",
-			"area_steps": 0,
-			"betza": "FfBbrBsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wind Dragon",
-			"promotes_to": "+FDR",
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "WE",
-			"area_steps": 0,
-			"betza": "Q2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "White Elephant",
-			"promotes_to": "+EKI",
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "WF",
-			"area_steps": 0,
-			"betza": "flFbrFsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Side Wolf",
-			"promotes_to": "+FWO",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "WG",
-			"area_steps": 0,
-			"betza": "fB3vW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Water General",
-			"promotes_to": "VG",
-			"slide_directions": 4,
-			"value": 2e3
-		},
-		{
-			"abbrev": "WH",
-			"area_steps": 0,
-			"betza": "vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "White Foal",
-			"promotes_to": "+GFO",
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "WI",
-			"area_steps": 0,
-			"betza": "fFbR2fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wind Horse",
-			"promotes_to": "+HHO",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "WL",
-			"area_steps": 0,
-			"betza": "sR2bB2vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Woodland Demon",
-			"promotes_to": "+SPE",
-			"slide_directions": 8,
-			"value": 4500
-		},
-		{
-			"abbrev": "WN",
-			"area_steps": 0,
-			"betza": "sfW2bW1fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wind General",
-			"promotes_to": "+FWI",
-			"slide_directions": 6,
-			"value": 1500
-		},
-		{
-			"abbrev": "WO",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Wooden Dove",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "WR",
-			"area_steps": 0,
-			"betza": "B3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Sumo Wrestler",
-			"promotes_to": "+HT",
-			"slide_directions": 4,
-			"value": 2500
-		},
-		{
-			"abbrev": "WS",
-			"area_steps": 0,
-			"betza": "sWvW2fF",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Western Barbarian",
-			"promotes_to": "LD",
-			"slide_directions": 6,
-			"value": 2e3
-		},
-		{
-			"abbrev": "WT",
-			"area_steps": 0,
-			"betza": "vR2sRflB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "White Tiger",
-			"promotes_to": "+DTI",
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "YA",
-			"area_steps": 0,
-			"betza": "fFbWsR3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Nature Spirit",
-			"promotes_to": "+HT",
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "+ADR",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Ancient Dragon",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+BBR",
-			"area_steps": 0,
-			"betza": "BbR2sR3fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Beast Bird",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+BEY",
-			"area_steps": 0,
-			"betza": "K",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Bear's Eyes",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 2e3
-		},
-		{
-			"abbrev": "+BSP",
-			"area_steps": 2,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": true,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 16,
-			"name": "Buddhist Spirit",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 9e3
-		},
-		{
-			"abbrev": "+CBG",
-			"area_steps": 0,
-			"betza": "bR2sR3fRfB5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Crossbow General",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+CCH",
-			"area_steps": 0,
-			"betza": "WfBvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cannon Chariot",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+CDR",
-			"area_steps": 0,
-			"betza": "vRbB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Coiled Dragon",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+CEL",
-			"area_steps": 0,
-			"betza": "FvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Copper Elephant",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+CNG",
-			"area_steps": 0,
-			"betza": "bR2sR3fQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cannon General",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5500
-		},
-		{
-			"abbrev": "+CVL",
-			"area_steps": 0,
-			"betza": "RfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Cavalier",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5500
-		},
-		{
-			"abbrev": "+DDR",
-			"area_steps": 0,
-			"betza": "lR2vrRfrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Divine Dragon",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+DSP",
-			"area_steps": 0,
-			"betza": "WfrFflBbB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Divine Sparrow",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 4500
-		},
-		{
-			"abbrev": "+DTI",
-			"area_steps": 0,
-			"betza": "bR2fsRflB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Divine Tiger",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+DTU",
-			"area_steps": 0,
-			"betza": "KfrBbB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Divine Turtle",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 4500
-		},
-		{
-			"abbrev": "+EKI",
-			"area_steps": 0,
-			"betza": "R2B",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Elephant King",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+FB",
-			"area_steps": 0,
-			"betza": "WfsRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Boar",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+FBR",
-			"area_steps": 0,
-			"betza": "WfQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Bear",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+FBI",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Bird",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+FCK",
-			"area_steps": 0,
-			"betza": "fFsWfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Chicken",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+FCR",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": true,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Crocodile",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+FDG",
-			"area_steps": 0,
-			"betza": "FsR2vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Dog",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+FDR",
-			"area_steps": 0,
-			"betza": "BbsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Dragon",
-			"promotes_to": null,
-			"slide_directions": 7,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+FFI",
-			"area_steps": 2,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": true,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 16,
-			"name": "Furious Fiend",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 1e4
-		},
-		{
-			"abbrev": "+FFR",
-			"area_steps": 0,
-			"betza": "sQvR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Fire",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+FHK",
-			"area_steps": 0,
-			"betza": "BfW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Hawk",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+FHO",
-			"area_steps": 0,
-			"betza": "fBfsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Horse",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4500
-		},
-		{
-			"abbrev": "+FLE",
-			"area_steps": 0,
-			"betza": "fBsbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Leopard",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4500
-		},
-		{
-			"abbrev": "+FOI",
-			"area_steps": 0,
-			"betza": "vQW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fire Ox",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+FOW",
-			"area_steps": 0,
-			"betza": "B3fsR2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fowl",
-			"promotes_to": null,
-			"slide_directions": 7,
-			"value": 3500
-		},
-		{
-			"abbrev": "+FOX",
-			"area_steps": 0,
-			"betza": "fBfsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Ox",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4500
-		},
-		{
-			"abbrev": "+FPI",
-			"area_steps": 0,
-			"betza": "fBfsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Pig",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4500
-		},
-		{
-			"abbrev": "+FSE",
-			"area_steps": 0,
-			"betza": "vRbB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Serpent",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+FSG",
-			"area_steps": 0,
-			"betza": "KvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Flying Stag",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "+FST",
-			"area_steps": 0,
-			"betza": "Q",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Stag",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 1e4
-		},
-		{
-			"abbrev": "+FTI",
-			"area_steps": 0,
-			"betza": "fRbR2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Tiger",
-			"promotes_to": null,
-			"slide_directions": 2,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+FWI",
-			"area_steps": 0,
-			"betza": "fFbR2fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Fierce Wind",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+FWO",
-			"area_steps": 0,
-			"betza": "fBfsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Free Wolf",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4500
-		},
-		{
-			"abbrev": "+GBR",
-			"area_steps": 0,
-			"betza": "WfQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Bear",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+GDE",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Great Dream-eater",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+GEA",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 2,
-			"name": "Great Eagle",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 9e3
-		},
-		{
-			"abbrev": "+GEL",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Elephant",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 9e3
-		},
-		{
-			"abbrev": "+GFO",
-			"area_steps": 0,
-			"betza": "vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Foal",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4500
-		},
-		{
-			"abbrev": "+GHK",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 1,
-			"name": "Great Hawk",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+GSH",
-			"area_steps": 0,
-			"betza": "RbB2fB5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Shark",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+GSW",
-			"area_steps": 0,
-			"betza": "R",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Gliding Swallow",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+GTI",
-			"area_steps": 0,
-			"betza": "WbsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Tiger",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+GLE",
-			"area_steps": 0,
-			"betza": "bWsR2fRfB3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Leopard",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 4500
-		},
-		{
-			"abbrev": "+GWH",
-			"area_steps": 0,
-			"betza": "BbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Great Whale",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 5500
-		},
-		{
-			"abbrev": "+GWI",
-			"area_steps": 0,
-			"betza": "FsW3vWW",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Goose Wing",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "+HHO",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Heavenly Horse",
-			"promotes_to": null,
-			"slide_directions": 1,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+HRI",
-			"area_steps": 0,
-			"betza": "WsQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Huai River",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+HT",
-			"area_steps": 0,
-			"betza": "Q4",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Heavenly Tetrarch",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+HTK",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 8,
-			"name": "Heavenly Tetrarch King",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+KTE",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 8,
-			"name": "King of Teachings",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+LAR",
-			"area_steps": 0,
-			"betza": "KlQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left Army",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+LBG",
-			"area_steps": 0,
-			"betza": "fBvRsR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Longbow General",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+LDG",
-			"area_steps": 0,
-			"betza": "bWfRbrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left Dog",
-			"promotes_to": null,
-			"slide_directions": 3,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+LIC",
-			"area_steps": 0,
-			"betza": "lWbBfrB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Left Iron Chariot",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4500
-		},
-		{
-			"abbrev": "+LKI",
-			"area_steps": 0,
-			"betza": "Q5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Leopard King",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+MBI",
-			"area_steps": 0,
-			"betza": "vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Mocking Bird",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+MCR",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 8,
-			"name": "Mountain Crane",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 9e3
-		},
-		{
-			"abbrev": "+MTA",
-			"area_steps": 0,
-			"betza": "BfsR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Mount Tai",
-			"promotes_to": null,
-			"slide_directions": 7,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+MUG",
-			"area_steps": 0,
-			"betza": "vRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Multi General",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+MWI",
-			"area_steps": 0,
-			"betza": "BbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Mountain Witch",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+POX",
-			"area_steps": 0,
-			"betza": "FvR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Plodding Ox",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+PPR",
-			"area_steps": 0,
-			"betza": "bB2fB3sR5vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Playful Parrot",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+PWO",
-			"area_steps": 0,
-			"betza": "K",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Poisonous Wolf",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 2e3
-		},
-		{
-			"abbrev": "+RAR",
-			"area_steps": 0,
-			"betza": "KrQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right Army",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+RBI",
-			"area_steps": 0,
-			"betza": "sR2bB2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Reed Bird",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 4500
-		},
-		{
-			"abbrev": "+RBO",
-			"area_steps": 0,
-			"betza": "KsR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Boar",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 3500
-		},
-		{
-			"abbrev": "+RDG",
-			"area_steps": 0,
-			"betza": "bWfRblB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right Dog",
-			"promotes_to": null,
-			"slide_directions": 3,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+RDM",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Rain Demon",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 7e3
-		},
-		{
-			"abbrev": "+RDR",
-			"area_steps": 0,
-			"betza": "fsQbR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Dragon",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+RHK",
-			"area_steps": 0,
-			"betza": "fFsWfR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Raiding Hawk",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+RIC",
-			"area_steps": 0,
-			"betza": "rWbBflB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Right Iron Chariot",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4500
-		},
-		{
-			"abbrev": "+RLE",
-			"area_steps": 0,
-			"betza": "bR2sR3fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Leopard",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4500
-		},
-		{
-			"abbrev": "+ROX",
-			"area_steps": 0,
-			"betza": "bR2fsRfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Ox",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5e3
-		},
-		{
-			"abbrev": "+RTI",
-			"area_steps": 0,
-			"betza": "vRsR2",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Running Tile",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+RUB",
-			"area_steps": 0,
-			"betza": "fsK",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Rushing Boar",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 2500
-		},
-		{
-			"abbrev": "+SBR",
-			"area_steps": 0,
-			"betza": "bR2fsQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Strong Bear",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5500
-		},
-		{
-			"abbrev": "+SCH",
-			"area_steps": 0,
-			"betza": "RfB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Strong Chariot",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+SEA",
-			"area_steps": 0,
-			"betza": "Q",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Strong Eagle",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 1e4
-		},
-		{
-			"abbrev": "+SPE",
-			"area_steps": 0,
-			"betza": "BsR5",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Stone Peng",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 6e3
-		},
-		{
-			"abbrev": "+SPG",
-			"area_steps": 0,
-			"betza": "bR2sR3fR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Spear General",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 4500
-		},
-		{
-			"abbrev": "+SPT",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Spirit Turtle",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 8e3
-		},
-		{
-			"abbrev": "+SWG",
-			"area_steps": 0,
-			"betza": "bWfQ3",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Sword General",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 3500
-		},
-		{
-			"abbrev": "+THR",
-			"area_steps": 0,
-			"betza": "bsR4fQ",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Thunder Runner",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 5500
-		},
-		{
-			"abbrev": "+TRT",
-			"area_steps": 0,
-			"betza": null,
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 4,
-			"name": "Treasure Turtle",
-			"promotes_to": null,
-			"slide_directions": 8,
-			"value": 7e3
-		},
-		{
-			"abbrev": "+TSO",
-			"area_steps": 0,
-			"betza": "bWfR2fB",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Tiger Soldier",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 3500
-		},
-		{
-			"abbrev": "+WHR",
-			"area_steps": 0,
-			"betza": "sR2fB2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Walking Heron",
-			"promotes_to": null,
-			"slide_directions": 6,
-			"value": 4e3
-		},
-		{
-			"abbrev": "+WST",
-			"area_steps": 0,
-			"betza": "fBsbR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wizard Stork",
-			"promotes_to": null,
-			"slide_directions": 5,
-			"value": 4500
-		},
-		{
-			"abbrev": "+WST2",
-			"area_steps": 0,
-			"betza": "fB2vR",
-			"has_hook": false,
-			"has_igui": false,
-			"has_range_capture": false,
-			"is_royal": false,
-			"jump_destinations": 0,
-			"name": "Wind Snapping Turtle",
-			"promotes_to": null,
-			"slide_directions": 4,
-			"value": 3500
-		}
-	]
-};
-// src/ui/pieces.ts
-/**
-* Piece database browser: renders the full piece index from the generated
-* pieces database (`web/src/data/pieces.json`, the same source behind the
-* WASM engine and the REST `/api/pieces` endpoint) into the sidebar panel.
-*
-* Ported from the GitHub Pages play page piece index
-* (https://taikyoku-shogi.github.io/play): a browsable lexicon of all 301
-* piece types, searchable by English name or kanji glyph, with a per-piece
-* detail view that carries the movement metadata.
-*/
-var PIECES = pieces_default;
-/** Kanji glyph for a piece code; promoted codes strip the leading `+` first. */
-function glyphFor(abbrev) {
-	return pieceKanji(abbrev.startsWith("+") ? abbrev.slice(1) : abbrev) || abbrev;
-}
-/** Human-readable label: `King (王将)`, `Angry Boar (嗔猪)`. */
-function pieceLabel(piece) {
-	const glyph = glyphFor(piece.abbrev);
-	return glyph === piece.abbrev ? piece.name : `${piece.name} (${glyph})`;
-}
-/** Lowercase haystack over the English name, kanji glyph and code. */
-function haystack(piece) {
-	return `${piece.name} ${glyphFor(piece.abbrev)} ${piece.abbrev}`.toLowerCase();
-}
-/** Case-insensitive substring match over name, kanji and abbreviation. */
-function filterPieces(query) {
-	const needle = query.trim().toLowerCase();
-	const out = [];
-	for (const piece of PIECES.pieces) if (!needle || haystack(piece).includes(needle)) out.push(piece);
-	return out;
-}
-/** Look up a single piece by engine abbreviation (including promoted codes). */
-function pieceByAbbrev(abbrev) {
-	return PIECES.pieces.find((piece) => piece.abbrev === abbrev);
-}
-/** Rebuild the searchable piece list (empty query = full index). */
-function renderPieceIndex(container, query, onPick) {
-	const pieces = filterPieces(query);
-	container.replaceChildren();
-	const status = document.createElement("p");
-	status.className = "hint";
-	status.textContent = pieces.length ? `${pieces.length} ${pieces.length === 1 ? "piece" : "pieces"} found.` : "No pieces found.";
-	container.appendChild(status);
-	const list = document.createElement("div");
-	list.className = "piece-rows";
-	for (const piece of pieces) {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "piece-row";
-		button.dataset["piece"] = piece.abbrev;
-		button.textContent = pieceLabel(piece);
-		button.addEventListener("click", () => onPick(piece));
-		list.appendChild(button);
-	}
-	container.appendChild(list);
-}
-/** Render the selected piece's detail view, with a Back control to the list. */
-function renderPieceDetail(container, piece, onBack) {
-	container.replaceChildren();
-	const back = document.createElement("button");
-	back.type = "button";
-	back.className = "pieces-back";
-	back.textContent = "← Back";
-	back.addEventListener("click", onBack);
-	const title = document.createElement("h3");
-	title.className = "piece-detail-title";
-	title.textContent = `${glyphFor(piece.abbrev)} (${piece.name})`;
-	const addRow = (label, value) => {
-		const row = document.createElement("div");
-		row.className = "info-row";
-		const labelEl = document.createElement("span");
-		labelEl.className = "label";
-		labelEl.textContent = label;
-		const valueEl = document.createElement("span");
-		valueEl.className = "value";
-		valueEl.textContent = value;
-		row.appendChild(labelEl);
-		row.appendChild(valueEl);
-		return row;
-	};
-	const meta = document.createElement("div");
-	meta.appendChild(addRow("Abbrev", `[${piece.abbrev}]`));
-	meta.appendChild(addRow("Value", `value ${piece.value}`));
-	meta.appendChild(addRow("Promotion", piece.promotes_to ? `promotes to ${piece.promotes_to}` : "no promotion"));
-	const tags = [];
-	if (piece.slide_directions > 0) tags.push(`${piece.slide_directions} slides`);
-	if (piece.jump_destinations > 0) tags.push(`${piece.jump_destinations} jumps`);
-	if (piece.area_steps > 0) tags.push(`area ×${piece.area_steps}`);
-	if (piece.has_hook) tags.push("hook");
-	if (piece.has_range_capture) tags.push("range capture");
-	if (piece.has_igui) tags.push("igui");
-	const tagRow = document.createElement("div");
-	tagRow.className = "piece-tags";
-	tagRow.textContent = tags.join(" · ");
-	container.appendChild(back);
-	container.appendChild(title);
-	container.appendChild(meta);
-	container.appendChild(tagRow);
 }
 // src/ui/telemetry.ts
 /** Human-readable one-line summary of the most recent search. */
@@ -13024,7 +17037,7 @@ var colorInputId = (key) => `color-${key.replace(/[A-Z]/g, (m) => `-${m.toLowerC
 function asColorInput(value) {
 	if (/^#[0-9a-f]{6}$/i.test(value)) return value;
 	const short = /^#([0-9a-f]{3})$/i.exec(value);
-	if (short) return `#${[...short[1]].map((c) => c + c).join("")}`;
+	if (short?.[1]) return `#${[...short[1]].map((c) => c + c).join("")}`;
 	return "#000000";
 }
 /** Clone the active theme into a custom one before applying an edit. */
@@ -13384,7 +17397,7 @@ function drawSearchChart() {
 	const series = telemetrySeries(history);
 	ctx.lineWidth = 1.5;
 	series.forEach((values, s) => {
-		ctx.strokeStyle = colors[s];
+		ctx.strokeStyle = colors[s] ?? "#38bdf8";
 		ctx.beginPath();
 		values.forEach((v, i) => {
 			const x = i / Math.max(1, values.length - 1) * (w - 4) + 2;
@@ -13410,7 +17423,7 @@ function renderLogs() {
 		info: 1,
 		debug: 0
 	};
-	const shown = lastLogs.entries.filter((e) => rank[e["level"]] >= rank[logFilter]);
+	const shown = lastLogs.entries.filter((e) => rank[e.level] >= rank[logFilter]);
 	el.textContent = shown.length ? shown.map((e) => `${new Date(e.ts_ms).toLocaleTimeString()} ${e.level.toUpperCase().padEnd(5)} [${e.request_id}] ${e.target}: ${e.message}`).join("\n") : `No ${logFilter}+ entries (${lastLogs.total} buffered)`;
 }
 state.subscribe(() => {
@@ -13470,7 +17483,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-ODDZ6flw.js");
+			const { wasmLoadNetwork } = await import("./wasm-DVcUQkE9.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -13525,7 +17538,9 @@ document.getElementById("dev-toggle-auto")?.addEventListener("click", (event) =>
 document.querySelectorAll(".dev-filter button").forEach((btn) => {
 	btn.addEventListener("click", () => {
 		logFilter = btn.dataset["level"];
-		document.querySelectorAll(".dev-filter button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+		document.querySelectorAll(".dev-filter button").forEach((b) => {
+			b.setAttribute("aria-pressed", "false");
+		});
 		btn.setAttribute("aria-pressed", "true");
 		renderLogs();
 	});
@@ -13595,7 +17610,7 @@ async function bootstrap() {
 	let useWasm = requested === "wasm";
 	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-C9zlCG0E.js");
+			const { createTauriBackend } = await import("./tauri-lHQBIICg.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -13619,7 +17634,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-ODDZ6flw.js");
+			const { createWasmBackend } = await import("./wasm-DVcUQkE9.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());

@@ -1,4 +1,4 @@
-import { n as ApiError, t as pieces_default } from "./index-i-RBryah.js";
+import { n as ApiError, t as pieces_default } from "./index-C3Cm0aOB.js";
 // src/api/wasm.ts
 /**
 * In-browser backend for the web UI.

@@ -223,7 +223,7 @@ jobs:
         run: npm ci
 
       - name: Biome check
-        run: npx --no-install biome ci package.json package-lock.json biome.json web/package.json web/package-lock.json
+        run: npx --no-install biome ci .
 
   android-legacy:
     name: Android 4.4–6 JNI (ARM32 + ARM64)

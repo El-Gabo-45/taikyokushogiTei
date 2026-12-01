@@ -192,7 +192,7 @@ ci-local:
 
 .PHONY: biome-check
 biome-check:
-	npx --no-install biome ci package.json package-lock.json biome.json web/package.json web/package-lock.json
+	npx --no-install biome ci .
 
 # ── deploy/ automation ─────────────────────────────────────────
 # The deploy/ directory holds the operational helpers. These targets make

@@ -8,11 +8,21 @@
 	"files": {
 		"ignoreUnknown": false,
 		"includes": [
+			"**/*.js",
+			"**/*.jsx",
+			"**/*.ts",
+			"**/*.tsx",
 			"package.json",
 			"package-lock.json",
 			"web/package.json",
 			"web/package-lock.json",
-			"biome.json"
+			"biome.json",
+			"!web/dist",
+			"!!web/dist",
+			"!node_modules",
+			"!!node_modules",
+			"!target",
+			"!!target"
 		]
 	},
 	"formatter": {
@@ -22,7 +32,10 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"preset": "recommended"
+			"preset": "recommended",
+			"complexity": {
+				"useLiteralKeys": "off"
+			}
 		}
 	},
 	"javascript": {

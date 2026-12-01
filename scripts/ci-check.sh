@@ -138,7 +138,7 @@ fi
 # 9) Biome is the repository-wide JavaScript/JSON formatter and linter.
 if [ -x node_modules/.bin/biome ]; then
     step "javascript/json: Biome"
-    npx --no-install biome ci package.json package-lock.json biome.json web/package.json web/package-lock.json
+    npx --no-install biome ci .
 else
     step "biome SKIPPED (run npm ci in the repository root)"
 fi
