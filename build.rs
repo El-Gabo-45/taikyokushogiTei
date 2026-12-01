@@ -9,10 +9,17 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    let package_version = env!("CARGO_PKG_VERSION");
     let version = git(&["describe", "--tags", "--always"])
-        .map(|s| s.strip_prefix('v').unwrap_or(&s).to_string())
-        .filter(|s| s.contains('.'))
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        .and_then(|description| {
+            let description = description.strip_prefix('v').unwrap_or(&description);
+            let matches_package = description == package_version
+                || description
+                    .strip_prefix(package_version)
+                    .is_some_and(|suffix| suffix.starts_with('-'));
+            matches_package.then(|| description.to_string())
+        })
+        .unwrap_or_else(|| package_version.to_string());
 
     println!("cargo:rustc-env=TAIKYOKU_VERSION={version}");
 

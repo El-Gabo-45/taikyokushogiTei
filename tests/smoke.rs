@@ -276,9 +276,8 @@ fn king_piece_info_has_royal_flag_and_betza() {
 
 #[test]
 fn version_constant_matches_package() {
-    // build.rs derives VERSION from `git describe`, which appends
-    // `-N-gHASH` when HEAD is past the version tag. The package version is
-    // always the prefix; the suffix is intentional development metadata.
+    // build.rs keeps `git describe` metadata only when its base tag matches
+    // the package version; otherwise VERSION is exactly CARGO_PKG_VERSION.
     assert!(
         taikyokushogi::VERSION.starts_with(env!("CARGO_PKG_VERSION")),
         "VERSION {} must start with CARGO_PKG_VERSION {}",

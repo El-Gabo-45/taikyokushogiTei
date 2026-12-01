@@ -175,8 +175,8 @@ async fn health_reports_engine_identity() {
     assert_eq!(body["name"], "taikyokushogi");
     assert_eq!(body["board_size"], 36);
     assert!(body["piece_types"].as_u64().unwrap() >= 301);
-    // build.rs appends `-N-gHASH` to VERSION when HEAD is past the tag, so
-    // the package version is the prefix rather than the whole string.
+    // build.rs may append `-N-gHASH` when the matching package tag is behind
+    // HEAD, so the package version is the prefix rather than the whole string.
     assert!(
         body["version"]
             .as_str()
