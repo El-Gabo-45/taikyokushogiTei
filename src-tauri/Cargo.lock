@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "taikyokushogi"
-version = "5.0.4"
+version = "5.1.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "taikyokushogi-tauri"
-version = "5.0.4"
+version = "5.1.0"
 dependencies = [
  "axum",
  "http-body-util",
