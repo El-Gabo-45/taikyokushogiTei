@@ -5,7 +5,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-
 # Minimal USI engine stub: answers usi/isready and replies bestmove+info to `go`.
 USI_STUB = r'''#!/usr/bin/env python3
 import sys
