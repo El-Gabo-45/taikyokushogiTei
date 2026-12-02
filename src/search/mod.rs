@@ -967,8 +967,13 @@ pub fn report_hash_occupancy(searcher: &Searcher) -> u16 {
     searcher.hashfull()
 }
 /// Report root candidates from the last search.
-pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<crate::ScoredMove> {
-    searcher.root_candidates(n)
+pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<String> {
+    searcher.root_candidates(n).into_iter().map(|m| {
+        let rank = m.from_sq / 36 + 1;
+        let file = format!("a-zA-J".chars().nth(m.from_sq % 36).unwrap_or('?'))
+        .to_string();
+        format!("{}{}", file, rank)
+    }).collect()
 }
 /// Check basic search state consistency (lightweight).
 pub fn check_search_state(searcher: &Searcher) -> bool {
@@ -978,5 +983,5 @@ pub fn check_search_state(searcher: &Searcher) -> bool {
 }
 /// Print one-line search state to stdout.
 pub fn print_search_state(searcher: &Searcher) {
-    let _ = writeln!(std::io::stdout(), "Search state ok");
+    let _ = eprintln!( "Search state ok");
 }
