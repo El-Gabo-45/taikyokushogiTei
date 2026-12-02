@@ -124,6 +124,39 @@ impl Ctx<'_> {
         })
     }
 
+    /// At a depth-1 leaf, give the side to move one extra "virtual ply" for an
+    /// immediate royal capture.
+    ///
+    /// Taikyoku has no check, so the only way to lose is to let the opponent
+    /// capture the last royal. A 1-ply search would otherwise never see that
+    /// reply and happily hang a royal. This runs only on the root-child leaf
+    /// (search ply 0), which is exactly the opponent's reply at depth 1; deeper
+    /// leaves keep the full qsearch path and are not charged this movegen.
+    fn royal_capture_leaf(&mut self) -> Option<i32> {
+        if self.ply != 0 {
+            return None;
+        }
+        let mut caps = Vec::new();
+        crate::attack::generate_captures_bb_into(&mut caps, self.board);
+        let mut best: Option<i32> = None;
+        for m in &caps {
+            if m.captured_piece == 0 || !crate::pieces::is_royal(m.captured_piece) {
+                continue;
+            }
+            self.board.apply_move(m);
+            // After the capture the opponent is to move, so `terminal_score`
+            // is from their perspective: negate it back to ours.
+            let score = self
+                .terminal_score(self.ply + 1)
+                .map_or_else(|| -evaluate(self.board), |s| -s);
+            self.board.undo_move();
+            if best.is_none_or(|b| score > b) {
+                best = Some(score);
+            }
+        }
+        best
+    }
+
     /// Shallow-eval pruning that needs no move generation, in the original
     /// evaluation order: razoring → RFP (both directions) → futility.
     /// Returns Some(score) if the node can be pruned outright.
@@ -318,6 +351,9 @@ impl Ctx<'_> {
             let total = self.board.piece_list_len[0] + self.board.piece_list_len[1];
             if self.cfg.quiescence && total < params::QS_LEAF_PIECE_LIMIT {
                 return qsearch::run(self, alpha, beta);
+            }
+            if let Some(score) = self.royal_capture_leaf() {
+                return score;
             }
             return evaluate(self.board);
         }
