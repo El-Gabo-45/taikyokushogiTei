@@ -277,7 +277,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          unsigned_dir="$PWD/android-legacy/app/build/outputs/apk/debug"
+          unsigned_dir="$PWD/android-legacy/app/build/outputs/apk"
           for variant in android44Arm32 android50Arm32 android50Arm64 android60Arm32 android60Arm64; do
             apk="$(find "$unsigned_dir" -type f -path "*/$variant/debug/*.apk" -print -quit)"
             test -n "$apk"
