@@ -51,18 +51,32 @@ public final class MainActivity extends Activity {
 
         executor.execute(new Runnable() {
             @Override public void run() {
-                final boolean ready = NativeBridge.initialize();
+                boolean ready = false;
+                String failure = null;
+                try {
+                    ready = NativeBridge.initialize();
+                } catch (Throwable error) {
+                    // A missing/incompatible .so must not kill the app: report it
+                    // in the UI and keep the rest of the interface usable.
+                    failure = error.getClass().getSimpleName() +
+                        (error.getMessage() == null ? "" : ": " + error.getMessage());
+                }
+                final boolean initialized = ready;
+                final String loadError = failure;
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
-                        if (ready) {
+                        if (initialized) {
                             engineStatus.setText(
-                                "Motor Rust activo - Android " +
+                                "Rust active motor - Android " +
                                 Build.VERSION.RELEASE +
                                 " - " + Build.CPU_ABI
                             );
                             runRequest("GET", "/api/engine-info", "");
                         } else {
-                            engineStatus.setText("Motor Rust: error al inicializar");
+                            engineStatus.setText(
+                                "Rust: error initializing" +
+                                (loadError == null ? "" : " (" + loadError + ")")
+                            );
                         }
                     }
                 });
@@ -71,20 +85,26 @@ public final class MainActivity extends Activity {
     }
 
     private void runRequest(final String method, final String path, final String body) {
-        output.setText("Consultando " + method + " " + path + "...");
+        output.setText("Querying " + method + " " + path + "...");
         executor.execute(new Runnable() {
             @Override public void run() {
-                final String result = NativeBridge.request(method, path, body);
+                String result;
+                try {
+                    result = NativeBridge.request(method, path, body);
+                } catch (Throwable error) {
+                    result = "Could not execute " + method + " " + path + ": " + error;
+                }
+                final String response = result;
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
                         try {
-                            JSONObject json = new JSONObject(result);
+                            JSONObject json = new JSONObject(response);
                             JSONObject pretty = json.optJSONObject("body");
                             output.setText(pretty == null
                                 ? json.toString(2)
                                 : pretty.toString(2));
                         } catch (Exception error) {
-                            output.setText(result);
+                            output.setText(response);
                         }
                     }
                 });

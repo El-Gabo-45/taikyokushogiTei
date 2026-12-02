@@ -21,7 +21,7 @@
         android:id="@+id/engineStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Motor Rust: iniciando..."
+        android:text="Rust active motor - Android "
         android:textSize="15sp"
         android:textColor="#263238"
         android:paddingBottom="12dp" />
@@ -30,25 +30,27 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal">
+
         <Button
             android:id="@+id/newGame"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Nueva partida" />
+            android:text="@string/newGame" />
+
         <Button
             android:id="@+id/undo"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Deshacer" />
+            android:text="@string/undo" />
     </LinearLayout>
 
     <Button
         android:id="@+id/aiMove"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Movimiento IA"
+        android:text="@string/aiMove"
         android:layout_marginTop="8dp" />
 
     <ScrollView
@@ -58,11 +60,12 @@
         android:layout_marginTop="12dp"
         android:background="#FFFFFF"
         android:padding="12dp">
+
         <TextView
             android:id="@+id/output"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Interfaz Android nativa"
+            android:text="Native interface"
             android:fontFamily="monospace"
             android:textSize="13sp"
             android:textColor="#263238" />
