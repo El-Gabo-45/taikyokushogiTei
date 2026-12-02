@@ -2083,6 +2083,7 @@ fn main() {
 // ── Command-line arguments (scripting / non-interactive use) ────
 /// Parsed argv. Kept out of `main` so the flag grammar is unit-testable.
 #[derive(Debug, Default, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
 struct CliArgs {
     depth: Option<u32>,
     movetime: Option<u64>,

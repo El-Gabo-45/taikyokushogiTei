@@ -255,7 +255,7 @@ impl Searcher {
     /// enable/disable individual techniques for testing and A/B experiments:
     ///
     /// ```
-    /// use Searcher;
+    /// use taikyokushogi::search::Searcher;
     /// use taikyokushogi::search::params::SearchConfig;
     /// let cfg = SearchConfig::minimal();
     /// let s = Searcher::with_config(cfg);
@@ -608,6 +608,37 @@ pub use self::params::DEFAULT_THREADS;
 /// Hard cap on Lazy SMP worker threads; `search_threads` clamps to it.
 pub use self::params::MAX_THREADS;
 
+// Debug utilities using only public Searcher APIs
+/// Report current hash table occupancy (u16 percentage).
+#[must_use]
+pub fn report_hash_occupancy(searcher: &Searcher) -> u16 {
+    searcher.hashfull()
+}
+/// Report root candidates from the last search.
+#[must_use]
+pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<String> {
+    searcher
+        .root_candidates(n)
+        .into_iter()
+        .map(|m| {
+            let from = m.0.from_sq as usize;
+            let to = m.0.to_sq as usize;
+            format!("({},{})->({},{})", from / 36, from % 36, to / 36, to % 36)
+        })
+        .collect()
+}
+/// Check basic search state consistency (lightweight).
+#[must_use]
+pub fn check_search_state(searcher: &Searcher) -> bool {
+    let _ = searcher.hashfull();
+    let _ = searcher.root_candidates(1);
+    true
+}
+/// Print one-line search state to stdout.
+pub fn print_search_state(_searcher: &Searcher) {
+    eprintln!("Search state ok");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -958,29 +989,4 @@ mod tests {
         assert!(r.best_move.is_none());
         assert_eq!(r.score, crate::eval::evaluate(&board.inner));
     }
-}
-
-
-// Debug utilities using only public Searcher APIs
-/// Report current hash table occupancy (u16 percentage).
-pub fn report_hash_occupancy(searcher: &Searcher) -> u16 {
-    searcher.hashfull()
-}
-/// Report root candidates from the last search.
-pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<String> {
-    let files = ['a','b','c','d','e','f','g','h','i','j'];
-    searcher.root_candidates(n).into_iter().map(|m| {
-        let rank = m.0.from_sq / 36 + 1;
-        let file = files[m.0.from_sq % 36].to_string();
-        format!("{}{}", file, rank)
-    }).collect()
-}/// Check basic search state consistency (lightweight).
-pub fn check_search_state(searcher: &Searcher) -> bool {
-    let _ = searcher.hashfull();
-    let _ = searcher.root_candidates(1);
-    true
-}
-/// Print one-line search state to stdout.
-pub fn print_search_state(searcher: &Searcher) {
-    let _ = eprintln!( "Search state ok");
 }

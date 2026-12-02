@@ -159,4 +159,41 @@ mod tests {
         cfg.counter_moves = true;
         assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 2000);
     }
+
+    #[test]
+    fn royal_captures_outrank_material_sweeps_and_tt_outranks_royals() {
+        let values = piece_vals();
+        let heur = Heuristics::new();
+        let cfg = SearchConfig::minimal();
+
+        // A range capture that sweeps a lot of material: `caps_value * 100`
+        // dominates the old 2M TT/3M root bands on a 36x36 board.
+        let mut sweep = Move::simple(0, 1);
+        sweep.range_cap = true;
+        sweep.caps_value = 3_000_000;
+        sweep.captured_piece = 1;
+        let sweep_score = score_move(cfg, &heur, &sweep, 0, 0, 0, 5, values);
+
+        // A royal capture (CP = piece type 29, value 50000).
+        let mut royal = Move::simple(2, 3);
+        royal.captured_piece = 29;
+        let royal_score = score_move(cfg, &heur, &royal, 0, 0, 0, 5, values);
+
+        assert!(
+            royal_score > sweep_score,
+            "royal capture ({royal_score}) must outrank a material sweep ({sweep_score})"
+        );
+        assert!(
+            params::ROOT_HINT_SCORE > royal_score,
+            "root hint must stay above royal captures"
+        );
+        assert!(
+            params::TT_MOVE_SCORE > params::ROOT_HINT_SCORE,
+            "TT move must stay the highest band"
+        );
+
+        // The hash move is always first, even over a royal capture.
+        let tt_score = score_move(cfg, &heur, &royal, m_pack(&royal), 0, 0, 5, values);
+        assert!(tt_score > royal_score);
+    }
 }
