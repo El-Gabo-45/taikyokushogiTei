@@ -2096,6 +2096,9 @@ struct CliArgs {
     /// Print version and exit
     version: bool,
     go: bool,
+    profile: bool,
+    profile_depth: u32,
+    profile_threads: usize,
     perft: Option<u32>,
     help: bool,
     /// Technique toggles — `--no-<technique>` disables that technique.

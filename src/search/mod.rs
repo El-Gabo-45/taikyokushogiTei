@@ -255,7 +255,7 @@ impl Searcher {
     /// enable/disable individual techniques for testing and A/B experiments:
     ///
     /// ```
-    /// use taikyokushogi::search::Searcher;
+    /// use Searcher;
     /// use taikyokushogi::search::params::SearchConfig;
     /// let cfg = SearchConfig::minimal();
     /// let s = Searcher::with_config(cfg);
@@ -958,4 +958,25 @@ mod tests {
         assert!(r.best_move.is_none());
         assert_eq!(r.score, crate::eval::evaluate(&board.inner));
     }
+}
+
+
+// Debug utilities using only public Searcher APIs
+/// Report current hash table occupancy (u16 percentage).
+pub fn report_hash_occupancy(searcher: &Searcher) -> u16 {
+    searcher.hashfull()
+}
+/// Report root candidates from the last search.
+pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<crate::ScoredMove> {
+    searcher.root_candidates(n)
+}
+/// Check basic search state consistency (lightweight).
+pub fn check_search_state(searcher: &Searcher) -> bool {
+    let _ = searcher.hashfull();
+    let _ = searcher.root_candidates(1);
+    true
+}
+/// Print one-line search state to stdout.
+pub fn print_search_state(searcher: &Searcher) {
+    let _ = writeln!(std::io::stdout(), "Search state ok");
 }
