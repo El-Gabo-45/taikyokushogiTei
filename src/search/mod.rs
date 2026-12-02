@@ -970,8 +970,8 @@ pub fn report_hash_occupancy(searcher: &Searcher) -> u16 {
 pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<String> {
     let files = ['a','b','c','d','e','f','g','h','i','j'];
     searcher.root_candidates(n).into_iter().map(|m| {
-        let rank = m.from_sq / 36 + 1;
-        let file = files[m.from_sq % 36].to_string();
+        let rank = m.0.from_sq / 36 + 1;
+        let file = files[m.0.from_sq % 36].to_string();
         format!("{}{}", file, rank)
     }).collect()
 }/// Check basic search state consistency (lightweight).
