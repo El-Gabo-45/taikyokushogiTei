@@ -1,5 +1,4 @@
 // Temporary diagnostic: low-depth royal blunders.
-use taikyokushogi::search::Searcher;
 use taikyokushogi::{Board, Color, Move};
 
 fn royals(b: &Board, c: Color) -> usize {
@@ -21,14 +20,13 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(40);
     let mut board = Board::initial();
-    let mut searcher = Searcher::new();
     for ply in 1..=stop_ply {
         if let Some(r) = board.game_result() {
             println!("game over ply {ply}: {r:?}");
             break;
         }
         let stm = board.side_to_move();
-        let r = searcher.search(&mut board, depth, 0);
+        let r = board.search(depth, 0);
         let Some(mv) = r.best_move else {
             println!("no move ply {ply}");
             break;
@@ -42,13 +40,10 @@ fn main() {
             royals(&board, Color::Black),
             royals(&board, Color::White)
         );
-        // If this is a royal-capture threat situation, enumerate the opponent's
-        // immediate royal captures after our move.
         if ply >= 8 {
-            let cands = searcher.root_candidates(6);
+            let cands = taikyokushogi::root_candidates(6);
             for (m, s) in &cands {
                 print!("   cand {}->{} score={}", m.from(), m.to(), s);
-                // Does this candidate walk into an immediate royal capture?
                 let mut b2 = board.clone();
                 b2.apply(m);
                 let threats: Vec<String> = b2
@@ -58,9 +53,30 @@ fn main() {
                     .map(|x| format!("{}->{}", x.from(), x.to()))
                     .collect();
                 if !threats.is_empty() {
-                    print!("  !! royal capture available: {:?}", threats);
+                    print!("  !! royal capture available: {threats:?}");
                 }
                 println!();
+            }
+            // After our chosen move, what does the opponent's search at the
+            // remaining depth see?
+            let mut b2 = board.clone();
+            b2.apply(&mv);
+            let reply = b2.search(depth.saturating_sub(1), 0);
+            println!(
+                "   -> opponent reply at d{}: score={} best={:?} static_eval={}",
+                depth.saturating_sub(1),
+                reply.score,
+                reply.best_move.map(|m| (m.from(), m.to())),
+                b2.evaluate()
+            );
+            if let Some(rm) = reply.best_move {
+                let mut b3 = b2.clone();
+                b3.apply(&rm);
+                println!(
+                    "      after reply: terminal={:?} static_eval={}",
+                    b3.game_result(),
+                    b3.evaluate()
+                );
             }
         }
         board.apply(&mv);
