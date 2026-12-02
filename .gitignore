@@ -50,3 +50,5 @@ android-legacy/app/src/main/jniLibs/
 android-legacy/.gradle/
 android-legacy/build/
 android-legacy/app/build/
+
+node_modules/
