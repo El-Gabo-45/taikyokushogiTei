@@ -968,14 +968,13 @@ pub fn report_hash_occupancy(searcher: &Searcher) -> u16 {
 }
 /// Report root candidates from the last search.
 pub fn report_root_candidates(searcher: &Searcher, n: usize) -> Vec<String> {
+    let files = ['a','b','c','d','e','f','g','h','i','j'];
     searcher.root_candidates(n).into_iter().map(|m| {
         let rank = m.from_sq / 36 + 1;
-        let file = format!("a-zA-J".chars().nth(m.from_sq % 36).unwrap_or('?'))
-        .to_string();
+        let file = files[m.from_sq % 36].to_string();
         format!("{}{}", file, rank)
     }).collect()
-}
-/// Check basic search state consistency (lightweight).
+}/// Check basic search state consistency (lightweight).
 pub fn check_search_state(searcher: &Searcher) -> bool {
     let _ = searcher.hashfull();
     let _ = searcher.root_candidates(1);
