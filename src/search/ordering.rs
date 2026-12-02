@@ -84,6 +84,11 @@ pub(crate) fn score_move(
         if captures_royal {
             score += params::ROYAL_CAPTURE_BONUS;
         }
+        // Capture history: tactical moves accumulate butterfly-history weight
+        // too, so repeated successful captures steer later ordering decisions.
+        if cfg.history_heuristic {
+            score += hist;
+        }
         return score;
     }
     // 3) Killer moves

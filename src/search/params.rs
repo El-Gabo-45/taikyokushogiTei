@@ -106,6 +106,19 @@ pub fn static_eval_prune_margin(d: u32) -> Option<i32> {
     }
 }
 
+/// `ProbCut` (Kotani, Computer Shogi) fail-low margin, usable from depth ≥ 2:
+/// `static_eval + margin <= alpha` → prune without generating moves. The
+/// deeper-static-eval margin is larger, so shallower nodes take the smaller
+/// `ProbCut` margin and keep more lookahead for a cheaper horizon.
+#[must_use]
+pub fn probcut_margin(d: u32) -> Option<i32> {
+    if d >= 2 {
+        Some(150 + 50 * (d as i32))
+    } else {
+        None
+    }
+}
+
 // ── Null-move pruning ───────────────────────────────────────────
 pub const NMP_MIN_DEPTH: u32 = 3;
 pub const NMP_NO_PROGRESS_LIMIT: u32 = 100;

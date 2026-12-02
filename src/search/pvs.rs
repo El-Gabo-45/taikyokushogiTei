@@ -257,7 +257,12 @@ impl Ctx<'_> {
         if !self.cfg.static_eval_prune {
             return None;
         }
-        if let Some(margin) = params::static_eval_prune_margin(d)
+        // Real ProbCut: any fail-low horizon can be cut with a static-eval
+        // margin. Deeper nodes use the static-eval margin, shallower ones the
+        // cheaper ProbCut margin — so the technique runs from depth ≥ 2, not
+        // only at the deep leaves.
+        let margin = params::static_eval_prune_margin(d).or_else(|| params::probcut_margin(d));
+        if let Some(margin) = margin
             && !in_check
             && params::mate_gate_ok(alpha)
             && static_eval + margin <= alpha
@@ -615,14 +620,15 @@ impl Ctx<'_> {
             }
             if alpha >= beta {
                 tt_flag = 1;
-                if order_score < params::TACTICAL_BASE_SCORE {
-                    if self.cfg.killer_moves {
-                        self.heur.killer_store(d, packed);
-                    }
-                    if self.cfg.history_heuristic {
-                        self.heur
-                            .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
-                    }
+                if order_score < params::TACTICAL_BASE_SCORE && self.cfg.killer_moves {
+                    self.heur.killer_store(d, packed);
+                }
+                // Capture history / continuation history: a capture that causes
+                // a beta cutoff is a continuation move on the tactical line, so
+                // it feeds the butterfly history table just like a quiet cutoff.
+                if self.cfg.history_heuristic {
+                    self.heur
+                        .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
                 }
                 if self.cfg.counter_moves && self.prev_move != 0 {
                     self.heur.counter_store(self.prev_move, packed);
