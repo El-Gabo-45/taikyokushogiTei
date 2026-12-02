@@ -115,6 +115,7 @@ impl RootState {
         root_hint: Option<u32>,
         heur: &Heuristics,
         order_offset: usize,
+        cfg: SearchConfig,
     ) {
         if self.hash != board.hash || self.moves.is_empty() {
             self.hash = board.hash;
@@ -133,8 +134,12 @@ impl RootState {
             let values = ordering::piece_vals();
             for (i, m) in self.moves.iter().enumerate() {
                 let packed = ordering::m_pack(m);
-                let hist = heur.history_score(m.from_sq as usize, m.to_sq as usize, stm);
-                let mut s = ordering::score_move(heur, m, tt_move, hist, 0, depth, values);
+                let hist = if cfg.history_heuristic {
+                    heur.history_score(m.from_sq as usize, m.to_sq as usize, stm)
+                } else {
+                    0
+                };
+                let mut s = ordering::score_move(cfg, heur, m, tt_move, hist, 0, depth, values);
                 if root_hint == Some(packed) {
                     s += params::ROOT_HINT_SCORE;
                 }
@@ -374,7 +379,15 @@ pub(crate) fn search_root_window(
     // Rebuilt only when the root position changed; otherwise the moves keep
     // the order the previous iteration discovered, which is the best possible
     // move ordering for the root (the returned best move is tried first).
-    root.prepare(board, root_tt_move, depth, root_hint, heur, order_offset);
+    root.prepare(
+        board,
+        root_tt_move,
+        depth,
+        root_hint,
+        heur,
+        order_offset,
+        cfg,
+    );
     if root.moves.is_empty() {
         return no_moves_result(depth, *nodes, start);
     }

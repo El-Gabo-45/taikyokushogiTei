@@ -5,7 +5,7 @@
 //! 4) killers, 5) counter moves, 6) butterfly history.
 
 use super::heuristics::Heuristics;
-use super::params;
+use super::params::{self, SearchConfig};
 use crate::board::Board;
 use crate::pieces;
 use crate::types::{Move, cell_piece};
@@ -45,6 +45,7 @@ pub(crate) fn is_tactical(m: &Move) -> bool {
 // Hot movegen / search path: a parameters struct would add indirection without
 // improving readability, so the flat signature is kept on purpose.
 pub(crate) fn score_move(
+    cfg: SearchConfig,
     heur: &Heuristics,
     m: &Move,
     tt_move: u32,
@@ -76,13 +77,17 @@ pub(crate) fn score_move(
         return score;
     }
     // 3) Killer moves
-    let kscore = heur.killer_score(depth, packed);
-    if kscore > 0 {
-        return kscore;
+    if cfg.killer_moves {
+        let kscore = heur.killer_score(depth, packed);
+        if kscore > 0 {
+            return kscore;
+        }
     }
     // 4) History heuristic
     // 5) Counter move heuristic
-    hist + cntr
+    let history = if cfg.history_heuristic { hist } else { 0 };
+    let counter = if cfg.counter_moves { cntr } else { 0 };
+    history + counter
 }
 
 /// Cheap quiescence ordering score: total captured material (×10) minus the
@@ -108,4 +113,40 @@ pub(crate) fn capture_qs_score(board: &Board, m: &Move, values: &[i32; 512]) -> 
         }
     }
     score - values[from_pt as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::params::SearchConfig;
+    use crate::types::Move;
+
+    #[test]
+    fn score_move_respects_heuristic_switches() {
+        let mut heur = Heuristics::new();
+        let m = Move::simple(0, 1);
+        let packed = m_pack(&m);
+        heur.killer_store(5, packed);
+        let values = piece_vals();
+
+        let mut cfg = SearchConfig::minimal();
+        cfg.killer_moves = false;
+        cfg.history_heuristic = false;
+        cfg.counter_moves = false;
+        assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 0);
+
+        cfg.killer_moves = true;
+        assert_eq!(
+            score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values),
+            params::KILLER1_SCORE
+        );
+
+        cfg.killer_moves = false;
+        cfg.history_heuristic = true;
+        assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 1000);
+
+        cfg.history_heuristic = false;
+        cfg.counter_moves = true;
+        assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 2000);
+    }
 }

@@ -42,34 +42,38 @@ fn score_captures(ctx: &Ctx<'_>, pb: &mut super::buffers::PlyBuffers) {
     pb.scored.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
 }
 
-/// Terminal score from the mover's perspective, with the quiescence ply.
-fn terminal_qscore(result: GameResult, stm: u8, qd: u32) -> i32 {
+/// Terminal score from the mover's perspective, with the absolute ply (PVS
+/// leaf ply + quiescence depth). Using the absolute ply keeps qsearch mate
+/// scores on the same scale as `pvs::terminal_score`.
+fn terminal_qscore(result: GameResult, stm: u8, ply: u32) -> i32 {
     match result {
         GameResult::BlackWins => {
             if stm == BLACK {
-                MATE_SCORE - qd as i32
+                MATE_SCORE - ply as i32
             } else {
-                -(MATE_SCORE - qd as i32)
+                -(MATE_SCORE - ply as i32)
             }
         }
         GameResult::WhiteWins => {
             if stm == WHITE {
-                MATE_SCORE - qd as i32
+                MATE_SCORE - ply as i32
             } else {
-                -(MATE_SCORE - qd as i32)
+                -(MATE_SCORE - ply as i32)
             }
         }
         GameResult::Draw => 0,
     }
 }
 
-/// Cached quiescence score, if the TT entry is usable at this window.
-fn probe_qtt(ctx: &Ctx<'_>, q_hash: u64, alpha: i32, beta: i32) -> Option<i32> {
+/// Cached quiescence score, if the TT entry is usable at this window. The
+/// stored mate score is converted back to the current absolute ply.
+fn probe_qtt(ctx: &Ctx<'_>, q_hash: u64, alpha: i32, beta: i32, ply: u32) -> Option<i32> {
     let entry = ctx.tt.probe(q_hash)?;
+    let score = tt::score_from_tt(entry.score, ply);
     match entry.flag {
-        0 => Some(entry.score),
-        1 if entry.score >= beta => Some(entry.score),
-        2 if entry.score <= alpha => Some(entry.score),
+        0 => Some(score),
+        1 if score >= beta => Some(score),
+        2 if score <= alpha => Some(score),
         _ => None,
     }
 }
@@ -83,21 +87,22 @@ impl Ctx<'_> {
     fn qsearch(&mut self, mut alpha: i32, beta: i32, qd: u32) -> i32 {
         *self.nodes += 1;
         let init_q_alpha = alpha;
+        let q_ply = self.ply + qd;
         // Same reasoning as pvs(): nodes here are expensive (movegen ~120-180us),
         // so check the clock much more often than a typical chess engine would.
         if *self.nodes & params::NODES_PER_CLOCK_CHECK_QS == 0 && self.past_deadline() {
             return alpha;
         }
 
-        // Terminal check (same semantics as pvs, with the quiescence ply).
+        // Terminal check (same semantics as pvs, with the absolute ply).
         if let Some(result) = self.board.game_result() {
-            return terminal_qscore(result, self.board.side_to_move, qd);
+            return terminal_qscore(result, self.board.side_to_move, q_ply);
         }
 
         // Reuse shallow leaf results: captures transpose constantly on 36×36.
         let q_hash = self.board.tt_key();
         if qd > 0
-            && let Some(score) = probe_qtt(self, q_hash, alpha, beta)
+            && let Some(score) = probe_qtt(self, q_hash, alpha, beta, q_ply)
         {
             return score;
         }
@@ -123,7 +128,7 @@ impl Ctx<'_> {
         // ply P never holds a QS slot (qsearch is entered at d == 0, before
         // the PV node takes its buffer), so `ply + qd` can never collide with
         // a live PV buffer.
-        let slot = self.ply as usize + qd as usize;
+        let slot = q_ply as usize;
         let mut pb = self.pool.take(slot);
         score_captures(self, &mut pb);
 
@@ -159,7 +164,7 @@ impl Ctx<'_> {
             self.tt.store(
                 q_hash,
                 tt::TTEntry {
-                    score: alpha,
+                    score: tt::score_to_tt(alpha, q_ply),
                     depth: 0,
                     flag: if alpha <= init_q_alpha { 2 } else { 0 },
                     generation: self.tt.generation(),

@@ -45,6 +45,12 @@ pub fn mate_gate_ok(window_edge: i32) -> bool {
     window_edge > -MATE_SCORE + 100
 }
 
+/// Scores within this distance of `MATE_SCORE` are mate scores. The TT stores
+/// them relative to the position (see `tt::score_to_tt`) instead of relative to
+/// the root, so a transposition reached at a different ply keeps the same
+/// value.
+pub const MATE_PLY_WINDOW: i32 = 1_000;
+
 // ── Shallow-eval pruning margins ────────────────────────────────
 // Each returns Some(margin) only at the depths where the technique applies.
 

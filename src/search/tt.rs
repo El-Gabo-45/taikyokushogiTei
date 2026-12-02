@@ -36,6 +36,7 @@
 //! table persists across searches it can be resized between iterations.
 
 use super::params;
+use crate::eval::MATE_SCORE;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -136,27 +137,76 @@ fn bucket_index(hash: u64, buckets: usize) -> usize {
 const TT_MOVE_MASK: u64 = (1 << 25) - 1;
 const TT_CHECK_MASK: u64 = 1 << 25;
 
+/// Score field: 21 bits. The old 16-bit field clamped at ±`32_000`, which
+/// silently destroyed mate scores (`MATE_SCORE` is `1_000_000`) and any large
+/// evaluation. 21 bits hold ±`1_048_575`, enough for `MATE_SCORE` plus the ply
+/// offset applied by [`score_to_tt`].
+const TT_SCORE_BITS: u32 = 21;
+const TT_SCORE_MASK: u64 = (1 << TT_SCORE_BITS) - 1;
+const TT_SCORE_SHIFT: u32 = 43;
+const TT_SCORE_MAX: i32 = (1 << (TT_SCORE_BITS - 1)) - 1;
+const TT_SCORE_MIN: i32 = -(1 << (TT_SCORE_BITS - 1));
+const TT_DEPTH_SHIFT: u32 = 36;
+const TT_FLAG_SHIFT: u32 = 34;
+const TT_GENERATION_SHIFT: u32 = 26;
+
 #[inline]
 pub(crate) fn tt_pack(entry: &TTEntry, generation: u8) -> u64 {
-    let sc = entry.score.clamp(-32000, 32000) as i16 as u16;
+    let score = entry.score.clamp(TT_SCORE_MIN, TT_SCORE_MAX);
+    let score_bits = (score as u32 as u64) & TT_SCORE_MASK;
     let mv = entry.best_move & (TT_MOVE_MASK as u32);
-    (u64::from(sc) << 48)
-        | ((entry.depth as u64 & 0x7F) << 41)
-        | ((u64::from(entry.flag) & 0x03) << 39)
-        | (u64::from(generation) << 31)
+    (score_bits << TT_SCORE_SHIFT)
+        | ((entry.depth as u64 & 0x7F) << TT_DEPTH_SHIFT)
+        | ((u64::from(entry.flag) & 0x03) << TT_FLAG_SHIFT)
+        | (u64::from(generation) << TT_GENERATION_SHIFT)
         | if entry.in_check { TT_CHECK_MASK } else { 0 }
         | u64::from(mv)
 }
 
 #[inline]
 pub(crate) fn tt_unpack(packed: u64) -> TTEntry {
+    let raw_score = ((packed >> TT_SCORE_SHIFT) & TT_SCORE_MASK) as u32;
+    // Sign-extend the 21-bit two's-complement field.
+    let score = if raw_score & (1 << (TT_SCORE_BITS - 1)) != 0 {
+        raw_score as i32 - (1 << TT_SCORE_BITS)
+    } else {
+        raw_score as i32
+    };
     TTEntry {
-        score: i32::from(((packed >> 48) & 0xFFFF) as u16 as i16),
-        depth: ((packed >> 41) & 0x7F) as i8,
-        flag: ((packed >> 39) & 0x03) as u8,
-        generation: ((packed >> 31) & 0xFF) as u8,
+        score,
+        depth: ((packed >> TT_DEPTH_SHIFT) & 0x7F) as i8,
+        flag: ((packed >> TT_FLAG_SHIFT) & 0x03) as u8,
+        generation: ((packed >> TT_GENERATION_SHIFT) & 0xFF) as u8,
         best_move: (packed & TT_MOVE_MASK) as u32,
         in_check: (packed & TT_CHECK_MASK) != 0,
+    }
+}
+
+/// Convert a root-relative mate score to the ply-independent value stored in
+/// the TT. `terminal_score` returns `MATE_SCORE - ply`; adding the ply makes a
+/// mate at this node equal to `MATE_SCORE`, so the same position reached by a
+/// different path probes the same value. Non-mate scores are untouched.
+#[inline]
+pub(crate) fn score_to_tt(score: i32, ply: u32) -> i32 {
+    if score >= MATE_SCORE - params::MATE_PLY_WINDOW {
+        score + ply as i32
+    } else if score <= -MATE_SCORE + params::MATE_PLY_WINDOW {
+        score - ply as i32
+    } else {
+        score
+    }
+}
+
+/// Inverse of [`score_to_tt`]: turn a stored mate score back into a score
+/// relative to the current ply.
+#[inline]
+pub(crate) fn score_from_tt(score: i32, ply: u32) -> i32 {
+    if score >= MATE_SCORE - params::MATE_PLY_WINDOW {
+        score - ply as i32
+    } else if score <= -MATE_SCORE + params::MATE_PLY_WINDOW {
+        score + ply as i32
+    } else {
+        score
     }
 }
 
@@ -336,12 +386,34 @@ mod tests {
         assert_eq!(out.generation, 7);
         assert_eq!(out.best_move, 0x1234);
         assert!(out.in_check);
-        // Score clamping at the ±32000 boundary.
+        // Mate scores must survive the 21-bit field; the old 16-bit field
+        // clamped them to ±32_000.
         let mut big = entry;
-        big.score = 99_000;
-        assert_eq!(tt_unpack(tt_pack(&big, 7)).score, 32_000);
-        big.score = -99_000;
-        assert_eq!(tt_unpack(tt_pack(&big, 7)).score, -32_000);
+        big.score = MATE_SCORE;
+        assert_eq!(tt_unpack(tt_pack(&big, 7)).score, MATE_SCORE);
+        big.score = -MATE_SCORE;
+        assert_eq!(tt_unpack(tt_pack(&big, 7)).score, -MATE_SCORE);
+        // Values beyond the field still clamp to its representable range.
+        big.score = TT_SCORE_MAX + 1;
+        assert_eq!(tt_unpack(tt_pack(&big, 7)).score, TT_SCORE_MAX);
+        big.score = TT_SCORE_MIN - 1;
+        assert_eq!(tt_unpack(tt_pack(&big, 7)).score, TT_SCORE_MIN);
+    }
+
+    #[test]
+    fn mate_scores_are_normalized_by_ply() {
+        let mate_at_3 = MATE_SCORE - 3;
+        let stored = score_to_tt(mate_at_3, 3);
+        assert_eq!(stored, MATE_SCORE);
+        assert_eq!(score_from_tt(stored, 7), MATE_SCORE - 7);
+
+        let loss_at_3 = -MATE_SCORE + 3;
+        let stored_loss = score_to_tt(loss_at_3, 3);
+        assert_eq!(stored_loss, -MATE_SCORE);
+        assert_eq!(score_from_tt(stored_loss, 7), -MATE_SCORE + 7);
+
+        assert_eq!(score_to_tt(1234, 9), 1234);
+        assert_eq!(score_from_tt(1234, 9), 1234);
     }
 
     #[test]

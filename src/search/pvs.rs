@@ -63,7 +63,17 @@ pub(crate) struct Ctx<'a> {
     pub board: &'a mut Board,
     pub nodes: &'a mut u64,
     pub deadline: Option<Instant>,
+    /// Current node ply, measured from the PVS search root. [`Ctx::pvs`]
+    /// increments it for every child and restores it on return; IID searches
+    /// the same node, so it calls [`Ctx::run`] directly.
     pub ply: u32,
+    /// Whether a TT score may cut this node. IID temporarily disables it: the
+    /// reduced same-position search exists to obtain a move, and a cutoff
+    /// would answer it from the very entry that triggered the IID.
+    pub tt_cutoff_ok: bool,
+    /// Whether null-move pruning may run here. Cleared for the subtree after a
+    /// null move, so two null moves cannot be played consecutively.
+    pub null_move_ok: bool,
     /// Packed key of the move played at the parent node (for counter moves).
     pub prev_move: u32,
     /// Cooperative stop flag shared by every worker of this search. The
@@ -164,8 +174,23 @@ impl Ctx<'_> {
 
     /// Null Move Pruning (depth ≥ 3): give the opponent a free move; if even
     /// then we're still ≥ beta, prune.
-    fn null_move_prune(&mut self, d: u32, beta: i32, in_check: bool) -> Option<i32> {
-        if !self.cfg.null_move_pruning || d < params::NMP_MIN_DEPTH || in_check {
+    ///
+    /// The static-eval gate is essential: below `beta` the reduced search can
+    /// almost never fail high, so it would only burn nodes. `null_move_ok`
+    /// rejects a second null move in a row.
+    fn null_move_prune(
+        &mut self,
+        d: u32,
+        beta: i32,
+        static_eval: i32,
+        in_check: bool,
+    ) -> Option<i32> {
+        if !self.cfg.null_move_pruning
+            || d < params::NMP_MIN_DEPTH
+            || in_check
+            || !self.null_move_ok
+            || static_eval < beta
+        {
             return None;
         }
         let side = self.board.side_to_move as usize;
@@ -175,9 +200,13 @@ impl Ctx<'_> {
             return None;
         }
         let r = params::nmp_reduction(d);
+        let null_move_ok = self.null_move_ok;
+        self.null_move_ok = false;
         self.board.null_move();
-        let null_score = -self.pvs(d.saturating_sub(r), -beta, -(beta - 1));
+        // No move was played, so the child has no counter-move predecessor.
+        let null_score = -self.pvs_child(d.saturating_sub(r), -beta, -(beta - 1), 0);
         self.board.undo_null_move();
+        self.null_move_ok = null_move_ok;
         if null_score >= beta { Some(beta) } else { None }
     }
 
@@ -215,7 +244,16 @@ impl Ctx<'_> {
             return tt_move;
         }
         let iid_d = d / 2 - 1;
-        let _ = self.pvs(iid_d, -beta, -alpha);
+        // Same position, not a child: use `run` so the ply (and the mate
+        // distance / pool slot) does not move. Disable TT cutoffs for the
+        // scout, otherwise the entry that caused the IID answers it and no
+        // move is ever produced.
+        let tt_cutoff_ok = self.tt_cutoff_ok;
+        self.tt_cutoff_ok = false;
+        // Same position, same window: the score is discarded, but searching
+        // the real window makes the TT's best move reliable.
+        let _ = self.run(iid_d, alpha, beta);
+        self.tt_cutoff_ok = tt_cutoff_ok;
         self.tt.probe(hash).map_or(0, |e| e.best_move)
     }
 
@@ -240,15 +278,36 @@ impl Ctx<'_> {
 
         // ── TT PROBE ──────────────────────────────────────────────
         let hash = self.board.tt_key();
-        let tt_move = if self.cfg.transposition_table {
-            self.tt.probe(hash).map_or(0, |e| e.best_move)
+        let tt_entry = if self.cfg.transposition_table {
+            self.tt.probe(hash)
         } else {
-            0
+            None
         };
+        let tt_move = tt_entry.map_or(0, |e| e.best_move);
 
         // Taikyoku has NO check (SPEC §7.3) — see module docs.
         let in_check = false;
         let d = depth; // effective depth (no extension)
+
+        // ── TT CUTOFF (NON-PV ONLY) ───────────────────────────────
+        // A deep-enough entry may answer a null-window node outright. PV
+        // nodes (window > 1) keep searching so the principal variation is not
+        // truncated by a bound. `d > 0` also keeps qsearch entries (depth 0)
+        // out of the main search. Mate scores are converted back to this ply.
+        if let Some(entry) = tt_entry
+            && self.tt_cutoff_ok
+            && d > 0
+            && beta - alpha == 1
+            && entry.depth as u32 >= d
+        {
+            let score = tt::score_from_tt(entry.score, self.ply);
+            match entry.flag {
+                0 => return score,
+                1 if score >= beta => return score,
+                2 if score <= alpha => return score,
+                _ => {}
+            }
+        }
 
         // ── QUIESCENCE AT LEAVES ──────────────────────────────────
         // At d == 0, run quiescence (capture-only) to avoid the horizon effect.
@@ -275,7 +334,7 @@ impl Ctx<'_> {
         }
 
         // ── NULL MOVE PRUNING ─────────────────────────────────────
-        if let Some(score) = self.null_move_prune(d, beta, in_check) {
+        if let Some(score) = self.null_move_prune(d, beta, static_eval, in_check) {
             return score;
         }
 
@@ -301,9 +360,27 @@ impl Ctx<'_> {
     }
 
     /// Recursive PVS call used inside the node logic.
+    ///
+    /// This is the only place the ply advances. `run` is used directly for
+    /// same-position searches (IID), which must not change the ply.
     #[inline]
     fn pvs(&mut self, depth: u32, alpha: i32, beta: i32) -> i32 {
-        self.run(depth, alpha, beta)
+        self.ply += 1;
+        let score = self.run(depth, alpha, beta);
+        self.ply -= 1;
+        score
+    }
+
+    /// Search a child position after `packed`. `prev_move` is the parent move
+    /// the counter-move table is keyed by, so it has to follow the tree
+    /// instead of staying at the root's previous move.
+    #[inline]
+    fn pvs_child(&mut self, depth: u32, alpha: i32, beta: i32, packed: u32) -> i32 {
+        let prev = self.prev_move;
+        self.prev_move = packed;
+        let score = self.pvs(depth, alpha, beta);
+        self.prev_move = prev;
+        score
     }
 
     /// The move-generation + move-loop part of a PVS node, shared by `run`.
@@ -361,12 +438,19 @@ impl Ctx<'_> {
         pb.cap_scores.clear();
         for m in &pb.caps {
             let packed = ordering::m_pack(m);
-            let hist = self
-                .heur
-                .history_score(m.from_sq as usize, m.to_sq as usize, stm);
-            let cntr = self.heur.counter_score(self.prev_move, packed);
+            let hist = if self.cfg.history_heuristic {
+                self.heur
+                    .history_score(m.from_sq as usize, m.to_sq as usize, stm)
+            } else {
+                0
+            };
+            let cntr = if self.cfg.counter_moves {
+                self.heur.counter_score(self.prev_move, packed)
+            } else {
+                0
+            };
             pb.cap_scores.push(ordering::score_move(
-                self.heur, m, iid_move, hist, cntr, d, values,
+                self.cfg, self.heur, m, iid_move, hist, cntr, d, values,
             ));
         }
         beam
@@ -426,7 +510,10 @@ impl Ctx<'_> {
         // Both lists live in this node's pooled buffer: filling them costs no
         // allocation.
         let rps_beam = self.prepare_captures(&mut pb, stm, d, iid_move, values);
+        // Captures and quiets need independent counters: LMP/LMR must see how
+        // many QUIETS were searched, not captures + quiets.
         let mut move_idx = 0usize;
+        let mut quiet_idx = 0usize;
         // ── Stage 1: captures + promotions ────────────────────────────
         // Order capture indices by score once (O(n log n)) instead of
         // linear-scanning for the max on every iteration (O(beam * n)).
@@ -475,11 +562,11 @@ impl Ctx<'_> {
             searched = true;
             let new_d = d.saturating_sub(1);
             let score = if cur_move == 0 {
-                -self.pvs(new_d, -beta, -alpha)
+                -self.pvs_child(new_d, -beta, -alpha, packed)
             } else {
-                let nw = -self.pvs(new_d, -alpha - 1, -alpha);
+                let nw = -self.pvs_child(new_d, -alpha - 1, -alpha, packed);
                 if nw > alpha && nw < beta {
-                    -self.pvs(new_d, -beta, -alpha)
+                    -self.pvs_child(new_d, -beta, -alpha, packed)
                 } else {
                     nw
                 }
@@ -493,19 +580,25 @@ impl Ctx<'_> {
             if alpha >= beta {
                 tt_flag = 1;
                 if order_score < params::TACTICAL_BASE_SCORE {
-                    self.heur.killer_store(d, packed);
-                    self.heur
-                        .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
+                    if self.cfg.killer_moves {
+                        self.heur.killer_store(d, packed);
+                    }
+                    if self.cfg.history_heuristic {
+                        self.heur
+                            .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
+                    }
                 }
-                if self.prev_move != 0 {
+                if self.cfg.counter_moves && self.prev_move != 0 {
                     self.heur.counter_store(self.prev_move, packed);
                 }
                 // History gravity: penalize the quiets that failed to cause a
                 // cutoff, so next time the cutting move (and similar ones) are
                 // tried first. (Standard technique: Stockfish's history malus.)
-                for tried in quiet_tried.iter().take(quiet_tried_n) {
-                    let (hf, ht) = unsafe { tried.assume_init() };
-                    self.heur.history_malus(hf as usize, ht as usize, d, stm);
+                if self.cfg.history_heuristic {
+                    for tried in quiet_tried.iter().take(quiet_tried_n) {
+                        let (hf, ht) = unsafe { tried.assume_init() };
+                        self.heur.history_malus(hf as usize, ht as usize, d, stm);
+                    }
                 }
                 break;
             }
@@ -523,17 +616,27 @@ impl Ctx<'_> {
             // (generate_captures_bb_into). Regenerating them here wastes ~50%
             // of movegen work per node on a 36x36 board with ~700 legal moves.
             crate::movegen::generate_pseudo_legal_quiets_into(&mut pb.moves, self.board);
-            if pb.moves.is_empty() {
+            // No quiets does NOT mean no legal moves: stage 1 may have searched
+            // captures. Only a node with neither captures nor quiets is a loss.
+            if pb.moves.is_empty() && pb.caps.is_empty() {
                 return (-(MATE_SCORE - self.ply as i32), pb);
             }
             pb.scored.clear();
             for (i, m) in pb.moves.iter().enumerate() {
                 let packed = ordering::m_pack(m);
-                let hist = self
-                    .heur
-                    .history_score(m.from_sq as usize, m.to_sq as usize, stm);
-                let cntr = self.heur.counter_score(self.prev_move, packed);
-                let s = ordering::score_move(self.heur, m, iid_move, hist, cntr, d, values);
+                let hist = if self.cfg.history_heuristic {
+                    self.heur
+                        .history_score(m.from_sq as usize, m.to_sq as usize, stm)
+                } else {
+                    0
+                };
+                let cntr = if self.cfg.counter_moves {
+                    self.heur.counter_score(self.prev_move, packed)
+                } else {
+                    0
+                };
+                let s =
+                    ordering::score_move(self.cfg, self.heur, m, iid_move, hist, cntr, d, values);
                 pb.scored.push((s, i as u32, packed));
             }
             let n_quiets = pb.scored.len();
@@ -559,7 +662,7 @@ impl Ctx<'_> {
                 // cur_move = count of quiets searched so far; only moves that are
                 // actually searched consume a slot (the increment is after any
                 // pruning continue).
-                let cur_move = move_idx;
+                let cur_move = quiet_idx;
                 if cur_move >= lmp_n && !in_check && searched {
                     break;
                 }
@@ -583,8 +686,8 @@ impl Ctx<'_> {
                 let m = &pb.moves[idx];
                 self.board.apply_move(m);
                 // Every pseudo-legal move is legal in Taikyoku (no check): consume
-                // a beam slot now, before the search.
-                move_idx += 1;
+                // a quiet slot now, before the search.
+                quiet_idx += 1;
                 searched = true;
                 if order_score < params::TACTICAL_BASE_SCORE && quiet_tried_n < quiet_tried.len() {
                     quiet_tried[quiet_tried_n] = MaybeUninit::new((m.from_sq, m.to_sq));
@@ -611,11 +714,15 @@ impl Ctx<'_> {
                     // A quiet with a strong history is statistically good —
                     // soften its reduction so it is not searched too shallowly
                     // (LMR + history interaction, standard in modern engines).
-                    let soften = params::lmr_history_soften(self.heur.history_score(
-                        m.from_sq as usize,
-                        m.to_sq as usize,
-                        stm,
-                    ));
+                    let soften = if self.cfg.history_heuristic {
+                        params::lmr_history_soften(self.heur.history_score(
+                            m.from_sq as usize,
+                            m.to_sq as usize,
+                            stm,
+                        ))
+                    } else {
+                        0
+                    };
                     (base + depth_factor).saturating_sub(soften)
                 } else {
                     0
@@ -626,18 +733,18 @@ impl Ctx<'_> {
                 }
                 let score;
                 if cur_move == 0 {
-                    score = -self.pvs(new_d, -beta, -alpha);
+                    score = -self.pvs_child(new_d, -beta, -alpha, packed);
                 } else if reduction > 0 {
-                    let nw = -self.pvs(new_d, -alpha - 1, -alpha);
+                    let nw = -self.pvs_child(new_d, -alpha - 1, -alpha, packed);
                     if nw > alpha && nw < beta {
-                        score = -self.pvs(d.saturating_sub(1), -beta, -alpha);
+                        score = -self.pvs_child(d.saturating_sub(1), -beta, -alpha, packed);
                     } else {
                         score = nw;
                     }
                 } else {
-                    let nw = -self.pvs(new_d, -alpha - 1, -alpha);
+                    let nw = -self.pvs_child(new_d, -alpha - 1, -alpha, packed);
                     if nw > alpha && nw < beta {
-                        score = -self.pvs(new_d, -beta, -alpha);
+                        score = -self.pvs_child(new_d, -beta, -alpha, packed);
                     } else {
                         score = nw;
                     }
@@ -651,11 +758,15 @@ impl Ctx<'_> {
                 if alpha >= beta {
                     tt_flag = 1;
                     if order_score < params::TACTICAL_BASE_SCORE {
-                        self.heur.killer_store(d, packed);
-                        self.heur
-                            .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
+                        if self.cfg.killer_moves {
+                            self.heur.killer_store(d, packed);
+                        }
+                        if self.cfg.history_heuristic {
+                            self.heur
+                                .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
+                        }
                     }
-                    if self.prev_move != 0 {
+                    if self.cfg.counter_moves && self.prev_move != 0 {
                         self.heur.counter_store(self.prev_move, packed);
                     }
                     break;
@@ -667,11 +778,13 @@ impl Ctx<'_> {
         // Store whenever real moves were searched — including all-moves-fail-low
         // nodes (valid UPPERBOUND entries). Skipping those used to waste TT
         // probes on positions the tree reaches repeatedly via transpositions.
-        if searched {
+        // Never store after a stop/deadline: the score is partial and would
+        // poison later probes. Mate scores are made ply-independent first.
+        if searched && !self.past_deadline() {
             self.tt.store(
                 self.board.tt_key(),
                 tt::TTEntry {
-                    score: alpha,
+                    score: tt::score_to_tt(alpha, self.ply),
                     depth: d.min(120) as i8,
                     flag: if alpha <= init_alpha { 2 } else { tt_flag },
                     // Coherence: tt_pack overrides this field with the ACTIVE
@@ -713,6 +826,8 @@ pub(crate) fn pvs_with_pool(
         nodes,
         deadline,
         ply,
+        tt_cutoff_ok: true,
+        null_move_ok: true,
         prev_move,
         stop,
         pool,
@@ -720,4 +835,97 @@ pub(crate) fn pvs_with_pool(
         heur,
     };
     ctx.run(depth, alpha, beta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut_score(stored: i32, ply: u32) -> i32 {
+        let mut board = Board::new();
+        board.setup_initial();
+        let tt = Tt::new();
+        tt.resize_mb(1);
+        let hash = board.tt_key();
+        tt.store(
+            hash,
+            tt::TTEntry {
+                score: stored,
+                depth: 5,
+                flag: 0,
+                generation: 0,
+                best_move: 0,
+                in_check: false,
+            },
+        );
+        let mut nodes = 0u64;
+        let mut pool = SearchPool::new();
+        let mut heur = Heuristics::new();
+        let stop = AtomicBool::new(false);
+        pvs_with_pool(
+            &mut board,
+            3,
+            0,
+            1,
+            &mut nodes,
+            None,
+            ply,
+            0,
+            &stop,
+            &mut pool,
+            &tt,
+            &mut heur,
+            SearchConfig::production(),
+        )
+    }
+
+    #[test]
+    fn tt_cutoff_returns_stored_score_at_a_non_pv_node() {
+        assert_eq!(cut_score(1234, 0), 1234);
+    }
+
+    #[test]
+    fn tt_cutoff_converts_a_mate_score_to_the_current_ply() {
+        assert_eq!(cut_score(MATE_SCORE, 5), MATE_SCORE - 5);
+    }
+
+    #[test]
+    fn no_tt_store_after_the_deadline_expires() {
+        let mut board = Board::new();
+        board.setup_initial();
+        let tt = Tt::new();
+        tt.resize_mb(1);
+        let hash = board.tt_key();
+        let mut nodes = 0u64;
+        let mut pool = SearchPool::new();
+        let mut heur = Heuristics::new();
+        let stop = AtomicBool::new(false);
+        // Depth 1 keeps the aborted search tiny (one capture plus one quiet).
+        // The deadline is already in the past, so the move loops stop after
+        // their first move and only the store guard is under test.
+        let deadline = Some(Instant::now());
+        let _ = pvs_with_pool(
+            &mut board,
+            1,
+            -MATE_SCORE - 1,
+            MATE_SCORE + 1,
+            &mut nodes,
+            deadline,
+            0,
+            0,
+            &stop,
+            &mut pool,
+            &tt,
+            &mut heur,
+            SearchConfig::production(),
+        );
+        assert!(
+            nodes > 1,
+            "the node must have searched at least one move (nodes={nodes})"
+        );
+        assert!(
+            tt.probe(hash).is_none(),
+            "a partial score must not be stored after the deadline"
+        );
+    }
 }
