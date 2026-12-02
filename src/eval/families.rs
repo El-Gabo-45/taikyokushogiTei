@@ -224,8 +224,13 @@ pub fn family_value(piece_type: u16) -> i32 {
         }
     };
 
-    // Blend the per-piece value and the family weight (50/50).
-    i32::midpoint(base * promo_mult, weight * 50)
+    // Blend the per-piece value and the family weight. The blend is a
+    // tunable percentage ([`params::FAMILY_INTERP_WEIGHT`], default 50 = even
+    // blend of material value and strategic family bias).
+    let w = crate::search::params::FAMILY_INTERP_WEIGHT;
+    let base_val = base * promo_mult;
+    let fam_val = weight * 50;
+    (base_val * (100 - w) + fam_val * w) / 100
 }
 
 // ── Precomputed lookup tables ──────────────────────────────────
@@ -317,6 +322,21 @@ mod tests {
                 "Mismatch for piece_type {piece_type}"
             );
         }
+    }
+
+    /// The material↔family blend is an even (50/50) interpolation at the
+    /// default [`crate::search::params::FAMILY_INTERP_WEIGHT`]; a non-promotable
+    /// piece must land exactly on the midpoint of its raw value and its family
+    /// weight-scaled value.
+    #[test]
+    fn test_family_value_blends_material_and_family_half_half() {
+        let pawn = crate::pieces::find_by_abbrev("P").unwrap_or(10);
+        let family = classify(pawn);
+        let scaled = FAMILY_WEIGHT[family as usize] * 50;
+        assert_eq!(
+            family_value(pawn),
+            i32::midpoint(crate::pieces::value(pawn), scaled)
+        );
     }
 
     /// Out-of-range piece types must not panic or return stale data.

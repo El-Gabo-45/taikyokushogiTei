@@ -38,6 +38,7 @@ pub mod psqt;
 pub mod zones;
 
 use crate::board::Board;
+use crate::search::params;
 use crate::types::{BLACK, GameResult, INVALID_SQ, NUM_SQUARES, WHITE};
 
 pub const MATE_SCORE: i32 = 1_000_000;
@@ -85,7 +86,9 @@ pub fn evaluate(board: &Board) -> i32 {
     // Incremental PSQT score (combines material + family weight + zone
     // bonuses). Maintained O(1) in apply_move/undo_move — no O(pieces)
     // scan needed.
-    let score = board.psqt_score + king_safety(board, BLACK) - king_safety(board, WHITE);
+    let score = board.psqt_score + king_safety(board, BLACK) - king_safety(board, WHITE)
+        + king_mobility(board, BLACK)
+        - king_mobility(board, WHITE);
 
     // Return from side-to-move perspective.
     if board.side_to_move == BLACK {
@@ -110,12 +113,28 @@ pub(crate) fn king_safety(board: &Board, color: u8) -> i32 {
     let friendly = board.occupancy[color as usize].and_new(zone);
     let defenders = friendly.count() as i32;
 
-    defenders * 5
+    defenders * params::KING_SAFETY_DEFENDER_WEIGHT
+}
+
+/// King mobility: how many threat-zone squares around the king are free
+/// (unoccupied by either side) — a cheap stand-in for the king's escape
+/// squares / mobility, computed with the precomputed threat-zone bitboard
+/// (O(1), no move generation).
+pub(crate) fn king_mobility(board: &Board, color: u8) -> i32 {
+    let king_sq = board.king_square(color);
+    if king_sq == INVALID_SQ || (king_sq as usize) >= NUM_SQUARES {
+        return 0;
+    }
+    let zone = crate::bitboard::threat_zone_table().zone(king_sq as usize);
+    let own = board.occupancy[color as usize].and_new(zone);
+    let enemy = board.occupancy[1 - color as usize].and_new(zone);
+    let free = (zone.count() - own.count() - enemy.count()) as i32;
+    free * params::KING_MOBILITY_WEIGHT
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Board, INVALID_SQ, NUM_SQUARES, WHITE, king_safety};
+    use super::{Board, INVALID_SQ, NUM_SQUARES, WHITE, evaluate, king_mobility, king_safety};
     use crate::types::{BLACK, EMPTY_CELL, cell_color, sq_col, sq_row};
 
     /// The bitboard path must count exactly the friendly pieces that lie on
@@ -148,5 +167,42 @@ mod tests {
             }
             assert_eq!(king_safety(&board, color), expected * 5, "color {color}");
         }
+    }
+
+    /// Without a king on the board there is no mobility to score.
+    #[test]
+    fn king_mobility_is_zero_without_a_king() {
+        let board = Board::new();
+        assert_eq!(king_mobility(&board, BLACK), 0);
+        assert_eq!(king_mobility(&board, WHITE), 0);
+    }
+
+    /// On the symmetric initial board both royals have the same (positive)
+    /// mobility, and it is a real escape-square count, not a constant.
+    #[test]
+    fn king_mobility_is_symmetric_and_positive_on_the_initial_board() {
+        let mut board = Board::new();
+        board.setup_initial();
+        assert!(
+            king_mobility(&board, BLACK) > 0,
+            "black must have king mobility on the initial board"
+        );
+        assert_eq!(
+            king_mobility(&board, BLACK),
+            king_mobility(&board, WHITE),
+            "the initial board is color-symmetric, so mobility must mirror"
+        );
+    }
+
+    /// The mobility term must actually be part of the composed eval: with
+    /// Black to move the eval equals the component sum including mobility.
+    #[test]
+    fn evaluate_includes_the_king_mobility_term() {
+        let mut board = Board::new();
+        board.setup_initial();
+        let expected = board.psqt_score + king_safety(&board, BLACK) - king_safety(&board, WHITE)
+            + king_mobility(&board, BLACK)
+            - king_mobility(&board, WHITE);
+        assert_eq!(evaluate(&board), expected);
     }
 }

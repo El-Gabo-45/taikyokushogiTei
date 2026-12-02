@@ -25,6 +25,7 @@ use crate::eval::families::Family;
 use crate::eval::families::family_value_fast;
 use crate::eval::zones::Zone;
 use crate::pieces;
+use crate::search::params;
 use crate::types::{BLACK, BOARD_SIZE, EMPTY_CELL, NUM_SQUARES, cell_piece};
 use std::sync::OnceLock;
 
@@ -71,7 +72,7 @@ pub fn psqt_value(pt: u16, sq: usize, color: u8) -> i32 {
         let r = sq / BOARD_SIZE;
         let c = sq % BOARD_SIZE;
         let center_dist = (r as i32 - 17).abs() + (c as i32 - 17).abs();
-        score -= center_dist * 2;
+        score -= center_dist * params::ROYAL_CENTER_PENALTY;
     }
 
     score

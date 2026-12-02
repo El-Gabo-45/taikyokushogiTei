@@ -188,6 +188,20 @@ pub const MAX_QDEPTH: u32 = 6;
 /// static eval is used (a full QS at 800 pieces is prohibitive).
 pub const QS_LEAF_PIECE_LIMIT: usize = 200;
 
+// ── Eval tuning ────────────────────────────────────────────────
+// Tunables of the hand-crafted evaluator (see `crate::eval`); tuning sessions
+// and A/B experiments should only ever touch this file.
+
+/// King safety: friendly defenders inside the threat zone, weighted.
+pub const KING_SAFETY_DEFENDER_WEIGHT: i32 = 5;
+/// King mobility: weight of the free threat-zone squares around the king.
+pub const KING_MOBILITY_WEIGHT: i32 = 2;
+/// Material↔family eval interpolation as a percentage (50 = even blend).
+pub const FAMILY_INTERP_WEIGHT: i32 = 50;
+/// Royal center-exposure penalty: scale factor per square from the royal's
+/// home rank/file center.
+pub const ROYAL_CENTER_PENALTY: i32 = 2;
+
 // ── Internal Iterative Deepening ────────────────────────────────
 pub const IID_MIN_DEPTH: u32 = 4;
 

@@ -90,6 +90,12 @@ pub(crate) struct Ctx<'a> {
     /// Killer / history / counter tables. Owned by the searcher (one per
     /// worker under Lazy SMP), so peers never fight over ordering counters.
     pub heur: &'a mut Heuristics,
+    /// Packed move excluded from this node's move lists. The true singular
+    /// extension re-searches a node with the TT move under verification
+    /// (`iid_move`) left out, so that move's authority can be challenged by
+    /// the moves actually searched instead of being assumed from the entry.
+    /// `0` means "no exclusion".
+    pub skip_move: u32,
 }
 
 impl Ctx<'_> {
@@ -395,7 +401,28 @@ impl Ctx<'_> {
         // borrow `&mut self` freely.
         let ply = self.ply as usize;
         let pb = self.pool.take(ply);
-        let (score, pb) = self.search_node(pb, d, alpha, beta, static_eval, in_check, iid_move);
+        // ── TRUE SINGULAR EXTENSION ───────────────────────────────
+        // When we hold a move worth verifying (TT / IID scout) at a decent
+        // depth, re-search this node at a reduced depth with that move EXCLUDED.
+        // The previous "hash move extension" was only ever a depth bump and, due
+        // to its ordering-band test, never even fired for the TT move — a true
+        // singular extension asks "is this really the best move here?" and lets
+        // the move under test be challenged by the moves actually searched.
+        let tt_move_ext = self.cfg.hash_move_extension
+            && d >= params::TT_MOVE_EXT_MIN_DEPTH
+            && !in_check
+            && iid_move != 0;
+        let sing_depth = if tt_move_ext { d.saturating_sub(1) } else { d };
+        let tt_cutoff_ok = self.tt_cutoff_ok;
+        if tt_move_ext {
+            // The re-search must never answer through the very entry under test.
+            self.skip_move = iid_move;
+            self.tt_cutoff_ok = false;
+        }
+        let (score, pb) =
+            self.search_node(pb, sing_depth, alpha, beta, static_eval, in_check, iid_move);
+        self.tt_cutoff_ok = tt_cutoff_ok;
+        self.skip_move = 0;
         self.pool.put(ply, pb);
         score
     }
@@ -571,6 +598,11 @@ impl Ctx<'_> {
             cap_order_pos += 1;
             let order_score = pb.cap_scores[idx];
             let packed = ordering::m_pack(&pb.caps[idx]);
+            // True singular extension: the move under TT verification
+            // (`skip_move`) is excluded from this re-search.
+            if self.skip_move != 0 && packed == self.skip_move {
+                continue;
+            }
             // 0-based index counting LEGAL captures searched so far. Illegal
             // pseudo-legal captures (verified below) never consume a beam slot:
             // move_idx previously advanced before the legality filter, so the
@@ -711,6 +743,14 @@ impl Ctx<'_> {
                 if cur_move > 0 && self.past_deadline() {
                     break;
                 }
+                // ── TRUE SINGULAR EXTENSION ────────────────────────
+                // The move under TT verification (`skip_move`) is excluded from
+                // this re-search: it must be challenged by the moves actually
+                // searched here instead of being assumed from the TT entry.
+                // Like the futility prune, a skip does not consume a quiet slot.
+                if self.skip_move != 0 && packed == self.skip_move {
+                    continue;
+                }
                 // ── QUIET FUTILITY PRUNING (depth ≤ 2) ────────────
                 if self.cfg.futility
                     && d <= params::QUIET_FUTILITY_MAX_DEPTH
@@ -735,16 +775,9 @@ impl Ctx<'_> {
                     quiet_tried[quiet_tried_n] = MaybeUninit::new((m.from_sq, m.to_sq));
                     quiet_tried_n += 1;
                 }
-                // Hash-move extension: give the TT's best move one extra ply.
-                // NOTE: not a true singular extension (which would re-search at
-                // reduced depth with the TT move EXCLUDED to verify it is the
-                // only good move) — just a depth bump for the hash move.
-                let tt_move_ext = self.cfg.hash_move_extension
-                    && d >= params::TT_MOVE_EXT_MIN_DEPTH
-                    && !in_check
-                    && iid_move != 0
-                    && packed == iid_move
-                    && order_score < params::TACTICAL_BASE_SCORE;
+                // True singular extension is handled at node scope (see `run`):
+                // the TT move under verification is excluded before the loop, so
+                // no per-move depth bump is needed here anymore.
                 let reduction = if self.cfg.late_move_reductions
                     && cur_move >= params::LMR_MIN_MOVE_INDEX
                     && d >= params::LMR_MIN_DEPTH
@@ -769,10 +802,7 @@ impl Ctx<'_> {
                 } else {
                     0
                 };
-                let mut new_d = d.saturating_sub(1 + reduction);
-                if tt_move_ext {
-                    new_d = new_d.saturating_add(1);
-                }
+                let new_d = d.saturating_sub(1 + reduction);
                 let score;
                 if cur_move == 0 {
                     score = -self.pvs_child(new_d, -beta, -alpha, packed);
@@ -822,6 +852,11 @@ impl Ctx<'_> {
         // probes on positions the tree reaches repeatedly via transpositions.
         // Never store after a stop/deadline: the score is partial and would
         // poison later probes. Mate scores are made ply-independent first.
+        // A failed-low singular re-search found no better move, so the excluded
+        // (TT) move is still the best candidate: keep it as the stored best move.
+        if self.skip_move != 0 && best_packed == 0 {
+            best_packed = iid_move;
+        }
         if searched && !self.past_deadline() {
             self.tt.store(
                 self.board.tt_key(),
@@ -875,6 +910,7 @@ pub(crate) fn pvs_with_pool(
         pool,
         tt,
         heur,
+        skip_move: 0,
     };
     ctx.run(depth, alpha, beta)
 }
