@@ -155,7 +155,7 @@ else
     step "biome SKIPPED (run npm ci in the repository root)"
 fi
 
-# 8) Python gates. Ruff setup is lightweight; Pyright additionally needs the
+# 10) Python gates. Ruff setup is lightweight; Pyright additionally needs the
 #    training dependencies from training/requirements-lock.txt.
 if [[ -d .venv/bin ]]; then
     PATH="$PWD/.venv/bin:$PATH"
@@ -176,7 +176,7 @@ else
     step "pyright SKIPPED (install training/requirements-lock.txt to enable it locally)"
 fi
 
-# 10) Android 4.4–6 legacy gate: compile JNI for both supported ABIs.
+# 11) Android 4.4–6 legacy gate: compile JNI for both supported ABIs.
 step "android legacy: ARM32 + ARM64 Rust JNI compile"
 rustup target add armv7-linux-androideabi aarch64-linux-android >/dev/null 2>&1
 cargo check --target armv7-linux-androideabi \
@@ -185,16 +185,20 @@ cargo check --target aarch64-linux-android \
     --no-default-features --features cpu,server --lib
 
 if command -v cargo-ndk >/dev/null 2>&1 \
-    && { [ -n "${ANDROID_NDK_HOME:-}" ] || [ -n "${ANDROID_HOME:-}" ]; } \
-    && command -v gradle >/dev/null 2>&1; then
-    step "android legacy: build JNI libraries + assemble APK splits"
+    && { [ -n "${ANDROID_NDK_HOME:-}" ] || [ -n "${ANDROID_HOME:-}" ]; }; then
+    step "android legacy: build JNI libraries + verify API-19 symbols"
     bash scripts/build-android-legacy.sh
-    (cd android-legacy && gradle wrapper --gradle-version 8.9 && ./gradlew assembleDebug)
+    if command -v gradle >/dev/null 2>&1; then
+        step "android legacy: assemble APK splits"
+        (cd android-legacy && gradle wrapper --gradle-version 8.9 && ./gradlew assembleDebug)
+    else
+        echo "    APK assembly SKIPPED (Gradle is not installed)"
+    fi
 else
-    step "android legacy APK SKIPPED (requires cargo-ndk, Android NDK/SDK and Gradle)"
+    step "android legacy build SKIPPED (requires cargo-ndk and an Android NDK)"
 fi
 
-# 11) Exercise the native Tauri compilation locally when the CLI is installed.
+# 12) Exercise the native Tauri compilation locally when the CLI is installed.
 # The workflow performs the full bundle after generating platform icons; the
 # local check uses --no-bundle so it does not leave generated installers behind.
 tauri_generated=0
@@ -220,7 +224,7 @@ else
     step "tauri checks SKIPPED (install cargo-tauri and Linux WebKitGTK 4.1 deps to enable them)"
 fi
 
-# 10) Validate the container definition and build it locally; this catches
+# 13) Validate the container definition and build it locally; this catches
 # Dockerfile failures before release.yml reaches Build and publish image.
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     step "docker compose config + image build"

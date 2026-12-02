@@ -136,7 +136,7 @@ mapfile -t VERSION_REF_FILES < <(git grep -IlF -e "$CUR" -- . \
 if [ "$DRY_RUN" -eq 1 ]; then
     step "--dry-run: plan (nothing has been changed)"
     cat <<PLAN
-    1. bash scripts/ci-check.sh            # Rust/web checks, Ruff; Pyright when its deps are installed
+    1. bash scripts/ci-check.sh            # Rust/web checks, deploy self-checks, Ruff
   2. Cargo.toml:            version $CUR -> $VERSION  (source of truth)
      cargo update -w:       Cargo.lock refreshed and verified to say $VERSION (hard-fails otherwise)
      web/package.json:      version forced to $VERSION from Cargo.toml
@@ -206,6 +206,10 @@ grep -q "\"version\": \"$VERSION\"" web/package.json \
 grep -q "\"version\": \"$VERSION\"" web/package-lock.json \
     || die "web/package-lock.json did not pick up $VERSION"
 echo "    web/package.json + package-lock.json say $VERSION ✓"
+
+# Every manifest must now agree on the new version, not merely be non-empty.
+python3 deploy/tk_releasecheck.py --expect "$VERSION" \
+    || die "release manifests disagree after bump (expected $VERSION)"
 
 # Update every tracked text reference, including Markdown and generated web
 # HTML. Lockfiles are excluded because matching versions may be dependencies.

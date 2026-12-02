@@ -17,4 +17,6 @@ mkdir -p web/dist/wasm
 cp web/wasm-pkg/*.js web/wasm-pkg/*.wasm web/wasm-pkg/*.d.ts web/dist/wasm/
 echo "==> verifying current WASM interface screenshot"
 test -s web/dist/screenshots/full-view.png
+echo "==> verifying built asset references"
+python3 deploy/tk_webassets.py
 echo "==> static site ready in web/dist"

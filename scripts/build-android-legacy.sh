@@ -13,8 +13,11 @@ if ! command -v cargo-ndk >/dev/null 2>&1; then
 fi
 if [ -z "${ANDROID_NDK_HOME:-}" ]; then
     for candidate in \
-        "$ANDROID_HOME/ndk/25.2.9519653" \
-        "$ANDROID_HOME/ndk-bundle"; do
+        "${ANDROID_NDK_ROOT:-}" \
+        "${HOME:-}/Android/ndk/android-ndk-r25c" \
+        "${ANDROID_HOME:-}/ndk/25.2.9519653" \
+        "${HOME:-}/Android/Sdk/ndk/25.2.9519653" \
+        "${ANDROID_HOME:-}/ndk-bundle"; do
         if [ -n "${candidate:-}" ] && [ -d "$candidate" ]; then
             export ANDROID_NDK_HOME="$candidate"
             break
@@ -37,4 +40,34 @@ cargo ndk -t arm64-v8a --platform 21 -o "$JNI_LIBS" build --release --lib \
 
 test -f "$JNI_LIBS/armeabi-v7a/libtaikyokushogi.so"
 test -f "$JNI_LIBS/arm64-v8a/libtaikyokushogi.so"
+
+# Android's loader resolves every non-weak undefined symbol at dlopen() time.
+# `epoll_create1` and `dl_iterate_phdr` only exist in bionic from API 21, so a
+# library that still references them aborts on KitKat with
+# "cannot locate symbol ...". src/android_compat.rs defines both; fail the
+# build if a future std/dependency change reintroduces the unresolved imports.
+check_android_symbols() {
+    local lib="$1" readelf missing sym
+    # llvm-readelf is a symlink to llvm-readobj in NDK r25, so do not filter
+    # on -type f here.
+    readelf="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" \
+        -maxdepth 4 -name llvm-readelf -print -quit 2>/dev/null || true)"
+    if [ -z "$readelf" ]; then
+        echo "    warning: llvm-readelf not found; skipping API-19 symbol check" >&2
+        return 0
+    fi
+    missing="$("$readelf" -Ws "$lib" \
+        | awk '$7 == "UND" && $5 == "GLOBAL" {print $8}' \
+        | sed 's/@.*//' | sort -u)"
+    for sym in epoll_create1 dl_iterate_phdr; do
+        if printf '%s\n' "$missing" | grep -qx "$sym"; then
+            echo "✗ $lib: unresolved $sym (Android 4.4 dlopen would fail)" >&2
+            return 1
+        fi
+    done
+}
+
+check_android_symbols "$JNI_LIBS/armeabi-v7a/libtaikyokushogi.so"
+check_android_symbols "$JNI_LIBS/arm64-v8a/libtaikyokushogi.so"
+
 echo "Android JNI libraries: ARM32 and ARM64 ready"
