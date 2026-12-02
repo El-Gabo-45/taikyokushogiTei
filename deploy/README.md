@@ -51,12 +51,28 @@ operations require an explicit `--apply`/`--force` flag.
 
 ## Running the self-checks
 
-Each check builds its own temporary fixtures and exits non-zero on failure:
+Each check builds its own temporary fixtures and exits non-zero on failure.
+`tk_selfcheck.py` discovers and runs all of them in parallel:
 
 ```bash
-python3 deploy/chk_tk_jsonsplit.py
-python3 deploy/chk_tk_releasecheck.py
+python3 deploy/tk_selfcheck.py            # every chk_tk_*.py
+python3 deploy/tk_selfcheck.py --jobs 8
+python3 deploy/chk_tk_jsonsplit.py        # a single check
 ```
+
+The tools are wired into the normal workflow, not left as standalone files:
+
+| Entry point | What it runs |
+| --- | --- |
+| `make deploy-check` | `tk_selfcheck.py` (all 40+ checks) |
+| `make deploy-release-check` | `tk_releasecheck.py` |
+| `make deploy-web-check` | `tk_webassets.py` + `tk_doclinks.py` |
+| `make deploy-report` | `tk_envreport.py` + `tk_diskguard.py` |
+| `make qa` | includes `deploy-check` |
+| `scripts/ci-check.sh` | self-checks, release manifests and doc links |
+| `.github/workflows/ci.yml` | the same checks on every push/PR |
+| `scripts/release.sh` | version agreement before and after the bump |
+| `scripts/build-pages.sh` | verifies the built `web/dist` asset references |
 
 `scripts/ci-check.sh` additionally parses every shell and Python file in this
 directory, so a syntax error fails CI even when no linter is installed.

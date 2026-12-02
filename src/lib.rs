@@ -109,6 +109,8 @@ pub(crate) mod test_lock {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
+#[cfg(target_os = "android")]
+mod android_compat;
 mod bitboard;
 pub mod debugging;
 pub mod elo;
