@@ -698,3 +698,42 @@ pub fn fast_piece_quiets(
 
     // Igui is capture-only: nothing to emit for quiets.
 }
+
+#[cfg(test)]
+mod debug_capture_tests {
+    use super::*;
+    #[test]
+    fn fast_capture_generator_matches_full_movegen() {
+        let tsfen = std::fs::read_to_string("/tmp/pos.tsfen").unwrap();
+        let board = crate::tsfen::from_tsfen(tsfen.trim()).unwrap();
+        let mut fast = Vec::new();
+        generate_captures_bb_into(&mut fast, &board);
+        let all = crate::movegen::generate_legal_moves(&board);
+        let fast_set: std::collections::HashSet<(u16, u16)> =
+            fast.iter().map(|m| (m.from_sq, m.to_sq)).collect();
+        let mut missing = Vec::new();
+        for m in &all {
+            if board.cells[m.to_sq as usize] != EMPTY_CELL
+                && !fast_set.contains(&(m.from_sq, m.to_sq))
+            {
+                missing.push((
+                    m.from_sq,
+                    m.to_sq,
+                    cell_piece(board.cells[m.to_sq as usize]),
+                    m.range_cap,
+                ));
+            }
+        }
+        println!(
+            "fast={} full_legal={} missing_captures={} {:?}",
+            fast.len(),
+            all.len(),
+            missing.len(),
+            missing
+        );
+        assert!(
+            fast_set.contains(&(((33 * 36 + 17) as u16), ((0 * 36 + 17) as u16))),
+            "royal capture (33,17)->(0,17) missing from fast generator"
+        );
+    }
+}

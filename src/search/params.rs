@@ -20,9 +20,18 @@
 use crate::eval::MATE_SCORE;
 
 // ── Move-ordering score ladder ──────────────────────────────────
-// Priority: TT move > root hint > tactical (MVV-LVA) > killers > history+counter.
-pub const ROOT_HINT_SCORE: i32 = 3_000_000; // previous-iteration best-move bonus
-pub const TT_MOVE_SCORE: i32 = 2_000_000; // hash move always first
+// Priority: TT move > root hint > royal capture > tactical (MVV-LVA) >
+// killers > history+counter.
+//
+// The top bands must sit ABOVE every possible tactical score: on a 36×36 board
+// a range capture can sweep dozens of pieces, so `TACTICAL_BASE_SCORE +
+// caps_value * 100` reaches hundreds of millions. When the bands were only a
+// few million, a long range capture outranked the TT move and royal captures,
+// and the capture beam then pruned the royal capture — the engine would miss a
+// forced royal win/loss at shallow depth.
+pub const ROOT_HINT_SCORE: i32 = 900_000_000; // previous-iteration best-move bonus
+pub const TT_MOVE_SCORE: i32 = 1_000_000_000; // hash move always first
+pub const ROYAL_CAPTURE_BONUS: i32 = 700_000_000; // never pruned by the beam
 pub const TACTICAL_BASE_SCORE: i32 = 1_000_000;
 pub const KILLER1_SCORE: i32 = 90_000;
 pub const KILLER2_SCORE: i32 = 80_000;

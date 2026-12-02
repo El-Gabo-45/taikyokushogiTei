@@ -62,10 +62,13 @@ pub(crate) fn score_move(
     // 2) Captures: MVV-LVA
     if is_tactical(m) {
         let mut score = params::TACTICAL_BASE_SCORE;
+        let mut captures_royal = false;
         if m.captured_piece != 0 {
+            captures_royal |= pieces::is_royal(m.captured_piece);
             score += values[m.captured_piece as usize] * 100;
         }
         if m.mid_piece != 0 {
+            captures_royal |= pieces::is_royal(m.mid_piece);
             score += values[m.mid_piece as usize] * 100;
         }
         if m.range_cap && m.caps_value != 0 {
@@ -73,6 +76,13 @@ pub(crate) fn score_move(
         }
         if m.promotion {
             score += params::PROMO_ORDER_BONUS;
+        }
+        // A capture of a royal is worth more than any material sweep: it can
+        // decide the game (the last royal ends it) and must never fall outside
+        // the capture beam. Range captures can never take a royal (RANK_ROYAL
+        // is the highest rank), so `captured_piece`/`mid_piece` are enough.
+        if captures_royal {
+            score += params::ROYAL_CAPTURE_BONUS;
         }
         return score;
     }

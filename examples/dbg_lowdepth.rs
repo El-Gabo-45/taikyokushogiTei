@@ -80,5 +80,10 @@ fn main() {
             }
         }
         board.apply(&mv);
+        if ply == 10 {
+            let fen = board.to_tsfen();
+            std::fs::write("/tmp/pos.tsfen", &fen).unwrap();
+            println!("TSFEN after ply 10 written ({} bytes)", fen.len());
+        }
     }
 }
