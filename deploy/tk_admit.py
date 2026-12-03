@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""deploy/tk_admit.py — admission gate for training checkpoints.
+"""deploy/tk_admit.py — admission gate for exported NNUE networks.
 
-Plays real head-to-head USI matches between the candidate and baseline
-engines and admits the candidate only when it gains the required Elo.
+Plays real head-to-head USI matches between candidate and baseline networks.
+Pass the same USI engine path twice and set the two network options to compare
+networks with the engine's TAIKYOKU_NET environment variable.
 
-    python3 deploy/tk_admit.py --candidate net.tkn --baseline base.tkn \
-        --min-elo 50 --val-games 200 --depth 3
+    python3 deploy/tk_admit.py --candidate target/release/taikyokushogi-usi \\
+        --baseline target/release/taikyokushogi-usi --candidate-net net.tkn \\
+        --baseline-net base.tkn --min-elo 0 --val-games 20 --depth 3
 
 The admission uses a lightweight in-Python board (Betza piece movement +
 Taikyoku shogi startpos) so the measurement is real instead of a hardcoded
@@ -13,8 +15,8 @@ Taikyoku shogi startpos) so the measurement is real instead of a hardcoded
 """
 import argparse
 import math
+import os
 import queue
-import re
 import subprocess
 import sys
 import threading
@@ -579,10 +581,12 @@ class Board:
             for c in range(N):
                 cell = self.cells[r][c]
                 if cell and self.is_royal(cell[0]):
-                    if cell[1] == BLACK: b_royal = True
-                    else: w_royal = True
+                    if cell[1] == BLACK:
+                        b_royal = True
+                    else:
+                        w_royal = True
         if b_royal and w_royal:
-            if self.no_progress >= 500 or self.rep_counts.get(self._hash(), 0) >= 3:
+            if self.no_progress >= 1000 or self.rep_counts.get(self._hash(), 0) >= 3:
                 return 'draw'
             return None
         if b_royal and not w_royal:
@@ -594,16 +598,21 @@ class Board:
 
 
 class UsiEngine:
-    def __init__(self, path):
+    def __init__(self, path, net_path=None):
         self.path = str(path)
+        self.net_path = str(Path(net_path).resolve()) if net_path else None
         self.proc: subprocess.Popen[str] | None = None
         self.queue: queue.Queue[str] | None = None
         self.thread: threading.Thread | None = None
 
     def start(self):
+        env = None
+        if self.net_path:
+            env = os.environ.copy()
+            env["TAIKYOKU_NET"] = self.net_path
         self.proc = subprocess.Popen([self.path], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     text=True, bufsize=1)
+                                     text=True, bufsize=1, env=env)
         self.queue = queue.Queue()
         self.thread = threading.Thread(target=self._reader, daemon=True)
         self.thread.start()
@@ -678,22 +687,24 @@ class UsiEngine:
                 self.proc.kill()
 
 
-def play_game(cand_path, base_path, depth, plies_cap=200):
+def play_game(cand_path, base_path, depth, cand_net=None, base_net=None, plies_cap=500):
     """Play one game; candidate starts as black. Returns 'black'/'white'/'draw'."""
-    ea = UsiEngine(cand_path); eb = UsiEngine(base_path)
-    ea.start(); eb.start()
-    ea.usi(); eb.usi()
+    ea = UsiEngine(cand_path, cand_net)
+    eb = UsiEngine(base_path, base_net)
+    ea.start()
+    eb.start()
+    ea.usi()
+    eb.usi()
     board = Board()
     result = 'draw'
     usi_moves = []  # usi move strings played so far
     try:
-        for ply in range(plies_cap):
+        for _ply in range(plies_cap):
             engine = ea if board.side == BLACK else eb
-            opp = eb if board.side == BLACK else ea
             # the side to move is `board.side`; both engines search from startpos with the
             # full move history so they see the same position.
             engine._send("position startpos moves " + " ".join(usi_moves))
-            engine._send("go depth %d" % depth)
+            engine._send(f"go depth {depth}")
             best = None
             deadline = time.monotonic() + 60.0
             while True:
@@ -732,25 +743,35 @@ def play_game(cand_path, base_path, depth, plies_cap=200):
                 result = res
                 break
     finally:
-        ea.close(); eb.close()
+        ea.close()
+        eb.close()
     return result
 
 
-def evaluate_strength(candidate, baseline, val_games, depth=3):
+def evaluate_strength(candidate, baseline, val_games, depth=3, candidate_net=None,
+                      baseline_net=None, max_plies=500):
     """Real head-to-head evaluation: candidate vs baseline, returns Elo gain."""
     cand_wins = draws = base_wins = 0
     for g in range(val_games):
         # alternate colors
         if g % 2 == 0:
-            res = play_game(candidate, baseline, depth)  # candidate = black
-            if res == 'black': cand_wins += 1
-            elif res == 'white': base_wins += 1
-            else: draws += 1
+            res = play_game(candidate, baseline, depth, candidate_net, baseline_net,
+                            max_plies)  # candidate = black
+            if res == 'black':
+                cand_wins += 1
+            elif res == 'white':
+                base_wins += 1
+            else:
+                draws += 1
         else:
-            res = play_game(baseline, candidate, depth)  # baseline = black
-            if res == 'white': cand_wins += 1
-            elif res == 'black': base_wins += 1
-            else: draws += 1
+            res = play_game(baseline, candidate, depth, baseline_net, candidate_net,
+                            max_plies)  # candidate = white
+            if res == 'white':
+                cand_wins += 1
+            elif res == 'black':
+                base_wins += 1
+            else:
+                draws += 1
     total = cand_wins + draws + base_wins
     if total == 0:
         return 0.0
@@ -764,27 +785,50 @@ def evaluate_strength(candidate, baseline, val_games, depth=3):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Admission gate for training checkpoints.")
-    ap.add_argument("--candidate", required=True, help="candidate model/engine file")
-    ap.add_argument("--baseline", required=True, help="baseline model/engine file")
+    ap = argparse.ArgumentParser(description="Admission gate for exported NNUE networks.")
+    ap.add_argument("--candidate", required=True, help="candidate USI engine executable")
+    ap.add_argument("--baseline", required=True, help="baseline USI engine executable")
+    ap.add_argument("--candidate-net", help="candidate .tkn/.tkn.zst loaded via TAIKYOKU_NET")
+    ap.add_argument("--baseline-net", help="baseline .tkn/.tkn.zst loaded via TAIKYOKU_NET")
     ap.add_argument("--min-elo", type=float, default=0.0,
                     help="minimum Elo gain required (default 0)")
     ap.add_argument("--val-games", type=int, default=10,
                     help="validation games (default 10)")
     ap.add_argument("--depth", type=int, default=3, help="search depth (default 3)")
+    ap.add_argument("--max-plies", type=int, default=500,
+                    help="maximum plies per validation game (default 500)")
     args = ap.parse_args()
 
+    if bool(args.candidate_net) != bool(args.baseline_net):
+        ap.error("--candidate-net and --baseline-net must be supplied together")
+    if args.val_games < 1 or args.depth < 1 or args.max_plies < 1:
+        ap.error("--val-games, --depth and --max-plies must be positive")
     if not Path(args.candidate).exists():
-        print(f"✗ candidate not found: {args.candidate}", file=sys.stderr)
+        print(f"✗ candidate engine not found: {args.candidate}", file=sys.stderr)
         sys.exit(1)
     if not Path(args.baseline).exists():
-        print(f"✗ baseline not found: {args.baseline}", file=sys.stderr)
+        print(f"✗ baseline engine not found: {args.baseline}", file=sys.stderr)
         sys.exit(1)
+    for label, net_path in (("candidate", args.candidate_net), ("baseline", args.baseline_net)):
+        if net_path:
+            if not net_path.endswith((".tkn", ".tkn.zst")):
+                ap.error(f"{label} network must be an exported .tkn/.tkn.zst file; "
+                         "export .pt checkpoints with training/export_checkpoint.py")
+            if not Path(net_path).is_file():
+                print(f"✗ {label} network not found: {net_path}", file=sys.stderr)
+                sys.exit(1)
 
-    elo_gain = evaluate_strength(args.candidate, args.baseline, args.val_games, args.depth)
-    print(f"candidate: {args.candidate}")
-    print(f"baseline:  {args.baseline}")
-    print(f"estimated Elo gain: {elo_gain:+.1f} over {args.val_games} games (depth {args.depth})")
+    elo_gain = evaluate_strength(
+        args.candidate, args.baseline, args.val_games, args.depth,
+        args.candidate_net, args.baseline_net, args.max_plies,
+    )
+    print(f"candidate engine: {args.candidate}")
+    print(f"baseline engine:  {args.baseline}")
+    if args.candidate_net:
+        print(f"candidate network: {args.candidate_net}")
+        print(f"baseline network:  {args.baseline_net}")
+    print(f"estimated Elo gain: {elo_gain:+.1f} over {args.val_games} games "
+          f"(depth {args.depth}, max {args.max_plies} plies)")
 
     if elo_gain >= args.min_elo:
         print("✓ ADMISSION: PASS")

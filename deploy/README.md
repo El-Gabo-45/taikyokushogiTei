@@ -1,9 +1,9 @@
 # `deploy/` automation
 
 Small, dependency-light Python helpers for operating the engine: data
-preparation, model handling, release checks and host diagnostics. Every tool
-is runnable on its own (`python3 deploy/tk_<name>.py --help`) and has a
-matching `chk_tk_<name>.py` self-check.
+preparation, model handling, release checks and host diagnostics. Tools are
+runnable on their own (`python3 deploy/tk_<name>.py --help`); self-checks are
+provided for operational workflows where applicable.
 
 Most tools default to a **dry run** or a read-only report. Destructive
 operations require an explicit `--apply`/`--force` flag.
@@ -28,6 +28,28 @@ operations require an explicit `--apply`/`--force` flag.
 | `tk_modelindex.py` | Inventory model files with size/mtime/SHA-256. |
 | `tk_modelsprune.py` | Keep the newest N model files (dry run by default). |
 | `tk_tourneysummary.py` | Build standings from JSONL/JSON results. |
+
+## NNUE lifecycle
+
+`training/train.py` writes float `.pt` checkpoints and a quantized TKN1
+network; `.pt` checkpoints must be exported before the engine can load them.
+`training/export_checkpoint.py` does that conversion and reuses the normal
+quantization/saturation checks. The deploy helpers derive field metadata from
+`rules/nnue_arch.json`, report the actual Rust/Python test sources, run USI
+admission matches with candidate/baseline networks, and store/register/
+promote candidates.
+
+```bash
+make nnue-export-checkpoint CHECKPOINT=checkpoints/best.pt NET=nets/candidate.tkn
+make nnue-admit NET=nets/candidate.tkn NNUE_BASELINE=models/teacher.tkn
+make nnue-release NET=nets/candidate.tkn NNUE_BASELINE=models/teacher.tkn NNUE_RUN=run-001
+make nnue-test
+```
+
+`nnue-release` runs parity and head-to-head admission before the artifact vault,
+manifest registration and teacher promotion. It requires a verified baseline;
+the default is `models/teacher.tkn`. Admission uses the built USI engine and
+defaults to 500 plies per game (`NNUE_MAX_PLIES`).
 
 ## Release and build
 
@@ -64,7 +86,10 @@ The tools are wired into the normal workflow, not left as standalone files:
 
 | Entry point | What it runs |
 | --- | --- |
-| `make deploy-check` | `tk_selfcheck.py` (all 40+ checks) |
+| `make deploy-check` | `tk_selfcheck.py` (all discovered self-checks) |
+| `make nnue-test` | Rust/Python NNUE tests and NNUE/admission deploy self-checks |
+| `make nnue-admit` | Rust network verification and head-to-head USI admission |
+| `make nnue-release` | Parity + admission, then vault/register/promote |
 | `make deploy-release-check` | `tk_releasecheck.py` |
 | `make deploy-web-check` | `tk_webassets.py` + `tk_doclinks.py` |
 | `make deploy-report` | `tk_envreport.py` + `tk_diskguard.py` |

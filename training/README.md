@@ -212,21 +212,17 @@ flags:
 The loss is MSE between `sigmoid(pred / SC)` and
 `λ · sigmoid(search_score / SC) + (1 − λ) · (result + 1) / 2`.
 
-To export an existing checkpoint later, reconstruct the model and call
-`export.export`:
+To export an existing `.pt` checkpoint later, use the same validated exporter
+as the training pipeline:
 
-```python
-import torch
-from arch import Arch
-from export import export
-from model import TKNet
-
-arch = Arch()
-model = TKNet(arch)
-model.load_state_dict(torch.load("checkpoints/latest.pt", map_location="cpu"))
-model.eval()
-export(model, arch, "nets/tk.tkn")
+```bash
+python3 training/export_checkpoint.py checkpoints/best.pt --out nets/tk.tkn
+# or: make nnue-export-checkpoint CHECKPOINT=checkpoints/best.pt NET=nets/tk.tkn
 ```
+
+The `.pt` files are float training state dictionaries, not engine-loadable
+networks. Export produces a quantized TKN1 `.tkn` file and applies the same
+saturation guard as normal training.
 
 ### 5. Parity gate
 
@@ -245,7 +241,23 @@ recomputes feature indices, the bucket and the integer evaluation in Python;
 any difference is a failure. This catches Rust/Python drift in the feature
 encoding or quantisation.
 
-### 6. Use the network
+### 6. Admission and promotion
+
+After training/export, the deploy targets verify the candidate and baseline
+with the Rust NNUE loader, compare them through real USI games using the same
+engine binary with each network loaded through `TAIKYOKU_NET`, run the parity
+gate, and only then store/register/promote an admitted candidate:
+
+```bash
+make nnue-release NET=nets/candidate.tkn \
+  NNUE_BASELINE=models/teacher.tkn NNUE_VAL_GAMES=20 NNUE_RUN=run-001
+```
+
+`nnue-release` is intentionally explicit and can take a long time. For a
+non-promoting comparison, use `make nnue-admit`. The admission runner defaults
+to 500 plies per game; override with `NNUE_MAX_PLIES` if needed.
+
+### 7. Use the network
 
 ```rust
 use std::sync::Arc;

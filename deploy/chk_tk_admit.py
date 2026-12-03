@@ -11,8 +11,11 @@ import tempfile
 from pathlib import Path
 
 USI_STUB = r'''#!/usr/bin/env python3
+import os
 import sys
 CALLS = "/tmp/tk_admit_stub_calls.txt"
+with open(CALLS, "a") as f:
+    f.write("net=" + os.environ.get("TAIKYOKU_NET", "") + "\n")
 for line in sys.stdin:
     line = line.strip()
     if line == "usi":
@@ -30,23 +33,27 @@ for line in sys.stdin:
 
 def main():
     tool = Path(__file__).resolve().with_name("tk_admit.py")
-    calls = Path("/tmp/tk_admit_stub_calls.txt")
-    if calls.exists():
-        calls.unlink()
     with tempfile.TemporaryDirectory() as tmp:
-        s1 = Path(tmp) / "engine1"
-        s2 = Path(tmp) / "engine2"
+        root = Path(tmp)
+        calls = root / "calls.txt"
+        stub = USI_STUB.replace("/tmp/tk_admit_stub_calls.txt", str(calls))
+        s1 = root / "engine1"
+        s2 = root / "engine2"
+        net1 = root / "candidate.tkn"
+        net2 = root / "baseline.tkn"
         for s in (s1, s2):
-            s.write_text(USI_STUB, encoding="utf-8")
+            s.write_text(stub, encoding="utf-8")
             s.chmod(0o755)
+        net1.write_text("candidate\n", encoding="utf-8")
+        net2.write_text("baseline\n", encoding="utf-8")
 
-        # Black plays f25f24 (legal for black from startpos in the in-Python
-        # board); the same string is not a white piece square, so white cannot
-        # repeat it -> decisive, real match results.
+        # The stub must receive the network assigned to its engine process.
         result = subprocess.run(
             [sys.executable, str(tool),
              "--candidate", str(s1), "--baseline", str(s2),
-             "--min-elo", "-1000", "--val-games", "2", "--depth", "1"],
+             "--candidate-net", str(net1), "--baseline-net", str(net2),
+             "--min-elo", "-1000", "--val-games", "2", "--depth", "1",
+             "--max-plies", "20"],
             capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stderr
@@ -54,6 +61,20 @@ def main():
         assert "ADMISSION: PASS" in result.stdout, result.stdout
         # The engines must really have been driven through USI.
         assert calls.exists() and calls.read_text().strip(), "engines were not invoked via USI"
+        called_nets = calls.read_text(encoding="utf-8")
+        assert str(net1.resolve()) in called_nets, called_nets
+        assert str(net2.resolve()) in called_nets, called_nets
+
+        checkpoint = root / "checkpoint.pt"
+        checkpoint.write_text("not an exported network\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(tool),
+             "--candidate", str(s1), "--baseline", str(s2),
+             "--candidate-net", str(checkpoint), "--baseline-net", str(net2)],
+            capture_output=True, text=True,
+        )
+        assert result.returncode != 0
+        assert "export .pt checkpoints" in result.stderr, result.stderr
 
         # Missing candidate must fail fast (no matches attempted).
         result = subprocess.run(

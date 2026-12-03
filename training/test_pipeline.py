@@ -23,6 +23,7 @@ import dataset
 import tkn
 from arch import NSQ, Arch
 from export import quantize
+from export_checkpoint import export_checkpoint
 from features import feature_indices
 from model import TKNet
 from quantized_forward import evaluate, tdiv
@@ -139,6 +140,15 @@ class ModelTests(unittest.TestCase):
                 q.write_bytes(bad)
                 with self.assertRaises(ValueError, msg=what):
                     tkn.read(q, ARCH)
+
+    def test_checkpoint_exports_tkn(self):
+        with tempfile.TemporaryDirectory() as d:
+            checkpoint = Path(d) / "checkpoint.pt"
+            network = Path(d) / "checkpoint.tkn"
+            torch.save(self.model.state_dict(), checkpoint)
+            export_checkpoint(checkpoint, network)
+            loaded = tkn.read(network, ARCH)
+            self.assertEqual(loaded.ft.shape[0], ARCH.dims)
 
     def test_material_init_equals_material_count(self):
         m = TKNet(ARCH)

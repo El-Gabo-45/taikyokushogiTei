@@ -8,6 +8,8 @@ OPEN   ?= 8
 DATA   ?= data
 NET    ?= nets/tk.tkn
 EPOCHS ?= 10
+CHECKPOINT ?= checkpoints/latest.pt
+BEST_CHECKPOINT ?= checkpoints/best.pt
 PY     ?= python3
 ZSTD   ?= zstd
 CARGO   ?= cargo
@@ -20,7 +22,14 @@ DEVICE ?= auto
 # CUDA wheel index used by `make nnue-gpu-setup` (override for your driver).
 GPU_INDEX ?= https://download.pytorch.org/whl/cu124
 
-.PHONY: nnue-data nnue-gates nnue-buckets nnue-train nnue-pack nnue-verify-pack nnue-parity nnue-bench nnue-test nnue-gpu-setup nnue-device nnue-gpu-train nnue-smoke
+NNUE_ENGINE ?= target/release/taikyokushogi-usi
+NNUE_BASELINE ?= models/teacher.tkn
+NNUE_VAL_GAMES ?= 10
+NNUE_MAX_PLIES ?= 500
+NNUE_MIN_ELO ?= 0
+NNUE_RUN ?= manual
+
+.PHONY: nnue-data nnue-gates nnue-buckets nnue-train nnue-export-checkpoint nnue-pack nnue-verify-pack nnue-parity nnue-bench nnue-test nnue-gpu-setup nnue-device nnue-gpu-train nnue-smoke nnue-field nnue-scope nnue-admit nnue-release
 
 nnue-data:
 	cargo run --release --bin selfplay -- $(GAMES) $(DEPTH) $(MAXMV) $(WORKERS) $(TIMEMS) --out $(DATA) --opening-plies $(OPEN)
@@ -33,8 +42,13 @@ nnue-buckets:
 	cargo build --release --bin nnue --bin selfplay
 
 nnue-train:
+	mkdir -p $(dir $(NET)) $(dir $(CHECKPOINT)) $(dir $(BEST_CHECKPOINT))
+	$(PY) training/train.py $(DATA) --out $(NET) --epochs $(EPOCHS) --device $(DEVICE) --checkpoint $(CHECKPOINT) --checkpoint-best $(BEST_CHECKPOINT)
+
+# Re-export a saved float state_dict checkpoint as a validated TKN1 network.
+nnue-export-checkpoint:
 	mkdir -p $(dir $(NET))
-	$(PY) training/train.py $(DATA) --out $(NET) --epochs $(EPOCHS) --device $(DEVICE)
+	$(PY) training/export_checkpoint.py $(CHECKPOINT) --out $(NET)
 
 # GPU NNUE training through burn/Wgpu (Vulkan, Metal, DX12 — any GPU).
 # Build once with: cargo build --release --features gpu-wgpu --bin nnue
@@ -118,7 +132,30 @@ calibration:
 
 nnue-test:
 	cargo test --release --lib --tests
+	cargo build --release --bin nnue
 	NNUE_BIN=target/release/nnue $(PY) -m unittest training/test_pipeline.py
+	$(PY) deploy/tk_selfcheck.py 'chk_tk_nnue*.py' chk_tk_admit.py chk_tk_artvault.py chk_tk_promote.py
+
+# Deploy helpers for inspecting and testing NNUE architecture metadata.
+NNUE_FIELD ?= data/nnue_field.json
+nnue-field:
+	$(PY) deploy/tk_nnuefield.py --out $(NNUE_FIELD)
+
+nnue-scope:
+	$(PY) deploy/tk_nnuescope.py
+
+# Validate both networks with the Rust loader before running actual USI matches.
+nnue-admit:
+	$(CARGO) build --release --bin nnue --bin taikyokushogi-usi
+	./target/release/nnue verify $(NET)
+	./target/release/nnue verify $(NNUE_BASELINE)
+	$(PY) deploy/tk_admit.py --candidate $(NNUE_ENGINE) --baseline $(NNUE_ENGINE) --candidate-net $(NET) --baseline-net $(NNUE_BASELINE) --val-games $(NNUE_VAL_GAMES) --depth $(DEPTH) --max-plies $(NNUE_MAX_PLIES) --min-elo $(NNUE_MIN_ELO)
+
+# Promotion is reachable only after parity and head-to-head admission pass.
+nnue-release: nnue-parity nnue-admit
+	$(PY) deploy/tk_artvault.py store $(NET)
+	$(PY) deploy/tk_regmodel.py $(NET) --run $(NNUE_RUN)
+	$(PY) deploy/tk_promote.py --winner $(NET)
 
 # ── Cross-version strength test ─────────────────────────────────
 # Plays the current build against an older commit (built in a throwaway git
