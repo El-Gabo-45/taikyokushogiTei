@@ -5756,17 +5756,11 @@ function sessionId() {
 	}
 	return id;
 }
-var fetchTransport = null;
-/** Replace the HTTP transport for every client call (`null` restores `fetch`). */
-function setFetchTransport(transport) {
-	fetchTransport = transport;
-}
 async function request(path, schema, init) {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-	const doFetch = fetchTransport ?? ((input, options) => fetch(input, options));
 	try {
-		const res = await doFetch(`${BASE}${path}`, {
+		const res = await fetch(`${BASE}${path}`, {
 			headers: {
 				Accept: "application/json",
 				"X-Session-Id": sessionId(),
@@ -5916,101 +5910,6 @@ function fetchGpu() {
 function fetchLogs(limit = 50) {
 	if (activeBackend) return activeBackend.fetchLogs(limit);
 	return get(`/api/logs?limit=${limit}`, logsResponseSchema);
-}
-// src/api/android.ts
-/**
-* Native transport for the legacy Android WebView app.
-*
-* The Android APK hosts this same frontend in a WebView and exposes the Rust
-* router through `window.TaikyokuAndroid.request(method, path, body)` (JNI).
-* Swapping only the HTTP transport keeps *every* existing endpoint, schema and
-* UI behaviour identical to the web/WASM build, instead of maintaining a
-* second, hand-written API backend that would drift from the server.
-*
-* Loaded unconditionally: when the bridge is absent (normal browsers, GitHub
-* Pages, Tauri) this module is inert.
-*/
-/** The injected Java bridge, or `null` when not running in the APK. */
-function androidBridge() {
-	const bridge = globalThis.TaikyokuAndroid;
-	return bridge && typeof bridge.request === "function" ? bridge : null;
-}
-/** The bridge returns `{ok, status, body}`; turn it into a real `Response`. */
-function envelopeToResponse(text) {
-	let envelope;
-	try {
-		envelope = JSON.parse(text);
-	} catch {
-		return new Response(text || "Native bridge error", { status: 502 });
-	}
-	const status = typeof envelope.status === "number" ? envelope.status : envelope.ok === false ? 500 : 200;
-	const body = envelope.body;
-	const payload = body === null || body === void 0 ? "" : typeof body === "string" ? body : JSON.stringify(body);
-	return new Response(payload, {
-		status,
-		headers: { "Content-Type": "application/json" }
-	});
-}
-/** Keep only the path/query the JNI bridge understands. */
-function nativePath(input) {
-	const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-	try {
-		const url = new URL(raw, "https://appassets.androidplatform.net");
-		return `${url.pathname}${url.search}`;
-	} catch {
-		return raw;
-	}
-}
-/**
-* Install the native transport when the Java bridge exists.
-* Returns `true` when the Android shell was detected.
-*/
-function installAndroidTransport() {
-	const bridge = androidBridge();
-	if (!bridge) return false;
-	setFetchTransport((input, init) => {
-		const method = (init?.method ?? "GET").toUpperCase();
-		const body = typeof init?.body === "string" ? init.body : "";
-		try {
-			return Promise.resolve(envelopeToResponse(bridge.request(method, nativePath(input), body)));
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			return Promise.resolve(new Response(JSON.stringify({
-				ok: false,
-				error: message
-			}), {
-				status: 500,
-				headers: { "Content-Type": "application/json" }
-			}));
-		}
-	});
-	return true;
-}
-/**
-* Save generated text (TSFEN, PGN, JSON, logs) through the Android shell.
-* Returns `false` outside the APK so callers keep the browser download path.
-*/
-function androidSaveText(filename, mime, contents) {
-	const bridge = androidBridge();
-	if (!bridge?.saveText) return false;
-	try {
-		return bridge.saveText(filename, mime, contents);
-	} catch {
-		return false;
-	}
-}
-/**
-* Clipboard write with a native fallback: older Android WebViews ship without
-* `navigator.clipboard`, but the Java shell can always fill the clipboard.
-*/
-async function copyText(text) {
-	try {
-		await navigator.clipboard.writeText(text);
-		return;
-	} catch (error) {
-		if (androidBridge()?.copyText?.(text)) return;
-		throw error;
-	}
 }
 // src/game/export.ts
 /** Marker that identifies a file written by the web GUI. */
@@ -17071,8 +16970,6 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // src/main.ts
-/** Route `/api/*` through the JNI bridge before any request can fire. */
-var isAndroid = installAndroidTransport();
 var canvas = document.getElementById("board-canvas");
 var ctx = canvas.getContext("2d");
 if (!ctx) throw new Error("2D canvas context is not available in this browser");
@@ -17112,9 +17009,8 @@ state.subscribe(() => {
 });
 var $ = (id) => document.getElementById(id);
 var select = (id) => $(id);
-/** Start a download, or save through the Android shell when it hosts the UI. */
+/** Start a browser download for generated text (TSFEN, JSON, PGN…). */
 function downloadText(contents, filename, type) {
-	if (androidSaveText(filename, type, contents)) return;
 	const blob = new Blob([contents], { type });
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
@@ -17231,7 +17127,7 @@ function downloadTheme() {
 }
 async function copyTheme(text, label) {
 	try {
-		await copyText(text);
+		await navigator.clipboard.writeText(text);
 		setThemeMessage(`${label} copied to clipboard.`);
 	} catch {
 		setThemeMessage("Clipboard blocked — select the JSON in the Load / share panel instead.");
@@ -17452,7 +17348,7 @@ $("btn-load").addEventListener("click", async () => {
 });
 $("btn-copy").addEventListener("click", async () => {
 	try {
-		await copyText(tsfenBox.value);
+		await navigator.clipboard.writeText(tsfenBox.value);
 		state.announce("TSFEN copied to clipboard", "success");
 	} catch {
 		tsfenBox.select();
@@ -17628,7 +17524,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-BqhAeTZJ.js");
+			const { wasmLoadNetwork } = await import("./wasm-B5uc7J8J.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -17661,7 +17557,12 @@ var devTargets = {
 };
 document.getElementById("dev-refresh-logs")?.addEventListener("click", () => void refreshDiagnostics());
 document.getElementById("dev-export-logs")?.addEventListener("click", () => {
-	downloadText(JSON.stringify(lastLogs, null, 2), `taikyoku-logs-${Date.now()}.json`, "application/json");
+	const blob = new Blob([JSON.stringify(lastLogs, null, 2)], { type: "application/json" });
+	const a = document.createElement("a");
+	a.href = URL.createObjectURL(blob);
+	a.download = `taikyoku-logs-${Date.now()}.json`;
+	a.click();
+	URL.revokeObjectURL(a.href);
 	state.announce("Logs exported", "success");
 });
 document.getElementById("dev-toggle-auto")?.addEventListener("click", (event) => {
@@ -17687,7 +17588,7 @@ document.querySelectorAll(".dev-filter button").forEach((btn) => {
 });
 document.getElementById("dev-copy-config")?.addEventListener("click", () => {
 	fetchConfig().then((cfg) => {
-		copyText(JSON.stringify(cfg, null, 2)).then(() => {
+		navigator.clipboard.writeText(JSON.stringify(cfg, null, 2)).then(() => {
 			state.announce("Server config copied", "success");
 		});
 	});
@@ -17696,7 +17597,7 @@ Object.entries(devTargets).forEach(([id, cmd]) => {
 	const btn = document.getElementById(id);
 	if (!btn) return;
 	btn.addEventListener("click", () => {
-		copyText(cmd).then(() => {
+		navigator.clipboard.writeText(cmd).then(() => {
 			state.announce(`Copied: ${cmd}`, "success");
 		});
 	});
@@ -17747,17 +17648,10 @@ document.addEventListener("keydown", (event) => {
 async function bootstrap() {
 	const requested = new URLSearchParams(location.search).get("engine");
 	const isTauri = "__TAURI_INTERNALS__" in window || location.protocol === "tauri:";
-	let useWasm = !isAndroid && requested === "wasm";
-	if (isAndroid) {
-		setApiBackend(null);
-		const badge = document.getElementById("engine-mode");
-		if (badge) {
-			badge.hidden = false;
-			badge.textContent = "ANDROID";
-		}
-	} else if (isTauri && requested !== "wasm") {
+	let useWasm = requested === "wasm";
+	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-LS7NwXn_.js");
+			const { createTauriBackend } = await import("./tauri-C5QcAolw.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -17781,7 +17675,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-BqhAeTZJ.js");
+			const { createWasmBackend } = await import("./wasm-B5uc7J8J.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
@@ -17808,7 +17702,6 @@ async function bootstrap() {
 	syncAppearance();
 	await state.init();
 	if (isTauri && requested !== "wasm") state.announce("Native Tauri engine", "success");
-	else if (isAndroid) state.announce("Native Android engine", "success");
 	else if (useWasm) state.announce("WebAssembly mode — no server required", "success");
 }
 bootstrap().catch((err) => {

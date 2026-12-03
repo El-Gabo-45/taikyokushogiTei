@@ -91,9 +91,10 @@ See [docs/WEB.md](docs/WEB.md#docker) for LAN/public deployment settings.
 ### Android compatibility
 
 The Tauri Android build uses Android 7/API 24 or newer. A separate Java
-interface supports Android 4.4/API 19 through Android 6/API 23: it embeds the
-same web frontend as the browser/WASM build in a WebView and calls the Rust
-engine through JNI (no second UI to keep in sync):
+interface supports Android 4.4/API 19 through Android 6/API 23: it is a real
+native Android UI (Canvas board + native widgets) that calls the same Rust
+engine through JNI, with the same board, panels, controls and game features as
+the web build:
 
 ```bash
 make android-legacy-apk

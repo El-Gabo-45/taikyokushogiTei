@@ -67,14 +67,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // The legacy app is a shell around the same built frontend as the web
-    // deployment: package web/dist as APK assets instead of keeping a second,
-    // hand-written UI that can drift from it. CI checks out the committed
-    // web/dist; `make pages` refreshes it locally.
-    sourceSets {
-        main {
-            assets.srcDirs += file("$rootDir/../web/dist")
-        }
+    // Piece labels are Japanese kanji embedded as UTF-8 source; never let
+    // javac fall back to the host locale.
+    tasks.withType(JavaCompile) {
+        options.encoding = "UTF-8"
     }
 }
 

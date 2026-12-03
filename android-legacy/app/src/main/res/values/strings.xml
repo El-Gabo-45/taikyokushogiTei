@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Taikyoku Shogi Tei</string>
+    <string name="mode_native">NATIVE</string>
+    <string name="status_starting">Starting engine…</string>
+    <string name="new_game">New</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="ai_move">AI move</string>
+    <string name="flip">Flip</string>
+    <string name="fit">Fit</string>
+    <string name="zoom_out">−</string>
+    <string name="zoom_in">+</string>
+    <string name="tap_piece">Tap a piece to see its legal moves.</string>
+    <string name="move_log">Move log</string>
+    <string name="no_moves">No moves yet</string>
 </resources>

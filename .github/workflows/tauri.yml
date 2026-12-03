@@ -250,11 +250,6 @@ jobs:
             unzip -l "$apk" | grep -q 'lib/arm64-v8a/libtaikyokushogi.so'
             ! unzip -l "$apk" | grep -q 'lib/armeabi-v7a/'
           done
-          for apk in android-legacy/signed-apks/*.apk; do
-            # Same frontend as the web/WASM build, packaged as APK assets.
-            unzip -l "$apk" | grep -q 'assets/index.html'
-            unzip -l "$apk" | grep -q 'assets/assets/index-.*\.js'
-          done
       - name: Upload Java interface APKs
         uses: actions/upload-artifact@v4
         with:

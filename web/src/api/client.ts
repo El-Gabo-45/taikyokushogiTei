@@ -98,22 +98,6 @@ function sessionId(): string {
 	return id;
 }
 
-/**
- * Optional transport override. The legacy Android app routes these calls
- * through its JNI bridge; browsers and Tauri leave it `null` and use `fetch`.
- */
-export type FetchTransport = (
-	input: string,
-	init?: RequestInit,
-) => Promise<Response>;
-
-let fetchTransport: FetchTransport | null = null;
-
-/** Replace the HTTP transport for every client call (`null` restores `fetch`). */
-export function setFetchTransport(transport: FetchTransport | null): void {
-	fetchTransport = transport;
-}
-
 async function request<T>(
 	path: string,
 	schema: ZodType<T>,
@@ -121,11 +105,9 @@ async function request<T>(
 ): Promise<T> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-	const doFetch: FetchTransport =
-		fetchTransport ?? ((input, options) => fetch(input, options));
 
 	try {
-		const res = await doFetch(`${BASE}${path}`, {
+		const res = await fetch(`${BASE}${path}`, {
 			headers: {
 				Accept: "application/json",
 				"X-Session-Id": sessionId(),

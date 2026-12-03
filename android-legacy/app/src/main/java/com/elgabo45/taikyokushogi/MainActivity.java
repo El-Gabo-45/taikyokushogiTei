@@ -1,547 +1,713 @@
 package com.elgabo45.taikyokushogi;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.net.Uri;
-import android.os.Build;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.view.View;
-import android.view.ViewGroup;
-import android.webkit.JavascriptInterface;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
+import android.widget.Button;
+import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.elgabo45.taikyokushogi.bridge.NativeBridge;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Legacy Android shell around the *same* web frontend the browser/WASM build
- * uses. The APK serves web/dist from its assets under a synthetic HTTPS origin
- * and exposes the native Rust router through a small JNI bridge, so the UI,
- * controls, panels and behaviour are identical to the web version.
+ * Native Android interface for Taikyoku Shogi.
+ *
+ * This is a real Android UI (custom Canvas board + native widgets), not a
+ * WebView. It calls the same Rust router as the web frontend through the JNI
+ * `NativeBridge`, so the rules, legal-move generation, evaluation, repetition
+ * detection and AI search are the exact engine ones.
  */
-public final class MainActivity extends Activity {
-    private static final String TAG = "TaikyokuLegacy";
-    private static final String HOST = "appassets.androidplatform.net";
-    private static final String ORIGIN = "https://" + HOST + "/";
-    private static final int FILE_CHOOSER_REQUEST = 4101;
-    private static final int BACKGROUND_COLOR = Color.rgb(0x1a, 0x1a, 0x2e);
+public final class MainActivity extends Activity implements BoardView.Listener {
+    private static final String TAG = "TaikyokuNative";
+    private static final int AI_DEPTH = 3;
+    private static final long AI_TIME_MS = 30_000L;
+    private static final int MOVE_LOG_LIMIT = 120;
+    private static final int NO_PROGRESS_DRAW_PLIES = 1000;
 
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Object engineLock = new Object();
-    /** Runs JNI requests off the WebView thread (AI searches can take seconds). */
-    private final ExecutorService nativeExecutor = Executors.newCachedThreadPool();
+    // One process-wide engine thread: every JNI call is serialised even across
+    // activity recreation (rotation), so the shared router state is never
+    // touched by two requests at once.
+    private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
 
-    private WebView webView;
-    private TextView fatalView;
-    private ValueCallback<Uri[]> filePathCallback;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final List<Button> buttons = new ArrayList<>();
+    private final List<MoveChoice> legalTargets = new ArrayList<>();
+
+    private BoardView boardView;
+    private TextView badgeView;
+    private TextView statusView;
+    private TextView infoView;
+    private TextView selectionView;
+    private TextView messageView;
+    private TextView moveLogView;
+    private ProgressBar progressView;
 
     private boolean engineReady;
     private String engineError;
+    private JSONObject state;
+    private JSONObject engineInfo;
+    private JSONObject lastSearch;
+    private int sideToMove;
+    private boolean busy;
+    private int selectedRow = -1;
+    private int selectedCol = -1;
 
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setBackgroundDrawable(new ColorDrawable(BACKGROUND_COLOR));
+        setContentView(R.layout.activity_main);
+        bindViews();
+        wireButtons();
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BACKGROUND_COLOR);
+        boardView.setListener(this);
+        badgeView.setText("NATIVE");
+        setBusy(true);
+        showMessage("Starting the Rust engine…", false);
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(BACKGROUND_COLOR);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        root.addView(
-            webView,
-            new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        );
+        ENGINE.execute(new Runnable() {
+            @Override public void run() {
+                initializeEngine();
+            }
+        });
+    }
 
-        fatalView = new TextView(this);
-        fatalView.setBackgroundColor(BACKGROUND_COLOR);
-        fatalView.setTextColor(Color.rgb(0xe0, 0xe0, 0xe0));
-        fatalView.setTextSize(16);
-        fatalView.setPadding(32, 32, 32, 32);
-        fatalView.setVisibility(View.GONE);
-        fatalView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        root.addView(
-            fatalView,
-            new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        );
+    private void bindViews() {
+        boardView = (BoardView) findViewById(R.id.board);
+        badgeView = (TextView) findViewById(R.id.engine_badge);
+        statusView = (TextView) findViewById(R.id.status);
+        infoView = (TextView) findViewById(R.id.info);
+        selectionView = (TextView) findViewById(R.id.selection);
+        messageView = (TextView) findViewById(R.id.message);
+        moveLogView = (TextView) findViewById(R.id.move_log);
+        progressView = (ProgressBar) findViewById(R.id.progress);
+    }
 
-        setContentView(root);
-        configureWebView();
+    private void wireButtons() {
+        addButton(R.id.new_game, new Runnable() {
+            @Override public void run() { newGame(); }
+        });
+        addButton(R.id.undo, new Runnable() {
+            @Override public void run() { undo(); }
+        });
+        addButton(R.id.redo, new Runnable() {
+            @Override public void run() { redo(); }
+        });
+        addButton(R.id.ai_move, new Runnable() {
+            @Override public void run() { aiMove(); }
+        });
+        addButton(R.id.flip, new Runnable() {
+            @Override public void run() { boardView.toggleFlip(); }
+        });
+        addButton(R.id.fit, new Runnable() {
+            @Override public void run() { boardView.fit(); }
+        });
+        addButton(R.id.zoom_out, new Runnable() {
+            @Override public void run() { boardView.zoom(0.8f); }
+        });
+        addButton(R.id.zoom_in, new Runnable() {
+            @Override public void run() { boardView.zoom(1.25f); }
+        });
+    }
 
-        // Warm up the native engine off the UI thread. The bridge also calls
-        // ensureEngine(), so the first request waits instead of racing this.
-        new Thread(
-            new Runnable() {
-                @Override public void run() {
-                    if (!ensureEngine()) {
-                        final String message = engineError;
-                        mainHandler.post(new Runnable() {
-                            @Override public void run() {
-                                showFatal(
-                                    "The native Rust engine could not start.\n\n" +
-                                    (message == null ? "" : message)
-                                );
+    private void addButton(int id, final Runnable action) {
+        Button button = (Button) findViewById(id);
+        buttons.add(button);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) {
+                if (busy) return;
+                action.run();
+            }
+        });
+    }
+
+    // ── Engine lifecycle ─────────────────────────────────────────────
+
+    private void initializeEngine() {
+        boolean ready;
+        String failure = null;
+        try {
+            ready = NativeBridge.initialize();
+        } catch (Throwable error) {
+            ready = false;
+            failure = describe(error);
+        }
+        final boolean initialized = ready;
+        final String error = failure;
+        ui.post(new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                engineReady = initialized;
+                engineError = error;
+                if (!initialized) {
+                    badgeView.setText("ENGINE ERROR");
+                    setBusy(false);
+                    showMessage(
+                        "The native Rust engine could not start" +
+                        (error == null ? "." : ": " + error),
+                        true
+                    );
+                    return;
+                }
+                badgeView.setText("NATIVE");
+                loadEngineInfo();
+                loadState();
+            }
+        });
+    }
+
+    private void loadEngineInfo() {
+        request("GET", "/api/engine-info", "", new Callback() {
+            @Override public void done(JSONObject body, String error) {
+                if (error != null) return;
+                engineInfo = body;
+                updatePanels();
+            }
+        });
+    }
+
+    private void loadState() {
+        setBusy(true);
+        showMessage("Loading position…", false);
+        request("GET", "/api/state", "", new Callback() {
+            @Override public void done(JSONObject body, String error) {
+                if (error != null) {
+                    setBusy(false);
+                    showMessage(error, true);
+                    return;
+                }
+                applyBoard(body, null);
+            }
+        });
+    }
+
+    // ── Engine requests ──────────────────────────────────────────────
+
+    private interface Callback {
+        void done(JSONObject body, String error);
+    }
+
+    /**
+     * Run one router request on the single engine thread. Keeping a single
+     * thread serialises board mutations (the router state is shared) and keeps
+     * AI searches from blocking the UI thread.
+     */
+    private void request(
+        final String method,
+        final String path,
+        final String body,
+        final Callback callback
+    ) {
+        ENGINE.execute(new Runnable() {
+            @Override public void run() {
+                JSONObject payload = null;
+                String failure = null;
+                if (!engineReady) {
+                    failure = engineError == null
+                        ? "The native engine is not initialized"
+                        : engineError;
+                } else {
+                    try {
+                        String raw = NativeBridge.request(
+                            method,
+                            path,
+                            body == null ? "" : body
+                        );
+                        JSONObject envelope = new JSONObject(raw);
+                        payload = envelope.optJSONObject("body");
+                        if (!envelope.optBoolean("ok", false)) {
+                            String message = payload == null
+                                ? null
+                                : payload.optString("error", null);
+                            if (message == null || message.isEmpty()) {
+                                message = envelope.optString("error", null);
                             }
-                        });
+                            failure = message == null || message.isEmpty()
+                                ? "HTTP " + envelope.optInt("status", 0)
+                                : message;
+                        }
+                        if (payload == null) payload = new JSONObject();
+                    } catch (Throwable error) {
+                        failure = describe(error);
                     }
                 }
-            },
-            "taikyoku-engine-init"
-        ).start();
-
-        if (savedInstanceState == null) {
-            webView.loadUrl(ORIGIN + "index.html");
-        } else {
-            webView.restoreState(savedInstanceState);
-        }
-    }
-
-    // ── WebView setup ────────────────────────────────────────────────
-
-    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
-    private void configureWebView() {
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
-        settings.setLoadWithOverviewMode(true);
-        settings.setUseWideViewPort(true);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(true);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        if (Build.VERSION.SDK_INT >= 21) {
-            settings.setMixedContentMode(
-                WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            );
-        }
-
-        webView.addJavascriptInterface(new Bridge(), "TaikyokuAndroid");
-
-        if (Build.VERSION.SDK_INT >= 21) {
-            webView.setWebViewClient(new AssetClient21());
-            webView.setWebChromeClient(new ChromeClient21());
-        } else {
-            webView.setWebViewClient(new AssetClient());
-            webView.setWebChromeClient(new ChromeClient());
-        }
-    }
-
-    // ── Native engine bridge ─────────────────────────────────────────
-
-    /** Initialise once; concurrent bridge calls block here instead of racing. */
-    private boolean ensureEngine() {
-        synchronized (engineLock) {
-            if (engineReady) return true;
-            if (engineError != null) return false;
-            try {
-                engineReady = NativeBridge.initialize();
-                if (!engineReady) {
-                    engineError = "NativeBridge.initialize() returned false";
-                }
-            } catch (Throwable error) {
-                engineError = error.getClass().getSimpleName() +
-                    (error.getMessage() == null ? "" : ": " + error.getMessage());
-            }
-            return engineReady;
-        }
-    }
-
-    private static String errorEnvelope(String message) {
-        JSONObject body = new JSONObject();
-        try {
-            body.put("error", message);
-        } catch (Exception ignored) {
-            // JSONObject only throws for non-finite numbers; a string is safe.
-        }
-        JSONObject envelope = new JSONObject();
-        try {
-            envelope.put("ok", false);
-            envelope.put("status", 500);
-            envelope.put("body", body);
-        } catch (Exception ignored) {
-            return "{\"ok\":false,\"status\":500,\"body\":{\"error\":\"native bridge error\"}}";
-        }
-        return envelope.toString();
-    }
-
-    /** Run one API call on the native router and serialise the envelope. */
-    private String handleRequest(String method, String path, String body) {
-        if (!ensureEngine()) {
-            return errorEnvelope(
-                "Native engine unavailable" +
-                (engineError == null ? "" : ": " + engineError)
-            );
-        }
-        try {
-            return NativeBridge.request(
-                method == null ? "GET" : method,
-                path == null ? "/api/health" : path,
-                body == null ? "" : body
-            );
-        } catch (Throwable error) {
-            return errorEnvelope(error.toString());
-        }
-    }
-
-    /** Methods visible as `window.TaikyokuAndroid` in the web page. */
-    public final class Bridge {
-        /**
-         * Asynchronous request used by the web transport: returns immediately,
-         * then evaluates `__taikyokuBridgeResolve(id, envelope)` on the UI
-         * thread. This keeps the page responsive during AI searches.
-         */
-        @JavascriptInterface
-        public void requestAsync(
-            final String id,
-            final String method,
-            final String path,
-            final String body
-        ) {
-            try {
-                nativeExecutor.execute(new Runnable() {
+                final JSONObject result = payload;
+                final String error = failure;
+                ui.post(new Runnable() {
                     @Override public void run() {
-                        final String result = handleRequest(method, path, body);
-                        mainHandler.post(new Runnable() {
-                            @Override public void run() {
-                                WebView view = webView;
-                                if (view == null) return;
-                                String script =
-                                    "window.__taikyokuBridgeResolve(" +
-                                    JSONObject.quote(id) + "," +
-                                    JSONObject.quote(result) + ");";
-                                view.evaluateJavascript(script, null);
-                            }
-                        });
+                        if (isFinishing() || isDestroyed()) return;
+                        callback.done(result, error);
                     }
                 });
-            } catch (RuntimeException error) {
-                // The activity is going away and the executor was shut down;
-                // there is no page left to answer.
-                Log.w(TAG, "native request rejected", error);
             }
-        }
-
-        /** Synchronous compatibility form (older shells, harnesses). */
-        @JavascriptInterface
-        public String request(String method, String path, String body) {
-            return handleRequest(method, path, body);
-        }
-
-        @JavascriptInterface
-        public boolean saveText(String filename, String mime, String contents) {
-            return MainActivity.this.saveText(filename, contents);
-        }
-
-        @JavascriptInterface
-        public boolean copyText(String text) {
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(
-                Context.CLIPBOARD_SERVICE
-            );
-            if (clipboard == null) return false;
-            clipboard.setPrimaryClip(
-                ClipData.newPlainText("Taikyoku Shogi Tei", text)
-            );
-            return true;
-        }
-
-        @JavascriptInterface
-        public String platform() {
-            return "Android " + Build.VERSION.RELEASE + " (" + Build.CPU_ABI + ")";
-        }
+        });
     }
 
-    // ── Saving exported games ────────────────────────────────────────
+    // ── Game actions ─────────────────────────────────────────────────
 
-    private boolean saveText(String filename, String contents) {
-        String safe = filename == null ? "taikyoku.txt" : filename;
-        safe = safe.replaceAll("[^A-Za-z0-9._-]", "_");
-        if (safe.isEmpty()) safe = "taikyoku.txt";
-        try {
-            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dir == null) dir = new File(getFilesDir(), "downloads");
-            if (!dir.exists() && !dir.mkdirs()) return false;
-            File output = new File(dir, safe);
-            FileOutputStream stream = new FileOutputStream(output);
-            try {
-                stream.write(contents.getBytes(StandardCharsets.UTF_8));
-            } finally {
-                stream.close();
-            }
-            final String path = output.getAbsolutePath();
-            mainHandler.post(new Runnable() {
-                @Override public void run() {
-                    Toast.makeText(
-                        MainActivity.this,
-                        "Saved " + path,
-                        Toast.LENGTH_LONG
-                    ).show();
+    private void newGame() {
+        setBusy(true);
+        showMessage("Starting a new game…", false);
+        request("POST", "/api/new-game", "{}", new Callback() {
+            @Override public void done(JSONObject body, String error) {
+                if (error != null) {
+                    setBusy(false);
+                    showMessage(error, true);
+                    return;
                 }
-            });
-            return true;
-        } catch (Exception error) {
-            Log.w(TAG, "could not save " + safe, error);
-            return false;
-        }
+                lastSearch = null;
+                loadState();
+            }
+        });
     }
 
-    // ── Asset serving ────────────────────────────────────────────────
-
-    private boolean serveable(Uri uri) {
-        return uri != null &&
-            "https".equals(uri.getScheme()) &&
-            HOST.equals(uri.getHost());
+    private void undo() {
+        setBusy(true);
+        showMessage("Undoing one move…", false);
+        request("POST", "/api/undo", "{\"plies\":1}", new Callback() {
+            @Override public void done(JSONObject body, String error) {
+                if (error != null) {
+                    setBusy(false);
+                    showMessage(error, true);
+                    return;
+                }
+                if (!body.optBoolean("ok", false)) {
+                    setBusy(false);
+                    showMessage(body.optString("error", "Nothing to undo"), true);
+                    return;
+                }
+                lastSearch = null;
+                JSONObject next = body.optJSONObject("board");
+                if (next != null) applyBoard(next, null);
+                else loadState();
+            }
+        });
     }
 
-    private WebResourceResponse serve(Uri uri) {
-        String path = uri.getPath();
-        if (path == null || path.isEmpty() || "/".equals(path)) {
-            path = "/index.html";
-        }
-        if (path.startsWith("/")) path = path.substring(1);
+    private void redo() {
+        setBusy(true);
+        showMessage("Redoing one move…", false);
+        request("POST", "/api/forward", "{\"plies\":1}", new Callback() {
+            @Override public void done(JSONObject body, String error) {
+                if (error != null) {
+                    setBusy(false);
+                    showMessage(error, true);
+                    return;
+                }
+                if (!body.optBoolean("ok", false)) {
+                    setBusy(false);
+                    showMessage(body.optString("error", "Nothing to redo"), true);
+                    return;
+                }
+                lastSearch = null;
+                JSONObject next = body.optJSONObject("board");
+                if (next != null) applyBoard(next, null);
+                else loadState();
+            }
+        });
+    }
+
+    private void aiMove() {
+        JSONObject body = new JSONObject();
         try {
-            InputStream stream = getAssets().open(path);
-            String mime = mimeType(path);
-            String encoding = isText(path) ? "utf-8" : null;
-            return new WebResourceResponse(mime, encoding, stream);
-        } catch (IOException missing) {
-            return missing(path);
+            body.put("depth", AI_DEPTH);
+            body.put("time_limit", AI_TIME_MS);
+        } catch (Exception error) {
+            showMessage(describe(error), true);
+            return;
         }
+        setBusy(true);
+        showMessage("AI is thinking (depth " + AI_DEPTH + ")…", false);
+        request("POST", "/api/ai-move", body.toString(), new Callback() {
+            @Override public void done(JSONObject response, String error) {
+                if (error != null) {
+                    setBusy(false);
+                    showMessage(error, true);
+                    loadState();
+                    return;
+                }
+                JSONObject search = response.optJSONObject("search");
+                if (search != null) lastSearch = search;
+                if (!response.optBoolean("ok", false)) {
+                    setBusy(false);
+                    showMessage(
+                        response.optString("error", "No AI move available"),
+                        true
+                    );
+                    loadState();
+                    return;
+                }
+                JSONObject next = response.optJSONObject("board");
+                if (next != null) {
+                    applyBoard(next, response.optJSONObject("last_move"));
+                } else {
+                    loadState();
+                }
+            }
+        });
     }
 
-    private static WebResourceResponse missing(String path) {
-        byte[] empty = new byte[0];
-        if (Build.VERSION.SDK_INT >= 21) {
-            return new WebResourceResponse(
-                "text/plain",
-                "utf-8",
-                404,
-                "Not Found",
-                Collections.<String, String>emptyMap(),
-                new ByteArrayInputStream(empty)
-            );
+    // ── Board interaction ────────────────────────────────────────────
+
+    @Override
+    public void onSquareTapped(int row, int col) {
+        if (busy || state == null) return;
+        BoardView.Cell cell = boardView.pieceAt(row, col);
+
+        if (boardView.isGameOver()) {
+            if (cell != null) inspect(cell, row, col);
+            else selectionView.setText("Game over · press New game to play again.");
+            return;
         }
-        return new WebResourceResponse(
-            "text/plain",
-            "utf-8",
-            new ByteArrayInputStream(empty)
+
+        if (selectedRow >= 0) {
+            List<MoveChoice> matches = new ArrayList<>();
+            for (MoveChoice move : legalTargets) {
+                if (move.toRow == row && move.toCol == col) matches.add(move);
+            }
+            if (!matches.isEmpty()) {
+                chooseTarget(matches);
+                return;
+            }
+            if (cell != null && cell.color == sideToMove) {
+                select(row, col, cell);
+                return;
+            }
+            clearSelection();
+            if (cell != null) inspect(cell, row, col);
+            else selectionView.setText("Empty square (" + row + ", " + col + ")");
+            return;
+        }
+
+        if (cell == null) {
+            boardView.setInspect(-1, -1);
+            selectionView.setText("Empty square (" + row + ", " + col + ")");
+            return;
+        }
+        inspect(cell, row, col);
+        if (cell.color == sideToMove) select(row, col, cell);
+    }
+
+    private void select(final int row, final int col, final BoardView.Cell cell) {
+        selectedRow = row;
+        selectedCol = col;
+        legalTargets.clear();
+        boardView.setSelection(row, col);
+        boardView.setLegalTargets(legalTargets);
+        selectionView.setText(describe(cell) + " · loading moves…");
+
+        request("GET", "/api/moves?r=" + row + "&c=" + col, "", new Callback() {
+            @Override public void done(JSONObject body, String error) {
+                if (selectedRow != row || selectedCol != col) return;
+                if (error != null) {
+                    selectionView.setText(describe(cell) + " · " + error);
+                    return;
+                }
+                legalTargets.clear();
+                JSONArray moves = body.optJSONArray("moves");
+                if (moves != null) {
+                    for (int i = 0; i < moves.length(); i++) {
+                        JSONObject move = moves.optJSONObject(i);
+                        if (move != null) legalTargets.add(MoveChoice.fromJson(move));
+                    }
+                }
+                boardView.setLegalTargets(legalTargets);
+                selectionView.setText(
+                    describe(cell) + " · " + legalTargets.size() + " legal move(s)"
+                );
+            }
+        });
+    }
+
+    private void inspect(BoardView.Cell cell, int row, int col) {
+        boardView.setInspect(row, col);
+        selectionView.setText(
+            describe(cell) + " at (" + row + ", " + col + ")"
         );
     }
 
-    private static boolean isText(String path) {
-        return path.endsWith(".html") ||
-            path.endsWith(".htm") ||
-            path.endsWith(".js") ||
-            path.endsWith(".mjs") ||
-            path.endsWith(".css") ||
-            path.endsWith(".json") ||
-            path.endsWith(".map") ||
-            path.endsWith(".svg") ||
-            path.endsWith(".xml") ||
-            path.endsWith(".txt");
+    private void clearSelection() {
+        selectedRow = -1;
+        selectedCol = -1;
+        legalTargets.clear();
+        boardView.clearSelection();
     }
 
-    private static String mimeType(String path) {
-        if (path.endsWith(".js") || path.endsWith(".mjs")) return "text/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".html") || path.endsWith(".htm")) return "text/html";
-        if (path.endsWith(".json") || path.endsWith(".map")) return "application/json";
-        if (path.endsWith(".wasm")) return "application/wasm";
-        if (path.endsWith(".svg")) return "image/svg+xml";
-        if (path.endsWith(".png")) return "image/png";
-        if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
-        if (path.endsWith(".webp")) return "image/webp";
-        if (path.endsWith(".gif")) return "image/gif";
-        if (path.endsWith(".ico")) return "image/x-icon";
-        if (path.endsWith(".woff2")) return "font/woff2";
-        if (path.endsWith(".woff")) return "font/woff";
-        if (path.endsWith(".ttf")) return "font/ttf";
-        if (path.endsWith(".xml")) return "application/xml";
-        if (path.endsWith(".txt")) return "text/plain";
-        return "application/octet-stream";
-    }
-
-    /** Open external links in the real browser, never inside the trusted shell. */
-    private boolean handleExternal(String url) {
-        Uri uri = Uri.parse(url);
-        if (serveable(uri)) return false;
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, uri));
-        } catch (Exception ignored) {
-            // No browser/activity for this scheme: keep the game where it is.
-        }
-        return true;
-    }
-
-    /** API 19 client (no WebResourceRequest yet). */
-    private class AssetClient extends WebViewClient {
-        @Override
-        public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
-            Uri uri = Uri.parse(url);
-            if (!serveable(uri)) return null;
-            return serve(uri);
+    /** Resolve promotion/igui ambiguity, then play the chosen move. */
+    private void chooseTarget(List<MoveChoice> matches) {
+        if (matches.size() == 1) {
+            play(matches.get(0));
+            return;
         }
 
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, String url) {
-            return handleExternal(url);
+        boolean hasPromotion = false;
+        boolean hasPlain = false;
+        for (MoveChoice move : matches) {
+            if (move.promotion) hasPromotion = true;
+            else hasPlain = true;
         }
-    }
-
-    /** API 21+ client: same behaviour with request objects and headers. */
-    private final class AssetClient21 extends AssetClient {
-        @Override
-        public WebResourceResponse shouldInterceptRequest(
-            WebView view,
-            WebResourceRequest request
-        ) {
-            Uri uri = request.getUrl();
-            if (!serveable(uri)) return null;
-            return serve(uri);
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(
-            WebView view,
-            WebResourceRequest request
-        ) {
-            return handleExternal(request.getUrl().toString());
-        }
-    }
-
-    /** Console + file input support. */
-    private static class ChromeClient extends WebChromeClient {
-        @Override
-        public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
-            Log.d(TAG, message.message() + " (" + message.sourceId() + ":" +
-                message.lineNumber() + ")");
-            return true;
-        }
-    }
-
-    /** API 21+ file chooser: theme import and any other `<input type=file>`. */
-    private final class ChromeClient21 extends ChromeClient {
-        @Override
-        public boolean onShowFileChooser(
-            WebView view,
-            ValueCallback<Uri[]> callback,
-            FileChooserParams params
-        ) {
-            if (filePathCallback != null) {
-                filePathCallback.onReceiveValue(null);
-            }
-            filePathCallback = callback;
-            try {
-                Intent intent = params.createIntent();
-                startActivityForResult(
-                    Intent.createChooser(intent, "Select file"),
-                    FILE_CHOOSER_REQUEST
-                );
-                return true;
-            } catch (Exception error) {
-                filePathCallback = null;
-                Log.w(TAG, "file chooser unavailable", error);
-                return false;
-            }
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == FILE_CHOOSER_REQUEST) {
-            if (filePathCallback == null) return;
-            Uri[] result = null;
-            if (resultCode == RESULT_OK && data != null) {
-                ClipData clip = data.getClipData();
-                if (clip != null && clip.getItemCount() > 0) {
-                    result = new Uri[clip.getItemCount()];
-                    for (int i = 0; i < clip.getItemCount(); i++) {
-                        result[i] = clip.getItemAt(i).getUri();
+        if (matches.size() == 2 && hasPromotion && hasPlain) {
+            new AlertDialog.Builder(this)
+                .setTitle("Promote this piece?")
+                .setMessage("The move to this square can promote.")
+                .setPositiveButton("Promote", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        play(firstMatching(matches, true));
                     }
-                } else if (data.getData() != null) {
-                    result = new Uri[] { data.getData() };
+                })
+                .setNegativeButton("Do not promote", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        play(firstMatching(matches, false));
+                    }
+                })
+                .show();
+            return;
+        }
+
+        String[] labels = new String[matches.size()];
+        for (int i = 0; i < matches.size(); i++) {
+            labels[i] = matches.get(i).describe();
+        }
+        final List<MoveChoice> options = new ArrayList<>(matches);
+        new AlertDialog.Builder(this)
+            .setTitle("Choose a move")
+            .setItems(labels, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface dialog, int which) {
+                    play(options.get(which));
+                }
+            })
+            .show();
+    }
+
+    private MoveChoice firstMatching(List<MoveChoice> matches, boolean promotion) {
+        for (MoveChoice move : matches) {
+            if (move.promotion == promotion) return move;
+        }
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    private void play(MoveChoice move) {
+        if (move == null || selectedRow < 0) return;
+        final int fromRow = selectedRow;
+        final int fromCol = selectedCol;
+        clearSelection();
+        setBusy(true);
+        showMessage("Applying move…", false);
+
+        JSONObject body = new JSONObject();
+        try {
+            body.put("from", new JSONArray().put(fromRow).put(fromCol));
+            body.put("to", new JSONArray().put(move.toRow).put(move.toCol));
+            body.put("promotion", move.promotion);
+            if (move.midSq >= 0) body.put("mid_sq", move.midSq);
+            else body.put("mid_sq", JSONObject.NULL);
+        } catch (Exception error) {
+            setBusy(false);
+            showMessage(describe(error), true);
+            return;
+        }
+
+        request("POST", "/api/move", body.toString(), new Callback() {
+            @Override public void done(JSONObject response, String error) {
+                if (error != null) {
+                    setBusy(false);
+                    showMessage(error, true);
+                    loadState();
+                    return;
+                }
+                if (!response.optBoolean("ok", false)) {
+                    setBusy(false);
+                    showMessage(
+                        response.optString("error", "Illegal move"),
+                        true
+                    );
+                    loadState();
+                    return;
+                }
+                JSONObject next = response.optJSONObject("board");
+                if (next != null) {
+                    applyBoard(next, response.optJSONObject("last_move"));
+                } else {
+                    loadState();
                 }
             }
-            filePathCallback.onReceiveValue(result);
-            filePathCallback = null;
+        });
+    }
+
+    // ── Rendering the panels ─────────────────────────────────────────
+
+    private void applyBoard(JSONObject boardState, JSONObject lastMove) {
+        if (boardState == null) {
+            setBusy(false);
+            showMessage("The engine returned an empty position.", true);
             return;
         }
-        super.onActivityResult(requestCode, resultCode, data);
+        state = boardState;
+        sideToMove = boardState.optInt("side_to_move", 0);
+        boardView.applyState(boardState);
+        if (lastMove != null) boardView.setLastMove(lastMove);
+        else boardView.clearLastMove();
+        clearSelection();
+        updatePanels();
+        setBusy(false);
+        showMessage("Ready", false);
     }
 
-    private void showFatal(String message) {
-        if (fatalView == null) return;
-        if (webView != null) webView.setVisibility(View.GONE);
-        fatalView.setText(message);
-        fatalView.setVisibility(View.VISIBLE);
-    }
+    private void updatePanels() {
+        if (state == null) return;
+        int black = state.optInt("black_pieces", 0);
+        int white = state.optInt("white_pieces", 0);
+        boolean over = state.optBoolean("game_over", false);
 
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-            return;
+        if (over) {
+            statusView.setText("Game over · " + resultLabel() + drawSuffix());
+        } else {
+            statusView.setText(
+                (sideToMove == 0 ? "Black" : "White") + " to move · " +
+                black + " vs " + white + " pieces · move " +
+                state.optInt("move_number", 0)
+            );
         }
-        super.onBackPressed();
+
+        infoView.setText(buildInfo(black, white));
+        moveLogView.setText(buildMoveLog());
+        if (selectedRow < 0) {
+            selectionView.setText("Tap a piece to see its legal moves.");
+        }
     }
 
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        if (webView != null) webView.saveState(outState);
-        super.onSaveInstanceState(outState);
+    private String buildInfo(int black, int white) {
+        StringBuilder out = new StringBuilder();
+        out.append("Turn ")
+            .append(sideToMove == 0 ? "Black" : "White")
+            .append(" · move ")
+            .append(state.optInt("move_number", 0))
+            .append('\n');
+        out.append("Pieces ")
+            .append(black)
+            .append(" / ")
+            .append(white)
+            .append(" · material ")
+            .append(state.optInt("material_score", 0))
+            .append(" · eval ")
+            .append(state.optInt("eval_score", 0))
+            .append('\n');
+        out.append("No progress ")
+            .append(state.optInt("no_progress_plies", 0))
+            .append(" / ")
+            .append(NO_PROGRESS_DRAW_PLIES)
+            .append(" · repetition ")
+            .append(state.optInt("repetition_count", 0))
+            .append(" / ")
+            .append(state.optInt("repetition_limit", 3))
+            .append('\n');
+
+        if (engineInfo != null) {
+            out.append("Backend ")
+                .append(engineInfo.optString("eval_backend", "—"))
+                .append(" · hash ")
+                .append(engineInfo.optInt("hash_mb", 0))
+                .append(" MB · ")
+                .append(engineInfo.optInt("piece_types", 0))
+                .append(" piece types\n");
+            out.append("Engine ")
+                .append(engineInfo.optString("name", "Taikyoku Shogi Tei"))
+                .append(' ')
+                .append(engineInfo.optString("version", ""));
+            JSONArray techniques = engineInfo.optJSONArray("search_techniques");
+            if (techniques != null) {
+                out.append(" · ").append(techniques.length()).append(" techniques");
+            }
+            out.append('\n');
+        }
+
+        out.append("Search d")
+            .append(lastSearch == null ? "—" : lastSearch.optInt("depth", 0))
+            .append(" · score ")
+            .append(lastSearch == null ? "—" : lastSearch.optInt("score", 0))
+            .append(" · nodes ")
+            .append(lastSearch == null ? "—" : lastSearch.optLong("nodes", 0))
+            .append(" · ")
+            .append(lastSearch == null ? "—" : lastSearch.optLong("time_ms", 0))
+            .append(" ms");
+        return out.toString();
+    }
+
+    private String buildMoveLog() {
+        JSONArray log = state.optJSONArray("move_log");
+        if (log == null || log.length() == 0) return "No moves yet";
+        int start = Math.max(0, log.length() - MOVE_LOG_LIMIT);
+        StringBuilder out = new StringBuilder();
+        if (start > 0) {
+            out.append("… ").append(start).append(" earlier move(s)\n");
+        }
+        for (int i = start; i < log.length(); i++) {
+            if (i > start) out.append('\n');
+            out.append(log.optString(i, ""));
+        }
+        return out.toString();
+    }
+
+    private String resultLabel() {
+        String result = state.optString("game_result", "");
+        if ("black_wins".equals(result)) return "Black wins";
+        if ("white_wins".equals(result)) return "White wins";
+        if ("draw".equals(result)) return "Draw";
+        return "Finished";
+    }
+
+    private String drawSuffix() {
+        if (!"draw".equals(state.optString("game_result", ""))) return "";
+        if (state.optBoolean("repetition_reached", false)) return " (repetition)";
+        if (state.optInt("no_progress_plies", 0) >= NO_PROGRESS_DRAW_PLIES) {
+            return " (no progress)";
+        }
+        return "";
+    }
+
+    // ── UI helpers ───────────────────────────────────────────────────
+
+    private static String describe(BoardView.Cell cell) {
+        String name = cell.name.isEmpty() ? cell.piece : cell.name;
+        StringBuilder out = new StringBuilder();
+        out.append(name).append(" (").append(cell.piece).append(") · ");
+        out.append(cell.color == 0 ? "Black" : "White");
+        if (cell.royal) out.append(" · royal");
+        out.append(" · value ").append(cell.value);
+        return out.toString();
+    }
+
+    private void setBusy(boolean value) {
+        busy = value;
+        progressView.setVisibility(value ? View.VISIBLE : View.GONE);
+        for (Button button : buttons) button.setEnabled(!value);
+    }
+
+    private void showMessage(String text, boolean error) {
+        messageView.setTextColor(error ? 0xFFD9534F : 0xFF8A8FA8);
+        messageView.setText(text == null ? "" : text);
+    }
+
+    private static String describe(Throwable error) {
+        String message = error.getMessage();
+        return error.getClass().getSimpleName() +
+            (message == null ? "" : ": " + message);
     }
 
     @Override
     protected void onDestroy() {
-        nativeExecutor.shutdownNow();
-        if (webView != null) {
-            webView.removeJavascriptInterface("TaikyokuAndroid");
-            webView.setWebChromeClient(null);
-            webView.setWebViewClient(null);
-            webView.destroy();
-            webView = null;
-        }
+        if (boardView != null) boardView.setListener(null);
         super.onDestroy();
     }
 }

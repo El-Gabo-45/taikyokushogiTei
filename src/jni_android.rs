@@ -77,7 +77,11 @@ pub extern "system" fn Java_com_elgabo45_taikyokushogi_bridge_NativeBridge_nativ
         let mut request = Request::builder()
             .method(method)
             .uri(path)
-            .header("accept", "application/json");
+            .header("accept", "application/json")
+            // The Java app is a single client: pin one session id so every
+            // request shares its game even if the process was started in
+            // server session mode. Shared mode ignores the header.
+            .header("x-session-id", "native");
         let body = if body_text.trim().is_empty() {
             Body::empty()
         } else {
