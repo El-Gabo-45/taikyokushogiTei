@@ -228,7 +228,7 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 		sendMove: async (from, to, promotion = false, mid_sq = null) =>
 			applyMove(from, to, promotion, mid_sq),
 
-		sendAiMove: async (depth = 2, timeLimit = 30_000) => {
+		sendAiMove: async (depth = 3, timeLimit = 30_000) => {
 			const result = parse<SearchJson>(engine.search(depth, timeLimit));
 			if (!result.best_move) {
 				return {

@@ -273,7 +273,7 @@ export function sendMove(
 
 /** Ask the AI to search and apply a move. `depth = 0` means random. */
 export function sendAiMove(
-	depth = 2,
+	depth = 3,
 	timeLimit = 30_000,
 ): Promise<MoveResponse> {
 	if (activeBackend) return activeBackend.sendAiMove(depth, timeLimit);

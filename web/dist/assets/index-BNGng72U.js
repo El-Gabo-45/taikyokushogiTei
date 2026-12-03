@@ -5825,7 +5825,7 @@ function sendMove(from, to, promotion = false, mid_sq) {
 	});
 }
 /** Ask the AI to search and apply a move. `depth = 0` means random. */
-function sendAiMove(depth = 2, timeLimit = 3e4) {
+function sendAiMove(depth = 3, timeLimit = 3e4) {
 	if (activeBackend) return activeBackend.sendAiMove(depth, timeLimit);
 	return post("/api/ai-move", moveResponseSchema, {
 		depth,
@@ -6357,7 +6357,7 @@ var GameState = class {
 	settings = {
 		mode: "human_vs_ai",
 		humanColor: 0,
-		aiDepth: 2,
+		aiDepth: 3,
 		useKanji: true,
 		flip: false,
 		zoom: 1,
@@ -6369,7 +6369,7 @@ var GameState = class {
 		dragMove: true,
 		evalSide: "right",
 		controllers: ["human", "ai"],
-		controllerDepth: [2, 2],
+		controllerDepth: [3, 3],
 		useControllers: false
 	};
 	/** Arrows shown on the annotation overlay (analysis best move / candidates). */
@@ -17483,7 +17483,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-DVcUQkE9.js");
+			const { wasmLoadNetwork } = await import("./wasm-C-IrmeKq.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -17610,7 +17610,7 @@ async function bootstrap() {
 	let useWasm = requested === "wasm";
 	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-lHQBIICg.js");
+			const { createTauriBackend } = await import("./tauri-D874Z8yP.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -17634,7 +17634,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-DVcUQkE9.js");
+			const { createWasmBackend } = await import("./wasm-C-IrmeKq.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());

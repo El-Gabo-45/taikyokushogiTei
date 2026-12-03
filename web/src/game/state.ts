@@ -137,7 +137,7 @@ export class GameState {
 	settings: Settings = {
 		mode: "human_vs_ai",
 		humanColor: 0,
-		aiDepth: 2,
+		aiDepth: 3,
 		useKanji: true,
 		flip: false,
 		zoom: DEFAULT_ZOOM,
@@ -149,7 +149,7 @@ export class GameState {
 		dragMove: true,
 		evalSide: "right",
 		controllers: ["human", "ai"],
-		controllerDepth: [2, 2],
+		controllerDepth: [3, 3],
 		useControllers: false,
 	};
 

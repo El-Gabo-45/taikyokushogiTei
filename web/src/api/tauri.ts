@@ -91,7 +91,7 @@ export function createTauriBackend(): ApiBackend {
 				promotion,
 				mid_sq: mid_sq ?? null,
 			}),
-		sendAiMove: (depth = 2, timeLimit = 30_000) =>
+		sendAiMove: (depth = 3, timeLimit = 30_000) =>
 			post("/api/ai-move", moveResponseSchema, {
 				depth,
 				time_limit: timeLimit,

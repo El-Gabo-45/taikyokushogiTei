@@ -1,4 +1,4 @@
-import { n as ApiError, t as pieces_default } from "./index-C3Cm0aOB.js";
+import { n as ApiError, t as pieces_default } from "./index-BNGng72U.js";
 // src/api/wasm.ts
 /**
 * In-browser backend for the web UI.
@@ -119,7 +119,7 @@ async function createWasmBackend() {
 			};
 		},
 		sendMove: async (from, to, promotion = false, mid_sq = null) => applyMove(from, to, promotion, mid_sq),
-		sendAiMove: async (depth = 2, timeLimit = 3e4) => {
+		sendAiMove: async (depth = 3, timeLimit = 3e4) => {
 			const result = parse(engine.search(depth, timeLimit));
 			if (!result.best_move) return {
 				ok: false,

@@ -55,7 +55,7 @@ impl Default for SelfPlayConfig {
             num_workers: 2,
             depth: 2,
             time_limit_ms: 500,
-            max_moves: 0,
+            max_moves: 500,
             output_dir: "training_data".to_string(),
             save_interval: 100,
             sqlite_path: Some("training_data/games.db".to_string()),
@@ -783,9 +783,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_config_uses_full_games_and_fast_search() {
+    fn default_config_uses_a_500_move_cap_and_fast_search() {
         let cfg = SelfPlayConfig::default();
-        assert_eq!(cfg.max_moves, 0);
+        assert_eq!(cfg.max_moves, 500);
         assert!(cfg.depth >= 2);
         assert!(cfg.time_limit_ms > 0);
     }

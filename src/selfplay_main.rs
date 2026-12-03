@@ -6,7 +6,7 @@ fn main() {
     // args: <num_games> <depth> <max_moves> <num_workers> <time_limit_ms>
     let num_games = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
     let depth = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2);
-    let max_moves = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let max_moves = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(500);
     let num_workers = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(4);
     let time_limit_ms = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(500);
 

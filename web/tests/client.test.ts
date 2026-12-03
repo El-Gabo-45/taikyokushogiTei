@@ -268,6 +268,12 @@ describe("api client — mutating endpoints", () => {
 		expect(bodyOf(calls[0])).toEqual({ depth: 3, time_limit: 5000 });
 	});
 
+	it("defaults AI moves to depth 3", async () => {
+		const calls = mockJson({ ok: true });
+		await api.sendAiMove();
+		expect(bodyOf(calls[0])).toEqual({ depth: 3, time_limit: 30_000 });
+	});
+
 	it("posts analysis searches to /api/search", async () => {
 		const calls = mockJson({
 			ok: true,

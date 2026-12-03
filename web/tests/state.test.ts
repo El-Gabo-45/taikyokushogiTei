@@ -134,6 +134,12 @@ afterEach(() => {
 // ── init / reset ─────────────────────────────────────────────────
 
 describe("GameState.init", () => {
+	it("defaults AI players to depth 3", () => {
+		const state = freshState();
+		expect(state.settings.aiDepth).toBe(3);
+		expect(state.settings.controllerDepth).toEqual([3, 3]);
+	});
+
 	it("loads board, engine info and evaluation", async () => {
 		const board = makeBoard({ eval_score: 42, material_score: 7 });
 		mocked.fetchState.mockResolvedValue(board);

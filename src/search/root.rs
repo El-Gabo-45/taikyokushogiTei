@@ -61,6 +61,10 @@ pub(crate) struct RootState {
     scores: Vec<i32>,
     /// Permutation of `moves`, best first.
     order: Vec<u32>,
+    /// Root moves that immediately complete a threefold repetition.
+    repetition_moves: Vec<bool>,
+    /// True if at least one root move continues the game.
+    has_non_repetition_move: bool,
     /// Optional packed-move whitelist (`go searchmoves`). A change forces a
     /// rebuild of the cached list.
     filter: Option<Vec<u32>>,
@@ -73,6 +77,8 @@ impl RootState {
             moves: Vec::new(),
             scores: Vec::new(),
             order: Vec::new(),
+            repetition_moves: Vec::new(),
+            has_non_repetition_move: false,
             filter: None,
         }
     }
@@ -97,6 +103,7 @@ impl RootState {
         indices.sort_by(|a, b| self.scores[*b].cmp(&self.scores[*a]));
         indices
             .into_iter()
+            .filter(|&i| !self.has_non_repetition_move || !self.repetition_moves[i])
             .take(n)
             .map(|i| (self.moves[i], self.scores[i]))
             .collect()
@@ -109,7 +116,7 @@ impl RootState {
     // improving readability, so the flat signature is kept on purpose.
     fn prepare(
         &mut self,
-        board: &Board,
+        board: &mut Board,
         tt_move: u32,
         depth: u32,
         root_hint: Option<u32>,
@@ -145,6 +152,15 @@ impl RootState {
                 }
                 self.scores[i] = s;
             }
+        }
+        self.repetition_moves.clear();
+        self.has_non_repetition_move = false;
+        for m in self.moves.iter().copied() {
+            board.apply_move(&m);
+            let repeats = board.repetition_reached();
+            board.undo_move();
+            self.repetition_moves.push(repeats);
+            self.has_non_repetition_move |= !repeats;
         }
         self.order.clear();
         self.order.extend(0..self.moves.len() as u32);
@@ -350,6 +366,30 @@ pub(crate) fn search_root_window(
     let order_offset = rc.order_offset;
     let cfg = rc.cfg;
 
+    if board.game_result().is_some() {
+        let score = pvs::pvs_with_pool(
+            board,
+            depth,
+            -MATE_SCORE - 1,
+            MATE_SCORE + 1,
+            nodes,
+            deadline,
+            0,
+            0,
+            stop,
+            pool,
+            tt,
+            heur,
+            cfg,
+        );
+        return super::SearchResult {
+            best_move: None,
+            score,
+            nodes: *nodes,
+            time_ms: start.elapsed().as_millis() as u64,
+        };
+    }
+
     if depth == 0 {
         return zero_depth_result(board);
     }
@@ -450,6 +490,7 @@ fn search_root_moves(
     heur: &mut crate::search::heuristics::Heuristics,
     cfg: crate::search::params::SearchConfig,
 ) -> i32 {
+    let mut searched = 0;
     for rank in 0..root.moves.len() {
         if deadline.is_some_and(|dl| Instant::now() >= dl)
             || stop.load(std::sync::atomic::Ordering::Relaxed)
@@ -457,6 +498,9 @@ fn search_root_moves(
             break;
         }
         let idx = root.order[rank] as usize;
+        if root.has_non_repetition_move && root.repetition_moves[idx] {
+            continue;
+        }
         let mut rs = RootSearch {
             board,
             deadline,
@@ -473,12 +517,13 @@ fn search_root_moves(
             root_beta,
         };
         let mut move_ctx = RootMoveCtx {
-            rank,
+            rank: searched,
             idx,
             best_score,
             root_alpha,
         };
         let cutoff = rs.search_rank(root, depth, &mut move_ctx, &mut state);
+        searched += 1;
         best_score = state.best_score;
         if cutoff {
             break;
@@ -491,8 +536,12 @@ fn search_root_moves(
 type Fallback = (Move, i32);
 
 fn fallback_move(root: &RootState, board: &Board) -> Option<Fallback> {
-    let i = *root.order.first()?;
-    Some((root.moves[i as usize], evaluate(board)))
+    let i = root
+        .order
+        .iter()
+        .map(|&i| i as usize)
+        .find(|&i| !root.has_non_repetition_move || !root.repetition_moves[i])?;
+    Some((root.moves[i], evaluate(board)))
 }
 
 fn make_result(

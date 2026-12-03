@@ -167,7 +167,8 @@ Both commands accept keyword overrides **after** the positional arguments
 (case-insensitive; a bad value warns and keeps the previous value):
 `movetime MS` (per-move budget, applied to both sides), `movetimeA MS` /
 `movetimeB MS` (override it per side), `maxplies N` (ply cap; games hitting
-it count as draws), `threadsA N` / `threadsB N` (Lazy-SMP workers per side,
+it count as draws; the default is 500 and `0` means unlimited),
+`threadsA N` / `threadsB N` (Lazy-SMP workers per side,
 1..=64), `net FILE` (both sides), `netA FILE` / `netB FILE` (one side each;
 `none` = hand-crafted), `open K` (random opening plies) and `seed S`
 (opening randomizer seed). That makes the SMP-vs-single-thread A/B test a
@@ -231,14 +232,14 @@ the current checkout.
 # Search the initial position at depth 5 with a 10 s time limit
 cargo run --release --bin debug-cli 5 10000
 
-# Generate 100 self-play games (depth 3, no ply cap, 4 workers, 200 ms per move)
-cargo run --release --bin selfplay 100 3 0 4 200
+# Generate 100 self-play games (depth 3, 500-move cap, 4 workers, 200 ms per move)
+cargo run --release --bin selfplay 100 3 500 4 200
 # -> writes training_data/samples_*.bin and training_data/games.db
 ```
 
 `debug-cli` takes positional args `<depth> <time_ms> [--debug|-d]`;
 `selfplay` takes `<num_games> <depth> <max_moves> <num_workers> <time_limit_ms>`
-(defaults: 10 / 2 / 0 = unlimited / 4 / 500).
+(defaults: 10 / 2 / 500 / 4 / 500; `max_moves=0` is unlimited).
 
 The NNUE tool is `cargo run --release --bin nnue --
 <classes|gen-classes|info|verify|random-net|export|dump-positions|explain|bench>`

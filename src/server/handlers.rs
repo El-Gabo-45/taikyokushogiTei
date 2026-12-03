@@ -830,7 +830,7 @@ fn snapshot_for_search(game: &Arc<Mutex<ServerGameState>>) -> Result<(Board, u64
 /// search telemetry, shared by ai-move (applies) and search (analysis).
 fn search_plan(body_depth: Option<u32>, body_time: Option<u64>) -> (u32, u64) {
     (
-        body_depth.unwrap_or(2).min(MAX_DEPTH),
+        body_depth.unwrap_or(3).min(MAX_DEPTH),
         body_time.unwrap_or(DEFAULT_TIME_MS).min(MAX_TIME_MS),
     )
 }

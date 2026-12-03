@@ -1374,7 +1374,7 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             let max_plies: u32 = kw
                 .max_plies
                 .or_else(|| positional.get(2).and_then(|s| s.parse().ok()))
-                .unwrap_or(200);
+                .unwrap_or(500);
             let movetime: u64 = kw
                 .movetime
                 .or_else(|| positional.get(3).and_then(|s| s.parse().ok()))
@@ -1411,7 +1411,7 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             let movetime = kw.movetime.unwrap_or(0);
             let movetime_a = kw.movetime_a.unwrap_or(movetime);
             let movetime_b = kw.movetime_b.unwrap_or(movetime);
-            let max_plies = kw.max_plies.unwrap_or(400);
+            let max_plies = kw.max_plies.unwrap_or(500);
             let net_a = load_match_net("side A", kw.net_a.as_deref());
             let net_b = load_match_net("side B", kw.net_b.as_deref());
             println!(
@@ -1467,7 +1467,7 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                 .unwrap_or(0);
             let movetime_a = kw.movetime_a.unwrap_or(movetime);
             let movetime_b = kw.movetime_b.unwrap_or(movetime);
-            let max_plies = kw.max_plies.unwrap_or(400);
+            let max_plies = kw.max_plies.unwrap_or(500);
             let net_a = load_match_net("side A", kw.net_a.as_deref());
             let net_b = load_match_net("side B", kw.net_b.as_deref());
             println!(

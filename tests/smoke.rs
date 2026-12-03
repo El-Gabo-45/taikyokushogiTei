@@ -133,6 +133,41 @@ fn search_short_circuits_a_completed_repetition_to_the_draw() {
 }
 
 #[test]
+fn search_prefers_a_continuation_over_an_immediate_repetition_draw() {
+    let mut ranks = String::new();
+    for r in 0..35 {
+        if r > 0 {
+            ranks.push('/');
+        }
+        ranks.push_str("36");
+    }
+    ranks.push('/');
+    ranks.push_str("4K15k15");
+    let mut board =
+        Board::from_tsfen(&format!("{ranks} b 1")).expect("valid TSFEN shuttle position");
+
+    board.apply_by_coord(35, 4, 34, 4, false, None).unwrap();
+    board.apply_by_coord(35, 20, 34, 20, false, None).unwrap();
+    board.apply_by_coord(34, 4, 35, 4, false, None).unwrap();
+    board.apply_by_coord(34, 20, 35, 20, false, None).unwrap();
+    board.apply_by_coord(35, 4, 34, 4, false, None).unwrap();
+    board.apply_by_coord(35, 20, 34, 20, false, None).unwrap();
+    board.apply_by_coord(34, 4, 35, 4, false, None).unwrap();
+    assert_eq!(board.repetition_count(), 2);
+
+    let result = board.search(1, 0);
+    let best_move = result.best_move.expect("search must return a move");
+    assert_ne!(
+        (best_move.from(), best_move.to()),
+        (
+            taikyokushogi::Square::new(34, 20),
+            taikyokushogi::Square::new(35, 20)
+        ),
+        "the engine should prefer continuing over causing an immediate draw"
+    );
+}
+
+#[test]
 fn apply_by_coord_out_of_bounds_returns_false_no_panic() {
     let mut board = Board::initial();
     for &(fr, fc, tr, tc) in &[

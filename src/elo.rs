@@ -337,7 +337,7 @@ impl Default for MatchConfig {
             games: 10,
             a: EngineConfig::depth(2),
             b: EngineConfig::depth(3),
-            max_plies: 400,
+            max_plies: 500,
             opening_plies: 0,
             opening_seed: 0x9E37_79B9_7F4A_7C15,
             on_game: None,
@@ -597,6 +597,11 @@ mod tests {
             assert!(expected_score(d) > expected_score(0.0));
             assert!(close(expected_score(d) + expected_score(-d), 1.0, 1e-9));
         }
+    }
+
+    #[test]
+    fn match_config_defaults_to_a_500_ply_cap() {
+        assert_eq!(MatchConfig::default().max_plies, 500);
     }
 
     #[test]
