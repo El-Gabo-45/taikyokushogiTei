@@ -90,6 +90,48 @@ fn search_depth_four_returns_move() {
     assert!(r.nodes > 0);
 }
 
+// ── Repetition handling ──────────────────────────────────────────
+
+#[test]
+fn search_short_circuits_a_completed_repetition_to_the_draw() {
+    let mut ranks = String::new();
+    for r in 0..35 {
+        if r > 0 {
+            ranks.push('/');
+        }
+        ranks.push_str("36");
+    }
+    ranks.push('/');
+    ranks.push_str("4K15k15");
+    let ts = format!("{ranks} b 1");
+    let mut board = Board::from_tsfen(&ts).expect("valid TSFEN shuttle position");
+
+    // Quiet king shuttle: each cycle moves both kings one square and back,
+    // returning to the same position with Black to move. Three cycles complete
+    // a threefold repetition, which must end as a draw.
+    for _ in 0..3 {
+        board
+            .apply_by_coord(35, 4, 34, 4, false, None)
+            .expect("black king shuffle must be legal");
+        board
+            .apply_by_coord(35, 20, 34, 20, false, None)
+            .expect("white king shuffle must be legal");
+        board
+            .apply_by_coord(34, 4, 35, 4, false, None)
+            .expect("black king shuffle must be legal in reverse");
+        board
+            .apply_by_coord(34, 20, 35, 20, false, None)
+            .expect("white king shuffle must be legal in reverse");
+    }
+    assert!(
+        board.repetition_reached(),
+        "three-fold repetition must be detected"
+    );
+    assert_eq!(board.game_result(), Some(taikyokushogi::GameResult::Draw));
+    let r = board.search(2, 0);
+    assert_eq!(r.score, 0, "a completed repetition must score as a draw");
+}
+
 #[test]
 fn apply_by_coord_out_of_bounds_returns_false_no_panic() {
     let mut board = Board::initial();

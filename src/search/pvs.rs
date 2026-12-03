@@ -634,7 +634,13 @@ impl Ctx<'_> {
             move_idx += 1;
             searched = true;
             let new_d = d.saturating_sub(1);
-            let score = if cur_move == 0 {
+            // Repetition avoidance: a move that returns to a position seen
+            // before ends the game as a draw (three-fold repetition). Short-
+            // circuit to the draw score instead of walking the repetition loop.
+            let repetition_draw = self.board.repetition_reached();
+            let score = if repetition_draw {
+                0
+            } else if cur_move == 0 {
                 -self.pvs_child(new_d, -beta, -alpha, packed)
             } else {
                 let nw = -self.pvs_child(new_d, -alpha - 1, -alpha, packed);
@@ -803,24 +809,29 @@ impl Ctx<'_> {
                     0
                 };
                 let new_d = d.saturating_sub(1 + reduction);
-                let score;
-                if cur_move == 0 {
-                    score = -self.pvs_child(new_d, -beta, -alpha, packed);
+                // Repetition avoidance: a quiet that returns to a seen position
+                // ends the game as a draw (three-fold repetition) — short-circuit
+                // to the draw score instead of walking the repetition loop.
+                let repetition_draw = self.board.repetition_reached();
+                let score = if repetition_draw {
+                    0
+                } else if cur_move == 0 {
+                    -self.pvs_child(new_d, -beta, -alpha, packed)
                 } else if reduction > 0 {
                     let nw = -self.pvs_child(new_d, -alpha - 1, -alpha, packed);
                     if nw > alpha && nw < beta {
-                        score = -self.pvs_child(d.saturating_sub(1), -beta, -alpha, packed);
+                        -self.pvs_child(d.saturating_sub(1), -beta, -alpha, packed)
                     } else {
-                        score = nw;
+                        nw
                     }
                 } else {
                     let nw = -self.pvs_child(new_d, -alpha - 1, -alpha, packed);
                     if nw > alpha && nw < beta {
-                        score = -self.pvs_child(new_d, -beta, -alpha, packed);
+                        -self.pvs_child(new_d, -beta, -alpha, packed)
                     } else {
-                        score = nw;
+                        nw
                     }
-                }
+                };
                 self.board.undo_move();
                 if score > alpha {
                     alpha = score;
