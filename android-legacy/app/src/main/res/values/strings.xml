@@ -1,10 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Taikyoku Shogi Tei</string>
-    <string name="new_game">New game</string>
-    <string name="undo">Undo</string>
-    <string name="ai_move">AI move</string>
-    <string name="engine_status_prefix">Rust active motor - Android </string>
-    <string name="engine_init_error">Rust: error initializing</string>
-</resources>
 </resources>

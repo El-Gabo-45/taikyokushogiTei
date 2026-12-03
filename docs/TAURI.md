@@ -48,8 +48,10 @@ make tauri-android-armv7
 
 The Tauri Android shell targets Android 7/API 24 or newer. For Android 4.4–6,
 the repository also has a separate Java interface in
-[`android-legacy/`](../android-legacy). It uses the same Rust engine through
-JNI rather than a Tauri WebView:
+[`android-legacy/`](../android-legacy). It embeds the **same web frontend**
+(`web/dist`) in a WebView and calls the same Rust engine through JNI, so the
+board, panels, toolbar and game features match the web/WASM build instead of a
+separate stripped-down UI:
 
 ```sh
 make android-legacy-apk

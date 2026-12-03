@@ -1,4 +1,4 @@
-import { n as ApiError, t as pieces_default } from "./index-BNGng72U.js";
+import { n as ApiError, t as pieces_default } from "./index-Basus-G5.js";
 // src/api/wasm.ts
 /**
 * In-browser backend for the web UI.
@@ -78,20 +78,33 @@ async function createWasmBackend() {
 			return {
 				game_over: s.game_over,
 				result: s.game_result,
-				half_move: s.no_progress_plies,
+				half_move: s.half_move,
 				move_number: s.move_number,
 				black_pieces: s.black_pieces,
 				white_pieces: s.white_pieces,
 				move_log: s.move_log,
 				tsfen: s.tsfen,
-				version: s.version
+				version: s.version,
+				repetition_count: s.repetition_count,
+				repetition_limit: s.repetition_limit,
+				repetition_reached: s.repetition_reached
+			};
+		},
+		fetchRepetition: async () => {
+			const r = parse(engine.repetition_json());
+			return {
+				repetition_count: r.repetition_count,
+				repetition_limit: r.repetition_limit,
+				repetition_reached: r.repetition_reached,
+				tsfen: r.tsfen,
+				side_to_move: r.side_to_move
 			};
 		},
 		fetchHistory: async () => {
 			const s = state();
 			return {
 				move_log: s.move_log,
-				half_move: s.no_progress_plies,
+				half_move: s.half_move,
 				game_over: s.game_over,
 				score_history: s.score_history
 			};

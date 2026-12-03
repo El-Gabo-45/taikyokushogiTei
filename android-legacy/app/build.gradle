@@ -66,6 +66,16 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    // The legacy app is a shell around the same built frontend as the web
+    // deployment: package web/dist as APK assets instead of keeping a second,
+    // hand-written UI that can drift from it. CI checks out the committed
+    // web/dist; `make pages` refreshes it locally.
+    sourceSets {
+        main {
+            assets.srcDirs += file("$rootDir/../web/dist")
+        }
+    }
 }
 
 dependencies {

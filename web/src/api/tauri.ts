@@ -18,6 +18,7 @@ import {
 	pieceInfoSchema,
 	pieceListSchema,
 	positionInfoSchema,
+	repetitionInfoSchema,
 	saveInfoSchema,
 	searchResponseSchema,
 	statusInfoSchema,
@@ -80,6 +81,7 @@ export function createTauriBackend(): ApiBackend {
 	return {
 		fetchState: () => get("/api/state", boardStateSchema),
 		fetchStatus: () => get("/api/status", statusInfoSchema),
+		fetchRepetition: () => get("/api/repetition", repetitionInfoSchema),
 		fetchHistory: () => get("/api/history", historyInfoSchema),
 		fetchMoves: (r, c) => get(`/api/moves?r=${r}&c=${c}`, moveListSchema),
 		fetchLegalMoves: () => get("/api/legal-moves", legalMovesSchema),

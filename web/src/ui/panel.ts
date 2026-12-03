@@ -10,10 +10,11 @@ import type { GameState } from "../game/state";
 import type { Theme } from "../game/themes";
 import {
 	chartPoints,
-	describeResult,
+	describeResultDetailed,
 	evalBarShare,
 	formatNodes,
 	formatScore,
+	NO_PROGRESS_DRAW_PLIES,
 	sideName,
 } from "../game/view";
 import { paintMovementDiagram } from "./movementDiagram";
@@ -46,12 +47,20 @@ export function updatePanels(state: GameState): void {
 	setText("info-white", String(board.white_pieces));
 	setText("info-score", formatScore(board.material_score));
 	setText("info-eval", formatScore(board.eval_score));
-	setText("info-progress", `${board.no_progress_plies} / 1000`);
+	setText(
+		"info-progress",
+		`${board.no_progress_plies} / ${NO_PROGRESS_DRAW_PLIES}`,
+	);
+	setText(
+		"info-repetition",
+		`${board.repetition_count} / ${board.repetition_limit}`,
+	);
+	$("info-repetition")?.classList.toggle("danger", board.repetition_reached);
 
 	const statusMsg = $("status-msg");
 	if (statusMsg) {
 		const fallback = board.game_result
-			? describeResult(board.game_result)
+			? describeResultDetailed(board.game_result, board)
 			: board.game_over
 				? "Game over"
 				: "—";

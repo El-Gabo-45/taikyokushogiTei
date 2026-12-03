@@ -11,6 +11,18 @@
 //! excluded: this module exposes the full position/search state needed by the
 //! same web frontend that talks to the HTTP API.
 
+#![allow(
+    clippy::doc_markdown,
+    clippy::missing_errors_doc,
+    clippy::must_use_candidate,
+    clippy::too_many_arguments,
+    clippy::type_complexity
+)]
+// wasm-bindgen exports must keep their JavaScript-visible signatures: the flat
+// coordinate arguments, the raw `Vec<Vec<Option<_>>>` JSON mirror type and the
+// owned-string getters are part of the browser API. The pedantic lints above
+// would only add noise or force annotations the JS side cannot see.
+
 use crate::{Board, Color};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -37,10 +49,18 @@ struct BoardJson {
     eval_score: i32,
     material_score: i32,
     no_progress_plies: u32,
+    /// Absolute half-move counter (plies played), like the server's status.
+    half_move: u32,
     mode: String,
     move_log: Vec<String>,
     score_history: Vec<i32>,
     game_over: bool,
+    /// How many times the current position has occurred (repetition draw at 3).
+    repetition_count: u32,
+    /// The repetition limit (3 by default).
+    repetition_limit: u32,
+    /// True when the three-fold repetition has been reached (draw).
+    repetition_reached: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,9 +112,10 @@ struct NavigateJson {
 
 #[derive(Clone)]
 struct Snapshot {
-    tsfen: String,
+    board: Board,
     move_log: Vec<String>,
     score_history: Vec<i32>,
+    half_move: u32,
     version: u64,
 }
 
@@ -105,8 +126,13 @@ pub struct WasmEngine {
     version: u64,
     move_log: Vec<String>,
     score_history: Vec<i32>,
-    /// States before each applied move, for exact undo (TSFEN snapshots).
-    past: Vec<Snapshot>,
+    /// Absolute half-move counter; the server uses it to number the move log
+    /// and reports it through `/api/status` and `/api/history`.
+    half_move: u32,
+    /// States after each undone ply, for redo. Undo itself uses
+    /// `Board::undo_move()`, which restores the repetition counters and the
+    /// no-progress counter exactly like the native server does; rebuilding
+    /// from TSFEN would silently reset both.
     future: Vec<Snapshot>,
 }
 
@@ -147,7 +173,7 @@ impl WasmEngine {
             version: 0,
             move_log: Vec::new(),
             score_history: vec![score],
-            past: Vec::new(),
+            half_move: 0,
             future: Vec::new(),
         }
     }
@@ -179,28 +205,25 @@ impl WasmEngine {
             eval_score: self.board.evaluate(),
             material_score: self.board.material_score(),
             no_progress_plies: self.board.no_progress_plies(),
+            half_move: self.half_move,
             mode: "human_vs_ai".to_owned(),
             move_log: self.move_log.clone(),
             score_history: self.score_history.clone(),
             game_over: self.board.game_result().is_some(),
+            repetition_count: self.board.repetition_count(),
+            repetition_limit: crate::types::REPETITION_LIMIT,
+            repetition_reached: self.board.repetition_reached(),
         }
     }
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            tsfen: self.board.to_tsfen(),
+            board: self.board.clone(),
             move_log: self.move_log.clone(),
             score_history: self.score_history.clone(),
+            half_move: self.half_move,
             version: self.version,
         }
-    }
-
-    fn restore(&mut self, snapshot: Snapshot) -> Result<(), JsValue> {
-        self.board = Board::from_tsfen(&snapshot.tsfen).map_err(|e| JsValue::from_str(&e))?;
-        self.move_log = snapshot.move_log;
-        self.score_history = snapshot.score_history;
-        self.version = snapshot.version + 1;
-        Ok(())
     }
 
     /// Full board state as JSON, matching the HTTP `/api/state` shape.
@@ -220,7 +243,8 @@ impl WasmEngine {
         self.version += 1;
         self.move_log.clear();
         self.score_history = vec![self.board.material_score()];
-        self.past.clear();
+        self.half_move = (self.board.move_number() - 1) * 2
+            + u32::from(self.board.side_to_move() == Color::White);
         self.future.clear();
         Ok(())
     }
@@ -231,7 +255,7 @@ impl WasmEngine {
         self.version += 1;
         self.move_log.clear();
         self.score_history = vec![self.board.material_score()];
-        self.past.clear();
+        self.half_move = 0;
         self.future.clear();
     }
 
@@ -257,7 +281,6 @@ impl WasmEngine {
         promotion: bool,
         mid_sq: Option<usize>,
     ) -> Result<String, JsValue> {
-        let snapshot = self.snapshot();
         let side_before = self.board.side_to_move() as u8;
         let piece = self
             .board
@@ -266,11 +289,12 @@ impl WasmEngine {
             .unwrap_or_default();
         match self.board.apply_by_coord(fr, fc, tr, tc, promotion, mid_sq) {
             Ok(()) => {
-                self.past.push(snapshot);
-                // Identical to the server's `record_move` line format.
+                self.half_move += 1;
+                // Identical to the server's `record_move` line format, including
+                // its half-move numbering (also for imported positions).
                 self.move_log.push(format!(
                     "{}. {}: {} ({fr},{fc})-({tr},{tc}){}",
-                    self.move_log.len() + 1,
+                    self.half_move,
                     if side_before == 0 { "Black" } else { "White" },
                     piece,
                     if promotion { "+" } else { "" }
@@ -286,10 +310,7 @@ impl WasmEngine {
                 };
                 Ok(serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_owned()))
             }
-            Err(e) => {
-                let _ = snapshot;
-                Err(JsValue::from_str(&format!("{e:?}")))
-            }
+            Err(e) => Err(JsValue::from_str(&format!("{e:?}"))),
         }
     }
 
@@ -297,16 +318,21 @@ impl WasmEngine {
     pub fn undo_json(&mut self, plies: u32) -> String {
         let mut undone = 0usize;
         for _ in 0..plies {
-            let Some(previous) = self.past.pop() else {
-                break;
-            };
+            // Save the state for redo, then undo on the board itself: this
+            // restores repetition counts, no-progress plies and the move log
+            // exactly as the native server's undo does.
             self.future.push(self.snapshot());
-            if self.restore(previous).is_ok() {
-                undone += 1;
-            } else {
+            if !self.board.undo() {
                 self.future.pop();
                 break;
             }
+            self.move_log.pop();
+            if self.score_history.len() > 1 {
+                self.score_history.pop();
+            }
+            self.half_move = self.half_move.saturating_sub(1);
+            self.version += 1;
+            undone += 1;
         }
         self.navigate_json(
             undone > 0,
@@ -323,13 +349,12 @@ impl WasmEngine {
         let mut moved = 0usize;
         for _ in 0..plies {
             let Some(next) = self.future.pop() else { break };
-            self.past.push(self.snapshot());
-            if self.restore(next).is_ok() {
-                moved += 1;
-            } else {
-                self.past.pop();
-                break;
-            }
+            self.board = next.board;
+            self.move_log = next.move_log;
+            self.score_history = next.score_history;
+            self.half_move = next.half_move;
+            self.version = next.version + 1;
+            moved += 1;
         }
         self.navigate_json(
             moved > 0,
@@ -394,6 +419,18 @@ impl WasmEngine {
             timeline_len: self.timeline_len(),
         };
         serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_owned())
+    }
+
+    /// Repetition info for the current position (mirrors `GET /api/repetition`).
+    pub fn repetition_json(&self) -> String {
+        serde_json::json!({
+            "repetition_count": self.board.repetition_count(),
+            "repetition_limit": crate::types::REPETITION_LIMIT,
+            "repetition_reached": self.board.repetition_reached(),
+            "tsfen": self.board.to_tsfen(),
+            "side_to_move": self.board.side_to_move() as u8,
+        })
+        .to_string()
     }
 
     /// Static evaluation from the side-to-move's perspective, in centipawns.

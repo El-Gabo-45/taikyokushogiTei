@@ -13,7 +13,7 @@ import {
 	type Theme,
 	type ThemeColors,
 } from "../game/themes";
-import { BOARD_SIZE, toViewSquare } from "../game/view";
+import { BOARD_SIZE, drawReason, toViewSquare } from "../game/view";
 import type { BoardState, CellData, MoveData, Square } from "../types/board";
 
 // ── Layout ────────────────────────────────────────────────────────
@@ -381,9 +381,18 @@ export function render(
 		ctx.font = `bold ${Math.round(cell * 0.7)}px sans-serif`;
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
-		const label = state.game_result
-			? state.game_result.replace("_", " ").toUpperCase()
-			: "GAME OVER";
+		let label = "GAME OVER";
+		if (state.game_result === "draw") {
+			const reason = drawReason(state);
+			label =
+				reason === "repetition"
+					? "DRAW · REPETITION"
+					: reason === "no-progress"
+						? "DRAW · NO PROGRESS"
+						: "DRAW";
+		} else if (state.game_result) {
+			label = state.game_result.replace("_", " ").toUpperCase();
+		}
 		ctx.fillText(label, W / 2, coord + boardPx / 2);
 	}
 }

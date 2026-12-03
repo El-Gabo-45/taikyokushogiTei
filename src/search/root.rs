@@ -346,6 +346,43 @@ fn no_moves_result(depth: u32, nodes: u64, start: Instant) -> super::SearchResul
 /// Aspiration window for a root iteration.
 pub(crate) type RootWindow = (i32, i32);
 
+/// Short-circuit a root search that is already over (loss) or only needs a
+/// static evaluation (depth 0). Returns `None` when the root must be searched.
+fn root_short_circuit(
+    board: &mut Board,
+    depth: u32,
+    rc: &mut RootCtx,
+    start: Instant,
+) -> Option<super::SearchResult> {
+    if board.game_result().is_some() {
+        let score = pvs::pvs_with_pool(
+            board,
+            depth,
+            -MATE_SCORE - 1,
+            MATE_SCORE + 1,
+            rc.nodes,
+            rc.deadline,
+            0,
+            0,
+            rc.stop,
+            rc.pool,
+            rc.tt,
+            rc.heur,
+            rc.cfg,
+        );
+        return Some(super::SearchResult {
+            best_move: None,
+            score,
+            nodes: *rc.nodes,
+            time_ms: start.elapsed().as_millis() as u64,
+        });
+    }
+    if depth == 0 {
+        return Some(zero_depth_result(board));
+    }
+    None
+}
+
 pub(crate) fn search_root_window(
     board: &mut Board,
     depth: u32,
@@ -356,6 +393,11 @@ pub(crate) fn search_root_window(
     let (root_alpha, root_beta) = window;
     let start = Instant::now();
     piece_vals();
+
+    if let Some(result) = root_short_circuit(board, depth, rc, start) {
+        return result;
+    }
+
     let deadline = rc.deadline;
     let stop = rc.stop;
     let nodes = &mut *rc.nodes;
@@ -365,34 +407,6 @@ pub(crate) fn search_root_window(
     let heur = &mut *rc.heur;
     let order_offset = rc.order_offset;
     let cfg = rc.cfg;
-
-    if board.game_result().is_some() {
-        let score = pvs::pvs_with_pool(
-            board,
-            depth,
-            -MATE_SCORE - 1,
-            MATE_SCORE + 1,
-            nodes,
-            deadline,
-            0,
-            0,
-            stop,
-            pool,
-            tt,
-            heur,
-            cfg,
-        );
-        return super::SearchResult {
-            best_move: None,
-            score,
-            nodes: *nodes,
-            time_ms: start.elapsed().as_millis() as u64,
-        };
-    }
-
-    if depth == 0 {
-        return zero_depth_result(board);
-    }
 
     // Every depth runs the real alpha-beta root: the old depth 1-3
     // material-delta shortcut was removed (it made shallow depths lie).

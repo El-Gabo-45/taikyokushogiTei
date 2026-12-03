@@ -30,7 +30,13 @@ import {
 	type Theme,
 	themeToJson,
 } from "./themes";
-import { clampZoom, DEFAULT_ZOOM, MAX_AI_DEPTH, opponent } from "./view";
+import {
+	clampZoom,
+	DEFAULT_ZOOM,
+	describeResultDetailed,
+	MAX_AI_DEPTH,
+	opponent,
+} from "./view";
 
 export type Mode =
 	| "human_vs_random"
@@ -559,9 +565,8 @@ export class GameState {
 		}
 		if (board.game_over) {
 			this.settings.autoPlay = false;
-			const result = board.game_result
-				? board.game_result.replace("_", " ")
-				: "game over";
+			const result =
+				describeResultDetailed(board.game_result, board) || "game over";
 			this.setMessage(`Game over — ${result}`, "success");
 		}
 		this.notify();

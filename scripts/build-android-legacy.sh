@@ -7,6 +7,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# The APK packages the same built frontend as the web deployment (web/dist is
+# wired into the Gradle assets). CI checks it out committed; build it here when
+# it is missing so a local APK never falls back to a blank WebView.
+if [ ! -f web/dist/index.html ]; then
+    if [ -d web/node_modules ] && command -v npm >/dev/null 2>&1; then
+        (cd web && npm run build)
+    else
+        echo "web/dist/index.html is missing: run (cd web && npm ci && npm run build)" >&2
+        exit 1
+    fi
+fi
+
 if ! command -v cargo-ndk >/dev/null 2>&1; then
     echo "cargo-ndk is required: cargo install cargo-ndk --locked" >&2
     exit 1

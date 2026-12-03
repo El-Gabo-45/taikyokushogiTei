@@ -13,6 +13,11 @@
 import "./styles/index.css";
 
 import {
+	androidSaveText,
+	copyText,
+	installAndroidTransport,
+} from "./api/android";
+import {
 	fetchConfig,
 	fetchEval,
 	fetchGpu,
@@ -41,6 +46,9 @@ import {
 import { describeSearch, telemetrySeries } from "./ui/telemetry";
 
 // ── Bootstrap ──────────────────────────────────────────────────────
+
+/** Route `/api/*` through the JNI bridge before any request can fire. */
+const isAndroid = installAndroidTransport();
 
 const canvas = document.getElementById("board-canvas") as HTMLCanvasElement;
 const ctx = canvas.getContext("2d");
@@ -106,8 +114,9 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
 	document.getElementById(id) as T;
 const select = (id: string): HTMLSelectElement => $<HTMLSelectElement>(id);
 
-/** Start a browser download for generated text (TSFEN, JSON, PGN…). */
+/** Start a download, or save through the Android shell when it hosts the UI. */
 function downloadText(contents: string, filename: string, type: string): void {
+	if (androidSaveText(filename, type, contents)) return;
 	const blob = new Blob([contents], { type });
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
@@ -276,7 +285,7 @@ function downloadTheme(): void {
 
 async function copyTheme(text: string, label: string): Promise<void> {
 	try {
-		await navigator.clipboard.writeText(text);
+		await copyText(text);
 		setThemeMessage(`${label} copied to clipboard.`);
 	} catch {
 		setThemeMessage(
@@ -568,7 +577,7 @@ $("btn-load").addEventListener("click", async () => {
 
 $("btn-copy").addEventListener("click", async () => {
 	try {
-		await navigator.clipboard.writeText(tsfenBox.value);
+		await copyText(tsfenBox.value);
 		state.announce("TSFEN copied to clipboard", "success");
 	} catch {
 		tsfenBox.select();
@@ -851,14 +860,11 @@ document
 	.getElementById("dev-refresh-logs")
 	?.addEventListener("click", () => void refreshDiagnostics());
 document.getElementById("dev-export-logs")?.addEventListener("click", () => {
-	const blob = new Blob([JSON.stringify(lastLogs, null, 2)], {
-		type: "application/json",
-	});
-	const a = document.createElement("a");
-	a.href = URL.createObjectURL(blob);
-	a.download = `taikyoku-logs-${Date.now()}.json`;
-	a.click();
-	URL.revokeObjectURL(a.href);
+	downloadText(
+		JSON.stringify(lastLogs, null, 2),
+		`taikyoku-logs-${Date.now()}.json`,
+		"application/json",
+	);
 	state.announce("Logs exported", "success");
 });
 document
@@ -889,11 +895,9 @@ document
 	});
 document.getElementById("dev-copy-config")?.addEventListener("click", () => {
 	void fetchConfig().then((cfg) => {
-		void navigator.clipboard
-			.writeText(JSON.stringify(cfg, null, 2))
-			.then(() => {
-				state.announce("Server config copied", "success");
-			});
+		void copyText(JSON.stringify(cfg, null, 2)).then(() => {
+			state.announce("Server config copied", "success");
+		});
 	});
 });
 
@@ -901,7 +905,7 @@ Object.entries(devTargets).forEach(([id, cmd]) => {
 	const btn = document.getElementById(id) as HTMLButtonElement | null;
 	if (!btn) return;
 	btn.addEventListener("click", () => {
-		navigator.clipboard.writeText(cmd).then(() => {
+		void copyText(cmd).then(() => {
 			state.announce(`Copied: ${cmd}`, "success");
 		});
 	});
@@ -971,9 +975,18 @@ async function bootstrap(): Promise<void> {
 	const requested = new URLSearchParams(location.search).get("engine");
 	const isTauri =
 		"__TAURI_INTERNALS__" in window || location.protocol === "tauri:";
-	let useWasm = requested === "wasm";
+	let useWasm = !isAndroid && requested === "wasm";
 
-	if (isTauri && requested !== "wasm") {
+	if (isAndroid) {
+		// The APK ships the native Rust engine behind the JNI bridge; the WASM
+		// package is not bundled, so never fall back to it here.
+		setApiBackend(null);
+		const badge = document.getElementById("engine-mode");
+		if (badge) {
+			badge.hidden = false;
+			badge.textContent = "ANDROID";
+		}
+	} else if (isTauri && requested !== "wasm") {
 		// Tauri uses the native Rust engine through invoke. It must never fall
 		// back to the browser WASM backend unless explicitly requested for a
 		// diagnostic comparison.
@@ -1038,6 +1051,8 @@ async function bootstrap(): Promise<void> {
 	await state.init();
 	if (isTauri && requested !== "wasm") {
 		state.announce("Native Tauri engine", "success");
+	} else if (isAndroid) {
+		state.announce("Native Android engine", "success");
 	} else if (useWasm) {
 		state.announce("WebAssembly mode — no server required", "success");
 	}

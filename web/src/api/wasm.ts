@@ -20,6 +20,7 @@ import type {
 	PieceInfo,
 	PieceListResponse,
 	PositionInfo,
+	RepetitionInfo,
 	SaveInfo,
 	SearchResponse,
 	StatusInfo,
@@ -33,6 +34,7 @@ interface WasmEngineApi {
 	tsfen(): string;
 	set_position(tsfen: string): void;
 	reset(): void;
+	repetition_json(): string;
 	legal_moves_json(): string;
 	apply_coord(
 		fr: number,
@@ -113,6 +115,9 @@ function parse<T>(text: string): T {
 	return JSON.parse(text) as T;
 }
 
+/** `state_json()` mirrors `/api/state` plus the server's half-move counter. */
+type WasmState = BoardState & { half_move: number };
+
 export async function createWasmBackend(): Promise<ApiBackend> {
 	const url = new URL("wasm/taikyokushogi.js", document.baseURI).href;
 	const module = (await import(
@@ -122,7 +127,7 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 	const engine = new module.WasmEngine();
 	let nnueBytes: Uint8Array | null = null;
 
-	const state = (): BoardState => parse<BoardState>(engine.state_json());
+	const state = (): WasmState => parse<WasmState>(engine.state_json());
 	const legal = (): MoveData[] =>
 		parse<LegalMovesResponse>(engine.legal_moves_json()).moves;
 
@@ -183,13 +188,27 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 			return {
 				game_over: s.game_over,
 				result: s.game_result,
-				half_move: s.no_progress_plies,
+				half_move: s.half_move,
 				move_number: s.move_number,
 				black_pieces: s.black_pieces,
 				white_pieces: s.white_pieces,
 				move_log: s.move_log,
 				tsfen: s.tsfen,
 				version: s.version,
+				repetition_count: s.repetition_count,
+				repetition_limit: s.repetition_limit,
+				repetition_reached: s.repetition_reached,
+			};
+		},
+
+		fetchRepetition: async (): Promise<RepetitionInfo> => {
+			const r = parse<RepetitionInfo>(engine.repetition_json());
+			return {
+				repetition_count: r.repetition_count,
+				repetition_limit: r.repetition_limit,
+				repetition_reached: r.repetition_reached,
+				tsfen: r.tsfen,
+				side_to_move: r.side_to_move,
 			};
 		},
 
@@ -197,7 +216,7 @@ export async function createWasmBackend(): Promise<ApiBackend> {
 			const s = state();
 			return {
 				move_log: s.move_log,
-				half_move: s.no_progress_plies,
+				half_move: s.half_move,
 				game_over: s.game_over,
 				score_history: s.score_history,
 			};

@@ -32,6 +32,12 @@ export interface BoardState {
 	move_log: string[];
 	score_history: number[];
 	game_over: boolean;
+	/** How many times the current position has occurred (repetition draw at limit). */
+	repetition_count: number;
+	/** The repetition limit (3 by default). */
+	repetition_limit: number;
+	/** True when the three-fold repetition has been reached (draw). */
+	repetition_reached: boolean;
 }
 
 /** A legal destination for a selected piece. */
@@ -154,6 +160,21 @@ export interface StatusInfo {
 	move_log: string[];
 	tsfen: string;
 	version: number;
+	/** How many times the current position has occurred (repetition draw at limit). */
+	repetition_count: number;
+	/** The repetition limit (3 by default). */
+	repetition_limit: number;
+	/** True when the three-fold repetition has been reached (draw). */
+	repetition_reached: boolean;
+}
+
+/** Repetition info for the current position (`GET /api/repetition`). */
+export interface RepetitionInfo {
+	repetition_count: number;
+	repetition_limit: number;
+	repetition_reached: boolean;
+	tsfen: string;
+	side_to_move: PieceColor;
 }
 
 export interface HistoryInfo {

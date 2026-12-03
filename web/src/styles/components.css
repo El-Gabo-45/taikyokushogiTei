@@ -40,6 +40,11 @@
   text-align: right;
 }
 
+.info-row .value.danger {
+  color: var(--err);
+  font-weight: 600;
+}
+
 /* Status message */
 .status-msg {
   font-size: 11px;

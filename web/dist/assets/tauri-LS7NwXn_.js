@@ -1,4 +1,4 @@
-import { C as undoResponseSchema, S as statusInfoSchema, _ as pieceInfoSchema, a as engineInfoSchema, b as saveInfoSchema, c as healthInfoSchema, d as logsResponseSchema, f as moveListSchema, g as perftInfoSchema, h as newGameSchema, i as configSchema, l as historyInfoSchema, m as navigateSchema, n as ApiError, o as evalInfoSchema, p as moveResponseSchema, r as boardStateSchema, s as gpuResponseSchema, u as legalMovesSchema, v as pieceListSchema, x as searchResponseSchema, y as positionInfoSchema } from "./index-BNGng72U.js";
+import { C as statusInfoSchema, S as searchResponseSchema, _ as pieceInfoSchema, a as engineInfoSchema, b as repetitionInfoSchema, c as healthInfoSchema, d as logsResponseSchema, f as moveListSchema, g as perftInfoSchema, h as newGameSchema, i as configSchema, l as historyInfoSchema, m as navigateSchema, n as ApiError, o as evalInfoSchema, p as moveResponseSchema, r as boardStateSchema, s as gpuResponseSchema, u as legalMovesSchema, v as pieceListSchema, w as undoResponseSchema, x as saveInfoSchema, y as positionInfoSchema } from "./index-Basus-G5.js";
 // src/api/tauri.ts
 function nativeInvoke(command, args) {
 	const global = window;
@@ -30,6 +30,7 @@ function createTauriBackend() {
 	return {
 		fetchState: () => get("/api/state", boardStateSchema),
 		fetchStatus: () => get("/api/status", statusInfoSchema),
+		fetchRepetition: () => get("/api/repetition", repetitionInfoSchema),
 		fetchHistory: () => get("/api/history", historyInfoSchema),
 		fetchMoves: (r, c) => get(`/api/moves?r=${r}&c=${c}`, moveListSchema),
 		fetchLegalMoves: () => get("/api/legal-moves", legalMovesSchema),

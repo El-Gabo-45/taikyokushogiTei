@@ -510,6 +510,11 @@ aside.sidebar {
   text-align: right;
 }
 
+.info-row .value.danger {
+  color: var(--err);
+  font-weight: 600;
+}
+
 /* Status message */
 .status-msg {
   font-size: 11px;
@@ -1335,6 +1340,7 @@ dialog button.cancel-row:hover {
   }
   .app {
     height: auto;
+    min-height: 100vh;
     min-height: 100dvh;
     overflow: visible;
   }

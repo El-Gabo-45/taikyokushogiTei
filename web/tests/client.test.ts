@@ -33,6 +33,9 @@ const BOARD_STATE: BoardState = {
 	move_log: [],
 	score_history: [0],
 	game_over: false,
+	repetition_count: 0,
+	repetition_limit: 3,
+	repetition_reached: false,
 };
 
 const STATUS: StatusInfo = {
@@ -45,6 +48,9 @@ const STATUS: StatusInfo = {
 	move_log: [],
 	tsfen: "initial b 1",
 	version: 0,
+	repetition_count: 0,
+	repetition_limit: 3,
+	repetition_reached: false,
 };
 
 const HISTORY = {

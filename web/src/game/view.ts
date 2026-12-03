@@ -80,6 +80,42 @@ export function describeResult(result: string | null): string {
 	}
 }
 
+/** Consecutive no-progress plies after which the engine declares a draw. */
+export const NO_PROGRESS_DRAW_PLIES = 1000;
+
+/** Board fields needed to explain *why* a game ended. */
+export interface ResultContext {
+	repetition_reached: boolean;
+	no_progress_plies: number;
+}
+
+/** Short tag for the draw rule the board reports, if any. */
+export function drawReason(
+	board: ResultContext,
+): "repetition" | "no-progress" | null {
+	if (board.repetition_reached) return "repetition";
+	if (board.no_progress_plies >= NO_PROGRESS_DRAW_PLIES) return "no-progress";
+	return null;
+}
+
+/**
+ * Human-readable result that also names the draw rule when the engine says so.
+ *
+ * The plain [`describeResult`] stays for history/export code that only has the
+ * wire string; the info panel and the game-over banner use this variant so a
+ * draw reports whether it was threefold repetition or the no-progress rule.
+ */
+export function describeResultDetailed(
+	result: string | null,
+	board: ResultContext,
+): string {
+	if (result !== "draw") return describeResult(result);
+	const reason = drawReason(board);
+	if (reason === "repetition") return "Draw by threefold repetition";
+	if (reason === "no-progress") return "Draw by no progress";
+	return "Draw";
+}
+
 /** "+12" / "-7" / "0". */
 export function formatScore(score: number): string {
 	return score > 0 ? `+${score}` : String(score);

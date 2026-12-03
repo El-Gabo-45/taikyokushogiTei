@@ -27,6 +27,7 @@ import type {
 	PieceInfo,
 	PieceListResponse,
 	PositionInfo,
+	RepetitionInfo,
 	SaveInfo,
 	SearchResponse,
 	SearchStats,
@@ -81,6 +82,9 @@ export const boardStateSchema = checked<BoardState>(
 		move_log: z.array(z.string()),
 		score_history: z.array(z.number()),
 		game_over: z.boolean(),
+		repetition_count: z.number(),
+		repetition_limit: z.number(),
+		repetition_reached: z.boolean(),
 	}),
 );
 
@@ -280,6 +284,19 @@ export const statusInfoSchema = checked<StatusInfo>(
 		move_log: z.array(z.string()),
 		tsfen: z.string(),
 		version: z.number(),
+		repetition_count: z.number(),
+		repetition_limit: z.number(),
+		repetition_reached: z.boolean(),
+	}),
+);
+
+export const repetitionInfoSchema = checked<RepetitionInfo>(
+	z.object({
+		repetition_count: z.number(),
+		repetition_limit: z.number(),
+		repetition_reached: z.boolean(),
+		tsfen: z.string(),
+		side_to_move: pieceColor,
 	}),
 );
 

@@ -23,6 +23,7 @@ import type {
 	PieceInfo,
 	PieceListResponse,
 	PositionInfo,
+	RepetitionInfo,
 	SaveInfo,
 	SearchResponse,
 	SearchStats,
@@ -48,6 +49,7 @@ import {
 	pieceInfoSchema,
 	pieceListSchema,
 	positionInfoSchema,
+	repetitionInfoSchema,
 	saveInfoSchema,
 	searchResponseSchema,
 	statusInfoSchema,
@@ -96,6 +98,22 @@ function sessionId(): string {
 	return id;
 }
 
+/**
+ * Optional transport override. The legacy Android app routes these calls
+ * through its JNI bridge; browsers and Tauri leave it `null` and use `fetch`.
+ */
+export type FetchTransport = (
+	input: string,
+	init?: RequestInit,
+) => Promise<Response>;
+
+let fetchTransport: FetchTransport | null = null;
+
+/** Replace the HTTP transport for every client call (`null` restores `fetch`). */
+export function setFetchTransport(transport: FetchTransport | null): void {
+	fetchTransport = transport;
+}
+
 async function request<T>(
 	path: string,
 	schema: ZodType<T>,
@@ -103,9 +121,11 @@ async function request<T>(
 ): Promise<T> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+	const doFetch: FetchTransport =
+		fetchTransport ?? ((input, options) => fetch(input, options));
 
 	try {
-		const res = await fetch(`${BASE}${path}`, {
+		const res = await doFetch(`${BASE}${path}`, {
 			headers: {
 				Accept: "application/json",
 				"X-Session-Id": sessionId(),
@@ -168,6 +188,7 @@ async function request<T>(
 export interface ApiBackend {
 	fetchState: typeof fetchState;
 	fetchStatus: typeof fetchStatus;
+	fetchRepetition: typeof fetchRepetition;
 	fetchHistory: typeof fetchHistory;
 	fetchMoves: typeof fetchMoves;
 	fetchLegalMoves: typeof fetchLegalMoves;
@@ -226,6 +247,12 @@ export function fetchState(): Promise<BoardState> {
 export function fetchStatus(): Promise<StatusInfo> {
 	if (activeBackend) return activeBackend.fetchStatus();
 	return get("/api/status", statusInfoSchema);
+}
+
+/** Repetition info for the current position (`GET /api/repetition`). */
+export async function fetchRepetition(): Promise<RepetitionInfo> {
+	if (activeBackend) return activeBackend.fetchRepetition();
+	return get("/api/repetition", repetitionInfoSchema);
 }
 
 /** Move log + score history. */

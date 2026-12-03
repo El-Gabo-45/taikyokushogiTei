@@ -4,6 +4,8 @@ import {
 	chartPoints,
 	clampZoom,
 	describeResult,
+	describeResultDetailed,
+	drawReason,
 	evalBarShare,
 	formatNodes,
 	formatScore,
@@ -11,6 +13,7 @@ import {
 	isOnBoard,
 	MAX_ZOOM,
 	MIN_ZOOM,
+	NO_PROGRESS_DRAW_PLIES,
 	opponent,
 	sideName,
 	toViewSquare,
@@ -79,6 +82,29 @@ describe("formatting", () => {
 		expect(sideName(1)).toBe("White");
 		expect(opponent(0)).toBe(1);
 		expect(opponent(1)).toBe(0);
+	});
+
+	it("names the draw rule when the board reports one", () => {
+		const board = (repetition: boolean, plies: number) => ({
+			repetition_reached: repetition,
+			no_progress_plies: plies,
+		});
+		expect(describeResultDetailed("draw", board(true, 0))).toBe(
+			"Draw by threefold repetition",
+		);
+		expect(
+			describeResultDetailed("draw", board(false, NO_PROGRESS_DRAW_PLIES)),
+		).toBe("Draw by no progress");
+		expect(describeResultDetailed("draw", board(false, 12))).toBe("Draw");
+		expect(describeResultDetailed("black_wins", board(true, 0))).toBe(
+			"Black wins",
+		);
+		expect(describeResultDetailed(null, board(false, 0))).toBe("");
+		expect(drawReason(board(true, 0))).toBe("repetition");
+		expect(drawReason(board(false, NO_PROGRESS_DRAW_PLIES))).toBe(
+			"no-progress",
+		);
+		expect(drawReason(board(false, 0))).toBeNull();
 	});
 });
 
