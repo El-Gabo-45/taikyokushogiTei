@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="20dp"
+    android:background="#1a1a2e"
+    android:clipToPadding="false">
+
+    <TextView
+        android:id="@+id/title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Taikyoku Shogi Tei"
+        android:textSize="28sp"
+        android:textStyle="bold"
+        android:textColor="#e0e0e0"
+        android:gravity="center"
+        android:paddingBottom="20dp" />
+
+    <TextView
+        android:id="@+id/engineStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Rust active motor - Android"
+        android:textSize="16sp"
+        android:textColor="#b0b0b0"
+        android:paddingBottom="10dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center">
+        
+        <Button
+            android:id="@+id/newGame"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="New game"
+            android:textColor="#ffffff"
+            android:background="#2c3e50"
+            android:padding="12dp" />
+
+        <Button
+            android:id="@+id/undo"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Undo"
+            android:textColor="#ffffff"
+            android:background="#2c3e50"
+            android:padding="12dp" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/aiMove"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="AI move"
+        android:textColor="#ffffff"
+        android:background="#2c3e50"
+        android:layout_marginTop="20dp"
+        android:padding="12dp" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="20dp"
+        android:background="#141414"
+        android:padding="15dp">
+
+        <TextView
+            android:id="@+id/output"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Waiting for game state..."
+            android:textColor="#a0a0a0"
+            android:textSize="14sp"
+            android:fontFamily="monospace" />
+    </ScrollView>
+</LinearLayout>

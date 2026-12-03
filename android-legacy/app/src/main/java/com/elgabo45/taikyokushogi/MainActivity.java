@@ -40,6 +40,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Legacy Android shell around the *same* web frontend the browser/WASM build
@@ -56,6 +58,8 @@ public final class MainActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object engineLock = new Object();
+    /** Runs JNI requests off the WebView thread (AI searches can take seconds). */
+    private final ExecutorService nativeExecutor = Executors.newCachedThreadPool();
 
     private WebView webView;
     private TextView fatalView;
@@ -202,25 +206,67 @@ public final class MainActivity extends Activity {
         return envelope.toString();
     }
 
+    /** Run one API call on the native router and serialise the envelope. */
+    private String handleRequest(String method, String path, String body) {
+        if (!ensureEngine()) {
+            return errorEnvelope(
+                "Native engine unavailable" +
+                (engineError == null ? "" : ": " + engineError)
+            );
+        }
+        try {
+            return NativeBridge.request(
+                method == null ? "GET" : method,
+                path == null ? "/api/health" : path,
+                body == null ? "" : body
+            );
+        } catch (Throwable error) {
+            return errorEnvelope(error.toString());
+        }
+    }
+
     /** Methods visible as `window.TaikyokuAndroid` in the web page. */
     public final class Bridge {
+        /**
+         * Asynchronous request used by the web transport: returns immediately,
+         * then evaluates `__taikyokuBridgeResolve(id, envelope)` on the UI
+         * thread. This keeps the page responsive during AI searches.
+         */
+        @JavascriptInterface
+        public void requestAsync(
+            final String id,
+            final String method,
+            final String path,
+            final String body
+        ) {
+            try {
+                nativeExecutor.execute(new Runnable() {
+                    @Override public void run() {
+                        final String result = handleRequest(method, path, body);
+                        mainHandler.post(new Runnable() {
+                            @Override public void run() {
+                                WebView view = webView;
+                                if (view == null) return;
+                                String script =
+                                    "window.__taikyokuBridgeResolve(" +
+                                    JSONObject.quote(id) + "," +
+                                    JSONObject.quote(result) + ");";
+                                view.evaluateJavascript(script, null);
+                            }
+                        });
+                    }
+                });
+            } catch (RuntimeException error) {
+                // The activity is going away and the executor was shut down;
+                // there is no page left to answer.
+                Log.w(TAG, "native request rejected", error);
+            }
+        }
+
+        /** Synchronous compatibility form (older shells, harnesses). */
         @JavascriptInterface
         public String request(String method, String path, String body) {
-            if (!ensureEngine()) {
-                return errorEnvelope(
-                    "Native engine unavailable" +
-                    (engineError == null ? "" : ": " + engineError)
-                );
-            }
-            try {
-                return NativeBridge.request(
-                    method == null ? "GET" : method,
-                    path == null ? "/api/health" : path,
-                    body == null ? "" : body
-                );
-            } catch (Throwable error) {
-                return errorEnvelope(error.toString());
-            }
+            return handleRequest(method, path, body);
         }
 
         @JavascriptInterface
@@ -488,6 +534,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        nativeExecutor.shutdownNow();
         if (webView != null) {
             webView.removeJavascriptInterface("TaikyokuAndroid");
             webView.setWebChromeClient(null);
