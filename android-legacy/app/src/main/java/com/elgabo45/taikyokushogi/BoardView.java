@@ -1,10 +1,13 @@
 package com.elgabo45.taikyokushogi;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
@@ -49,6 +52,25 @@ public final class BoardView extends View {
     private final Paint inkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path tokenPath = new Path();
+
+    // The board is rasterised once into an offscreen bitmap. Replaying the
+    // ~1,300 cells, ~400 gradient tokens and glyphs on every scroll frame is
+    // far too much for the old GPUs these builds target, so only state or
+    // option changes mark the cache dirty.
+    private Bitmap boardBitmap;
+    private Canvas boardCanvas;
+    private boolean boardDirty = true;
+    private float cacheMargin = 20f;
+    private float cacheScale = 1f;
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect cacheSrc = new Rect();
+    private final RectF cacheDst = new RectF();
+    private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
+    private Shader faceUpShader;
+    private Shader faceDownShader;
+    private float shaderCell = -1f;
+    private int shaderLight;
+    private int shaderDark;
 
     private Cell[][] cells = new Cell[BOARD][BOARD];
     private final List<MoveChoice> legal = new ArrayList<>();
@@ -115,6 +137,17 @@ public final class BoardView extends View {
         textPaint.setTextAlign(Paint.Align.CENTER);
     }
 
+    /** Something that changes the rasterised board itself. */
+    private void invalidateBoard() {
+        boardDirty = true;
+        invalidate();
+    }
+
+    /** Only hover/drag feedback changed; the cached board can be reused. */
+    private void invalidateOverlay() {
+        invalidate();
+    }
+
     public void setListener(Listener listener) {
         this.listener = listener;
     }
@@ -123,7 +156,7 @@ public final class BoardView extends View {
 
     public void applyTheme(BoardTheme value) {
         if (value != null) theme = value;
-        invalidate();
+        invalidateBoard();
     }
 
     public BoardTheme getTheme() {
@@ -132,22 +165,22 @@ public final class BoardView extends View {
 
     public void setUseKanji(boolean value) {
         useKanji = value;
-        invalidate();
+        invalidateBoard();
     }
 
     public void setShowLegal(boolean value) {
         showLegal = value;
-        invalidate();
+        invalidateBoard();
     }
 
     public void setShowCoords(boolean value) {
         showCoords = value;
-        invalidate();
+        invalidateBoard();
     }
 
     public void setDragMove(boolean value) {
         dragMove = value;
-        invalidate();
+        invalidateBoard();
     }
 
     // ── State ────────────────────────────────────────────────────────
@@ -187,7 +220,7 @@ public final class BoardView extends View {
         hoverRow = -1;
         hoverCol = -1;
         legal.clear();
-        invalidate();
+        invalidateBoard();
     }
 
     private static String overlayLabel(
@@ -216,7 +249,7 @@ public final class BoardView extends View {
         lastFromCol = from.optInt(1, -1);
         lastToRow = to.optInt(0, -1);
         lastToCol = to.optInt(1, -1);
-        invalidate();
+        invalidateBoard();
     }
 
     public void clearLastMove() {
@@ -224,7 +257,7 @@ public final class BoardView extends View {
         lastFromCol = -1;
         lastToRow = -1;
         lastToCol = -1;
-        invalidate();
+        invalidateBoard();
     }
 
     public Cell pieceAt(int row, int col) {
@@ -241,13 +274,13 @@ public final class BoardView extends View {
         selectedCol = col;
         inspectRow = row;
         inspectCol = col;
-        invalidate();
+        invalidateBoard();
     }
 
     public void setInspect(int row, int col) {
         inspectRow = row;
         inspectCol = col;
-        invalidate();
+        invalidateBoard();
     }
 
     public void clearSelection() {
@@ -256,24 +289,24 @@ public final class BoardView extends View {
         inspectRow = -1;
         inspectCol = -1;
         legal.clear();
-        invalidate();
+        invalidateBoard();
     }
 
     public void clearInspect() {
         inspectRow = -1;
         inspectCol = -1;
-        invalidate();
+        invalidateBoard();
     }
 
     public void setLegalTargets(List<MoveChoice> moves) {
         legal.clear();
         if (moves != null) legal.addAll(moves);
-        invalidate();
+        invalidateBoard();
     }
 
     public void toggleFlip() {
         flipped = !flipped;
-        invalidate();
+        invalidateBoard();
     }
 
     public boolean isFlipped() {
@@ -282,7 +315,7 @@ public final class BoardView extends View {
 
     public void setFlipped(boolean value) {
         flipped = value;
-        invalidate();
+        invalidateBoard();
     }
 
     // ── Zoom / pan ───────────────────────────────────────────────────
@@ -297,7 +330,7 @@ public final class BoardView extends View {
         panX = 0f;
         panY = 0f;
         userZoomed = false;
-        invalidate();
+        invalidateBoard();
     }
 
     public void zoom(float factor) {
@@ -311,7 +344,7 @@ public final class BoardView extends View {
         userZoomed = zoomPercent != 100;
         cell = Math.max(MIN_CELL, Math.min(MAX_CELL, fitCell * zoomPercent / 100f));
         clampPan();
-        invalidate();
+        invalidateBoard();
     }
 
     public int getZoomPercent() {
@@ -352,7 +385,7 @@ public final class BoardView extends View {
         } else {
             clampPan();
         }
-        invalidate();
+        invalidateBoard();
     }
 
     @Override
@@ -388,7 +421,7 @@ public final class BoardView extends View {
                 if (boardPixels() > getWidth() || boardPixels() > getHeight()) {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
-                invalidate();
+                invalidateOverlay();
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = event.getX() - lastX;
@@ -414,7 +447,7 @@ public final class BoardView extends View {
                 }
                 lastX = event.getX();
                 lastY = event.getY();
-                invalidate();
+                invalidateOverlay();
                 return true;
             }
             case MotionEvent.ACTION_UP: {
@@ -434,7 +467,7 @@ public final class BoardView extends View {
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
-                invalidate();
+                invalidateOverlay();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
@@ -445,7 +478,7 @@ public final class BoardView extends View {
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
-                invalidate();
+                invalidateOverlay();
                 return true;
             default:
                 return super.onTouchEvent(event);
@@ -478,8 +511,76 @@ public final class BoardView extends View {
         canvas.drawColor(theme.color("bg"));
 
         float board = boardPixels();
-        float left = originX();
-        float top = originY();
+        if (board <= 0f) return;
+        // Integer blit positions keep the 1:1 cached board crisp.
+        float left = Math.round(originX());
+        float top = Math.round(originY());
+
+        ensureBoardCache(board);
+        if (boardDirty) {
+            renderBoard(boardCanvas, cacheMargin, cacheMargin, board);
+            boardDirty = false;
+        }
+
+        if (cacheScale >= 1f) {
+            canvas.drawBitmap(
+                boardBitmap,
+                left - cacheMargin,
+                top - cacheMargin,
+                bitmapPaint
+            );
+        } else {
+            float size = board + cacheMargin * 2f;
+            cacheSrc.set(0, 0, boardBitmap.getWidth(), boardBitmap.getHeight());
+            cacheDst.set(
+                left - cacheMargin,
+                top - cacheMargin,
+                left - cacheMargin + size,
+                top - cacheMargin + size
+            );
+            canvas.drawBitmap(boardBitmap, cacheSrc, cacheDst, bitmapPaint);
+        }
+
+        drawLiveOverlays(canvas, left, top);
+    }
+
+    private void ensureBoardCache(float board) {
+        float margin = Math.max(20f, cell * 0.7f);
+        float size = board + margin * 2f;
+        float scale = Math.min(1f, 2048f / size);
+        int pixels = Math.max(1, Math.round(size * scale));
+        if (
+            boardBitmap != null &&
+            boardBitmap.getWidth() == pixels &&
+            boardBitmap.getHeight() == pixels &&
+            cacheMargin == margin &&
+            cacheScale == scale
+        ) {
+            return;
+        }
+        final Bitmap previous = boardBitmap;
+        boardBitmap = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888);
+        boardCanvas = new Canvas(boardBitmap);
+        cacheMargin = margin;
+        cacheScale = scale;
+        boardDirty = true;
+        if (previous != null) {
+            // The previous frame's display list may still reference the old
+            // bitmap on the render thread, so recycle it only after it has
+            // certainly been swapped out.
+            postDelayed(new Runnable() {
+                @Override public void run() {
+                    previous.recycle();
+                }
+            }, 250);
+        }
+    }
+
+    private void renderBoard(Canvas canvas, float left, float top, float board) {
+        canvas.save();
+        if (cacheScale < 1f) canvas.scale(cacheScale, cacheScale);
+        canvas.drawColor(theme.color("bg"));
+
         int boardLight = theme.color("boardLight");
         int boardDark = theme.color("boardDark");
         if (theme.boardStyle == BoardTheme.BOARD_CONTRAST) {
@@ -553,13 +654,6 @@ public final class BoardView extends View {
                         fillPaint
                     );
                 }
-                if (
-                    hoverRow == r && hoverCol == c &&
-                    selectedRow < 0 && !draggingPiece
-                ) {
-                    fillPaint.setColor(theme.color("hover"));
-                    canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
-                }
                 drawToken(canvas, x, y, piece);
                 if (inspectRow == r && inspectCol == c) {
                     borderPaint.setColor(theme.color("inspect"));
@@ -572,20 +666,6 @@ public final class BoardView extends View {
                         borderPaint
                     );
                 }
-            }
-        }
-
-        // Drag target/ghost feedback.
-        if (draggingPiece && hoverRow >= 0 && hoverCol >= 0) {
-            float x = left + viewCol(hoverCol) * cell;
-            float y = top + viewRow(hoverRow) * cell;
-            borderPaint.setColor(theme.color("select"));
-            borderPaint.setStrokeWidth(Math.max(1.5f, cell * 0.1f));
-            canvas.drawRect(x + 1, y + 1, x + cell - 1, y + cell - 1, borderPaint);
-            Cell source = pieceAt(downRow, downCol);
-            if (source != null) {
-                fillPaint.setColor(0x66FFFFFF);
-                canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
             }
         }
 
@@ -630,14 +710,45 @@ public final class BoardView extends View {
             drawCentered(canvas, overlayLabel, left + board / 2f, mid);
             textPaint.setFakeBoldText(false);
         }
+
+        canvas.restore();
+    }
+
+    /** Hover and drag feedback sit above the cached board so they stay cheap. */
+    private void drawLiveOverlays(Canvas canvas, float left, float top) {
+        if (
+            hoverRow >= 0 && hoverCol >= 0 &&
+            selectedRow < 0 && !draggingPiece &&
+            pieceAt(hoverRow, hoverCol) != null
+        ) {
+            float x = left + viewCol(hoverCol) * cell;
+            float y = top + viewRow(hoverRow) * cell;
+            fillPaint.setShader(null);
+            fillPaint.setColor(theme.color("hover"));
+            canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
+        }
+
+        if (draggingPiece && hoverRow >= 0 && hoverCol >= 0) {
+            float x = left + viewCol(hoverCol) * cell;
+            float y = top + viewRow(hoverRow) * cell;
+            borderPaint.setColor(theme.color("select"));
+            borderPaint.setStrokeWidth(Math.max(1.5f, cell * 0.1f));
+            canvas.drawRect(x + 1, y + 1, x + cell - 1, y + cell - 1, borderPaint);
+            Cell source = pieceAt(downRow, downCol);
+            if (source != null) {
+                fillPaint.setShader(null);
+                fillPaint.setColor(0x66FFFFFF);
+                canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
+            }
+        }
     }
 
     private void drawCentered(Canvas canvas, String text, float x, float y) {
-        Paint.FontMetrics metrics = textPaint.getFontMetrics();
+        textPaint.getFontMetrics(fontMetrics);
         canvas.drawText(
             text,
             x,
-            y - (metrics.ascent + metrics.descent) / 2f,
+            y - (fontMetrics.ascent + fontMetrics.descent) / 2f,
             textPaint
         );
     }
@@ -654,28 +765,29 @@ public final class BoardView extends View {
     private void drawToken(Canvas canvas, float x, float y, Cell piece) {
         float pad = Math.max(1f, Math.round(cell * 0.04f));
         float size = cell - pad * 2f;
-        float left = x + pad;
-        float top = y + pad;
-        float cx = left + size / 2f;
-        float cy = top + size / 2f;
+        float cx = pad + size / 2f;
+        float cy = pad + size / 2f;
         boolean faceDown = piece.color == 1;
         int style = theme.pieceStyle;
 
         tokenPath.reset();
         if (faceDown) {
-            tokenPath.moveTo(left + size * 0.14f, top);
-            tokenPath.lineTo(left + size * 0.86f, top);
-            tokenPath.lineTo(left + size, top + size * 0.785f);
-            tokenPath.lineTo(cx, top + size);
-            tokenPath.lineTo(left, top + size * 0.785f);
+            tokenPath.moveTo(pad + size * 0.14f, pad);
+            tokenPath.lineTo(pad + size * 0.86f, pad);
+            tokenPath.lineTo(pad + size, pad + size * 0.785f);
+            tokenPath.lineTo(cx, pad + size);
+            tokenPath.lineTo(pad, pad + size * 0.785f);
         } else {
-            tokenPath.moveTo(cx, top);
-            tokenPath.lineTo(left + size, top + size * 0.215f);
-            tokenPath.lineTo(left + size * 0.86f, top + size);
-            tokenPath.lineTo(left + size * 0.14f, top + size);
-            tokenPath.lineTo(left, top + size * 0.215f);
+            tokenPath.moveTo(cx, pad);
+            tokenPath.lineTo(pad + size, pad + size * 0.215f);
+            tokenPath.lineTo(pad + size * 0.86f, pad + size);
+            tokenPath.lineTo(pad + size * 0.14f, pad + size);
+            tokenPath.lineTo(pad, pad + size * 0.215f);
         }
         tokenPath.close();
+
+        canvas.save();
+        canvas.translate(x, y);
 
         int light = theme.color("pieceLight");
         int dark = theme.color("pieceDark");
@@ -686,15 +798,7 @@ public final class BoardView extends View {
             fillPaint.setShader(null);
             fillPaint.setColor(theme.color("bg"));
         } else {
-            fillPaint.setShader(new LinearGradient(
-                left,
-                top,
-                left + size,
-                top + size,
-                faceDown ? dark : light,
-                faceDown ? light : dark,
-                Shader.TileMode.CLAMP
-            ));
+            fillPaint.setShader(gradientShader(faceDown, light, dark, pad, size));
             fillPaint.setColor(faceDown ? dark : light);
         }
         canvas.drawPath(tokenPath, fillPaint);
@@ -713,38 +817,78 @@ public final class BoardView extends View {
             ? PieceGlyphs.kanji(promoted ? abbrev.substring(1) : abbrev)
             : abbrev;
         int length = symbol.codePointCount(0, symbol.length());
-        if (length == 0) return;
-
-        float font = Math.min(
-            size * 0.72f,
-            (size * 0.78f) / (length * 0.92f)
-        );
-        inkPaint.setTextSize(Math.max(2f, font));
-        inkPaint.setColor(theme.color(promoted ? "promotedInk" : "pieceInk"));
-        inkPaint.setTextAlign(Paint.Align.CENTER);
-        Paint.FontMetrics metrics = inkPaint.getFontMetrics();
-        float baseline = -(metrics.ascent + metrics.descent) / 2f;
-
-        canvas.save();
-        canvas.translate(cx, cy);
-        if (faceDown) canvas.rotate(180f);
-        float line = font * 0.92f;
-        float start = -((length - 1) * line) / 2f;
-        int index = 0;
-        int offset = 0;
-        while (offset < symbol.length()) {
-            int codePoint = symbol.codePointAt(offset);
-            String glyph = new String(Character.toChars(codePoint));
-            canvas.drawText(
-                glyph,
-                0f,
-                start + index * line + baseline,
-                inkPaint
+        if (length > 0) {
+            float font = Math.min(
+                size * 0.72f,
+                (size * 0.78f) / (length * 0.92f)
             );
-            offset += Character.charCount(codePoint);
-            index++;
+            inkPaint.setTextSize(Math.max(2f, font));
+            inkPaint.setColor(theme.color(promoted ? "promotedInk" : "pieceInk"));
+            inkPaint.setTextAlign(Paint.Align.CENTER);
+            inkPaint.getFontMetrics(fontMetrics);
+            float baseline = -(fontMetrics.ascent + fontMetrics.descent) / 2f;
+
+            canvas.save();
+            canvas.translate(cx, cy);
+            if (faceDown) canvas.rotate(180f);
+            float line = font * 0.92f;
+            float start = -((length - 1) * line) / 2f;
+            int index = 0;
+            int offset = 0;
+            while (offset < symbol.length()) {
+                int next = offset + Character.charCount(symbol.codePointAt(offset));
+                canvas.drawText(
+                    symbol,
+                    offset,
+                    next,
+                    0f,
+                    start + index * line + baseline,
+                    inkPaint
+                );
+                offset = next;
+                index++;
+            }
+            canvas.restore();
         }
+
         canvas.restore();
+    }
+
+    /**
+     * Reuse one gradient per face colour: creating a LinearGradient for each
+     * of the ~400 tokens on every render was a major source of jank.
+     */
+    private Shader gradientShader(
+        boolean faceDown,
+        int light,
+        int dark,
+        float pad,
+        float size
+    ) {
+        if (shaderCell != cell || shaderLight != light || shaderDark != dark) {
+            faceUpShader = new LinearGradient(
+                pad,
+                pad,
+                pad + size,
+                pad + size,
+                light,
+                dark,
+                Shader.TileMode.CLAMP
+            );
+            faceDownShader = new LinearGradient(
+                pad,
+                pad,
+                pad + size,
+                pad + size,
+                dark,
+                light,
+                Shader.TileMode.CLAMP
+            );
+            shaderCell = cell;
+            shaderLight = light;
+            shaderDark = dark;
+        }
+        return faceDown ? faceDownShader : faceUpShader;
     }
 
     /** Immutable piece data from `/api/state`. */
