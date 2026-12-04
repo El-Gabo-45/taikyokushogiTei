@@ -42,8 +42,8 @@
 //!   perft <N> | divide <N>      node count / per-root-move breakdown
 //!   piece <abbrev> | pieces     piece database (one entry / filtered list)
 //!   bench | bench search [D]    micro-benchmark / deterministic regression bench
-//!   debug eval|nnue|search|runtime [D]
-//!                               evaluation / NNUE / search / CPU diagnostics
+//!   debug analyze|position|move|eval|nnue|search|runtime
+//!                               deep position, move, eval, search and CPU diagnostics
 //!   simd                        short SIMD dispatch/CPU diagnostic
 //!   hashfull | tt               transposition-table size and occupancy
 //!   clear | clear-hash          reset TT, killers, history and root cache
@@ -712,6 +712,151 @@ fn match_engine_config(
 }
 
 // ── Debug & research commands ──────────────────────────────────
+fn debug_position(board: &Board) {
+    let legal = board.legal_moves();
+    let captures = legal.iter().filter(|m| m.raw().captured_piece != 0).count();
+    let promotions = legal.iter().filter(|m| m.is_promotion()).count();
+    let igui = legal.iter().filter(|m| m.is_igui()).count();
+    let range_captures = legal.iter().filter(|m| m.raw().range_cap).count();
+
+    println!("=== position diagnostics ===");
+    println!("side to move:       {}", board.side_to_move());
+    println!("move number:        {}", board.move_number());
+    println!(
+        "pieces:             black {} / white {}",
+        board.piece_count(Color::Black),
+        board.piece_count(Color::White)
+    );
+    println!(
+        "legal moves:        {} (captures {}, promotions {}, igui {}, range {})",
+        legal.len(),
+        captures,
+        promotions,
+        igui,
+        range_captures
+    );
+    println!("material (B-W):     {}", board.material_score());
+    println!("evaluation (STM):   {}", board.evaluate());
+    println!(
+        "repetition:         {} / {}",
+        board.repetition_count(),
+        Board::repetition_limit()
+    );
+    println!("no-progress plies:  {}", board.no_progress_plies());
+    println!(
+        "game result:        {}",
+        board
+            .game_result()
+            .map_or_else(|| "ongoing".to_string(), |result| result.to_string())
+    );
+    println!(
+        "evaluation backend: {}",
+        if board.network().is_some() {
+            "NNUE"
+        } else {
+            "hand-crafted"
+        }
+    );
+    println!("TSFEN:              {}", board.to_tsfen());
+}
+
+/// Analyze one legal move by inspecting its effects and searching the
+/// resulting position from the opponent's perspective.
+fn debug_move(board: &Board, token: &str, depth: u32, opt: &Options) {
+    let mv = match parse_move(board, token) {
+        Ok(mv) => mv,
+        Err(error) => {
+            println!("error: {error}");
+            return;
+        }
+    };
+    let raw = mv.raw();
+    let from = mv.from();
+    let to = mv.to();
+    let moving_piece = board
+        .get(from.row, from.col)
+        .map_or_else(|| "-".to_string(), |piece| piece.to_string());
+    let mut after = board.clone();
+    if let Err(error) = after.apply_legal(&mv) {
+        println!("error: could not apply `{}`: {error}", move_name(&mv));
+        return;
+    }
+
+    let active_before = board.evaluate();
+    let active_after = -after.evaluate();
+    let mut classic_before = board.clone();
+    classic_before.set_network(None);
+    let mut classic_after = after.clone();
+    classic_after.set_network(None);
+
+    println!("=== move diagnostics: {} ===", move_name(&mv));
+    println!("moving piece:       {moving_piece}");
+    println!(
+        "from / to:          {} -> {}",
+        sq_name(from.row, from.col),
+        sq_name(to.row, to.col)
+    );
+    println!("promotion:          {}", mv.is_promotion());
+    println!("landing capture:    {}", mv.captured().unwrap_or("-"));
+    println!("igui:               {}", mv.is_igui());
+    println!(
+        "range capture:      {} (intermediate value {})",
+        raw.range_cap, raw.caps_value
+    );
+    if raw.mid_piece != 0 {
+        println!(
+            "mid capture:        {} at {}",
+            taikyokushogi::piece_info_by_id(raw.mid_piece).abbrev,
+            sq_name(raw.mid_sq as usize / 36, raw.mid_sq as usize % 36)
+        );
+    }
+    println!(
+        "active eval:        before {active_before:+}  after {active_after:+} (mover perspective)"
+    );
+    println!(
+        "hand-crafted eval:  before {:+}  after {:+} (mover perspective)",
+        classic_before.evaluate(),
+        -classic_after.evaluate()
+    );
+    println!(
+        "result after move:  {}",
+        after
+            .game_result()
+            .map_or_else(|| "ongoing".to_string(), |result| result.to_string())
+    );
+    println!("opponent replies:   {}", after.legal_moves().len());
+
+    if after.game_result().is_some() {
+        return;
+    }
+    let search_depth = depth.saturating_sub(1);
+    if search_depth == 0 {
+        println!("reply search:       skipped (depth 1 only evaluates the resulting position)");
+        return;
+    }
+
+    let mut searcher = Searcher::with_config(opt.cfg);
+    let _ = searcher.set_hash_mb(opt.hash_mb);
+    let result = after.search_with_info(&mut searcher, search_depth, opt.movetime, 1, None);
+    println!(
+        "reply search:       depth {search_depth}  score {:+} for mover  nodes {}  {}ms",
+        -result.score, result.nodes, result.time_ms
+    );
+    println!(
+        "best reply:         {}",
+        result
+            .best_move
+            .as_ref()
+            .map_or_else(|| "-".to_string(), move_name)
+    );
+    for (index, (reply, score)) in taikyokushogi::searcher_root_candidates(&searcher, 5)
+        .iter()
+        .enumerate()
+    {
+        println!("  {:>2}. {} {:+}", index + 1, move_name(reply), score);
+    }
+}
+
 /// `debug eval` — evaluation breakdown: the active backend plus a full
 /// hand-crafted decomposition (material / family / zones / king safety /
 /// per-piece), cross-checked against the engine's own score.
@@ -860,9 +1005,18 @@ fn debug_nnue(board: &Board) {
 /// `debug search [depth]` — deepening trace: one line per completed
 /// iteration, then the final result.
 fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
+    let config = if opt.cfg == SearchConfig::production() {
+        "production"
+    } else if opt.cfg == SearchConfig::minimal() {
+        "minimal"
+    } else if opt.cfg == SearchConfig::classic() {
+        "classic"
+    } else {
+        "custom"
+    };
     println!(
-        "=== deepening trace (depth ≤ {}, movetime {}ms, {} threads, techniques: production set) ===",
-        depth, opt.movetime, opt.threads
+        "=== deepening trace (depth ≤ {}, movetime {}ms, {} threads, config: {}) ===",
+        depth, opt.movetime, opt.threads, config
     );
     opt.sync_network(board);
     let result = board.search_with_info(
@@ -878,9 +1032,7 @@ fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
                 it.nodes,
                 it.time_ms,
                 it.hashfull,
-                it.best_move
-                    .as_ref()
-                    .map_or_else(|| "-".into(), std::string::ToString::to_string)
+                it.best_move.as_ref().map_or_else(|| "-".into(), move_name)
             );
         }),
     );
@@ -889,11 +1041,17 @@ fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
         result
             .best_move
             .as_ref()
-            .map_or_else(|| "-".into(), std::string::ToString::to_string),
+            .map_or_else(|| "-".into(), move_name),
         result.score,
         result.nodes,
         result.time_ms
     );
+    for (index, (mv, score)) in taikyokushogi::searcher_root_candidates(&opt.searcher, 5)
+        .iter()
+        .enumerate()
+    {
+        println!("  {:>2}. {} {:+}", index + 1, move_name(mv), score);
+    }
 }
 
 /// Fixed regression positions for `bench search` (see `bench_data`).
@@ -1165,7 +1323,18 @@ fn cmd_pieces(filter: &str) {
     );
 }
 
+#[cfg(test)]
 fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<String>) -> bool {
+    execute_named(line, board, opt, hist, "taikyokushogi-cli")
+}
+
+fn execute_named(
+    line: &str,
+    board: &mut Board,
+    opt: &mut Options,
+    hist: &mut Vec<String>,
+    program_name: &str,
+) -> bool {
     let line = line.trim();
     if line.is_empty() {
         return true;
@@ -1178,7 +1347,7 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
             print_help();
         }
         "version" => {
-            println!("taikyokushogi-cli version {}", env!("CARGO_PKG_VERSION"));
+            println!("{program_name} version {}", env!("CARGO_PKG_VERSION"));
         }
         "compiler" => {
             println!("{}", taikyokushogi::compiler_info());
@@ -1649,7 +1818,8 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
         }
         "simd" => debug_runtime(),
         "debug" => {
-            // debug eval | debug nnue | debug search [depth] | debug runtime
+            // debug analyze [depth] | position | eval | nnue | search [depth]
+            // | move <move> [depth] | runtime
             match rest
                 .first()
                 .copied()
@@ -1667,9 +1837,34 @@ fn execute(line: &str, board: &mut Board, opt: &mut Options, hist: &mut Vec<Stri
                         .min(8);
                     debug_search(board, d, opt);
                 }
+                "position" => debug_position(board),
+                "analyze" => {
+                    let d = rest
+                        .get(1)
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(opt.depth)
+                        .clamp(1, 8);
+                    debug_position(board);
+                    debug_eval(board);
+                    if board.network().is_some() {
+                        debug_nnue(board);
+                    }
+                    debug_search(board, d, opt);
+                }
+                "move" => match rest.get(1) {
+                    Some(token) => {
+                        let d = rest
+                            .get(2)
+                            .and_then(|s| s.parse().ok())
+                            .unwrap_or(opt.depth)
+                            .clamp(1, 8);
+                        debug_move(board, token, d, opt);
+                    }
+                    None => println!("error: usage `debug move <move> [depth]`"),
+                },
                 "runtime" => debug_runtime(),
                 other => println!(
-                    "error: `debug eval` | `debug nnue` | `debug search [depth]` | `debug runtime` (got `{other}`)"
+                    "error: `debug analyze [depth]` | `debug position` | `debug eval` | `debug nnue` | `debug search [depth]` | `debug move <move> [depth]` | `debug runtime` (got `{other}`)"
                 ),
             }
         }
@@ -1873,7 +2068,10 @@ fn print_help() {
   bench search [D]            deterministic Stockfish-style bench (nodes + hash)
   debug eval                  classical eval breakdown (and NNUE if network loaded)
   debug nnue                  NNUE forward pass breakdown (bucket, acc, PSQT, parity)
-  debug search [D]            iterative deepening trace (depth by depth)
+  debug position              position counters, material, move classes and TSFEN
+  debug move <move> [D]       inspect a move and search its resulting position
+  debug search [D]            deepening trace plus top root candidates
+  debug analyze [D]           position + eval + NNUE + search report
   debug runtime                build, target and detected CPU/SIMD facts
   simd                         short CPU/SIMD dispatch diagnostic
   hashfull | tt               transposition-table size and occupancy
@@ -1908,22 +2106,29 @@ default network, exactly as in the server and USI front-end."
     );
 }
 
+#[allow(dead_code)]
 fn main() {
-    let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    let args = match parse_args(&raw_args) {
+    run_with_args(
+        &std::env::args().skip(1).collect::<Vec<_>>(),
+        "taikyokushogi-cli",
+    );
+}
+
+pub fn run_with_args(raw_args: &[String], program_name: &str) {
+    let args = match parse_args(raw_args) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("error: {e}\n");
-            eprintln!("{}", usage());
+            eprintln!("{}", usage(program_name));
             std::process::exit(2);
         }
     };
     if args.help {
-        println!("{}", usage());
+        println!("{}", usage(program_name));
         return;
     }
     if args.version {
-        println!("taikyokushogi-cli version {}", taikyokushogi::VERSION);
+        println!("{program_name} version {}", taikyokushogi::VERSION);
         return;
     }
 
@@ -2045,7 +2250,7 @@ fn main() {
     if !args.commands.is_empty() {
         ran_command = true;
         for line in args.commands.join(" ").split("&&") {
-            if !execute(line, &mut board, &mut opt, &mut hist) {
+            if !execute_named(line, &mut board, &mut opt, &mut hist, program_name) {
                 return;
             }
         }
@@ -2066,12 +2271,12 @@ fn main() {
         return;
     }
 
-    println!("Taikyoku Shogi CLI — `help` for commands.");
+    println!("{program_name} — `help` for commands.");
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         match line {
             Ok(l) => {
-                if !execute(&l, &mut board, &mut opt, &mut hist) {
+                if !execute_named(&l, &mut board, &mut opt, &mut hist, program_name) {
                     break;
                 }
             }
@@ -2125,12 +2330,13 @@ struct CliArgs {
     commands: Vec<String>,
 }
 
-fn usage() -> &'static str {
-    "\
-taikyokushogi-cli — Taikyoku Shogi engine
+fn usage(program_name: &str) -> String {
+    format!(
+        "\
+{program_name} — Taikyoku Shogi engine
 
 USAGE:
-    taikyokushogi-cli [OPTIONS] [COMMANDS...]
+    {program_name} [OPTIONS] [COMMANDS...]
 
 OPTIONS:
     -d, --depth <N>        default search depth in plies (default 3)
@@ -2164,18 +2370,19 @@ TECHNIQUE TOGGLES (ablation / testing — disable one or more):
         --no-hash-ext      disable hash-move extension
         --no-quiescence    disable quiescence search
 
-    Example: taikyokushogi-cli --no-tt --no-lmr --depth 3 --go
+    Example: {program_name} --no-tt --no-lmr --depth 3 --go
              (plain alpha-beta with move ordering only, depth 3)
 
 COMMANDS:
     Remaining arguments are interactive commands; `&&` chains them:
-        taikyokushogi-cli --threads 4 \"position <tsfen>\" && go depth 6
+        {program_name} --threads 4 \"position <tsfen>\" && go depth 6
     With no arguments the CLI reads commands from stdin (REPL).
 
     Inside the REPL: `position startpos moves <mv>...`, `go multipv 5`,
     `go searchmoves <mv>...`, `perft divide 2`, `piece K`, `pieces pawn`,
     `root 5`, `hashfull`, `clear`, `preset minimal`, and the debug/bench
     commands listed by `help`. See docs/CLI.md for the full reference."
+    )
 }
 
 // ============================================================
@@ -2478,6 +2685,23 @@ mod tests {
             &mut Options::default(),
             &mut Vec::new()
         ));
+    }
+
+    #[test]
+    fn debug_move_analyzes_without_changing_the_session_position() {
+        let mut board = Board::initial();
+        let move_token = move_name(&board.legal_moves()[0]);
+        let original = board.to_tsfen();
+        let mut opt = Options::default();
+        let mut hist = Vec::new();
+
+        assert!(execute(
+            &format!("debug move {move_token} 2"),
+            &mut board,
+            &mut opt,
+            &mut hist
+        ));
+        assert_eq!(board.to_tsfen(), original);
     }
 
     #[test]

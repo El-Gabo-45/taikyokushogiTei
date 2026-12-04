@@ -81,7 +81,10 @@ arguments the CLI reads commands from stdin (REPL). Examples:
 | `preset <production\|minimal\|classic>` | switch the search technique set at runtime |
 | `debug eval` | evaluation breakdown: active backend + full hand-crafted decomposition (material / family / zones / royal-center / king-safety / per-piece), cross-checked against the engine score |
 | `debug nnue` | NNUE forward-pass breakdown of the current position (bucket, accumulator stats, PSQT, dense, incremental==refresh parity) — needs a network attached (`setoption net`) |
-| `debug search [D]` | per-iteration deepening trace (depth / score / nodes / time / hashfull / best) |
+| `debug position` | position counters, material, legal-move classes, backend and TSFEN |
+| `debug move <move> [D]` | move metadata/evaluation delta and a search of the resulting position |
+| `debug search [D]` | per-iteration deepening trace and top root candidates |
+| `debug analyze [D]` | combined position, evaluation, optional NNUE, and search report |
 | `debug runtime` | safe build, target and runtime CPU/SIMD diagnostics for bug reports and QA |
 | `simd` | short form of `debug runtime`, including compiled versus detected SIMD features |
 | `save <file.json>` / `load <file.json>` | save/load a game (TSFEN + move list) |
@@ -125,6 +128,8 @@ development, not for playing:
 ./target/release/taikyokushogi-cli "debug eval"      # eval breakdown + cross-check
 ./target/release/taikyokushogi-cli --net nets/experimental-v1.tkn.zst "debug nnue"
 ./target/release/taikyokushogi-cli "debug search 4"  # deepening trace
+./target/release/debug-cli --position startpos "debug analyze 3"
+./target/release/debug-cli --position startpos "debug move e34A12 4"
 ./target/release/taikyokushogi-cli "debug runtime"    # CPU/SIMD diagnostics
 ./target/release/taikyokushogi-cli simd                # compact SIMD diagnostic
 ```
@@ -141,8 +146,19 @@ development, not for playing:
   Without a network attached it explains how to attach one.
 - **`debug search [depth]`** runs one search with the session's worker
   count (`--threads` / `setoption threads`) and prints one line per
-  completed deepening iteration — useful to watch aspiration windows, time
-  management and how the PV stabilizes.
+  completed deepening iteration, then the best root candidates with scores.
+  This is useful to watch aspiration windows, time management and how the
+  best move stabilizes.
+- **`debug position`** reports side-to-move, piece counts, legal-move classes
+  (captures, promotions, igui and range captures), evaluation backend,
+  repetition/no-progress counters and a copyable TSFEN.
+- **`debug move <move> [depth]`** validates a move, prints its special move
+  metadata (promotion, capture, igui, range/mid-capture), compares the
+  evaluation before and after from the mover's perspective, and searches the
+  resulting position for the opponent's best reply.
+- **`debug analyze [depth]`** combines the position report, evaluator
+  decomposition, NNUE explanation when a network is attached, and the
+  iterative search report.
 - **`bench search [depth]`** is the regression bench: 4 fixed positions
   (`src/bench_data.rs` — start position + 3 seeded-walk midgames), depths
   `1..=D`, untimed, single-threaded. Node counts and the final
@@ -229,7 +245,14 @@ the current checkout.
 ## Other command-line tools
 
 ```bash
-# Search the initial position at depth 5 with a 10 s time limit
+# Start the full debug/analysis REPL
+cargo run --release --bin debug-cli
+
+# Deep analysis commands, or any of the regular CLI commands
+cargo run --release --bin debug-cli -- --position startpos "debug analyze 3"
+cargo run --release --bin debug-cli -- --position startpos "debug move e34A12 4"
+
+# Legacy shorthand: search the initial position at depth 5 with a 10 s limit
 cargo run --release --bin debug-cli 5 10000
 
 # Generate 100 self-play games (depth 3, 500-move cap, 4 workers, 200 ms per move)
@@ -237,7 +260,9 @@ cargo run --release --bin selfplay 100 3 500 4 200
 # -> writes training_data/samples_*.bin and training_data/games.db
 ```
 
-`debug-cli` takes positional args `<depth> <time_ms> [--debug|-d]`;
+`debug-cli` provides the full `taikyokushogi-cli` command set plus the deeper
+`debug analyze`, `debug position` and `debug move` reports. The old positional
+form `<depth> <time_ms> [--debug|-d]` remains available for quick searches.
 `selfplay` takes `<num_games> <depth> <max_moves> <num_workers> <time_limit_ms>`
 (defaults: 10 / 2 / 500 / 4 / 500; `max_moves=0` is unlimited).
 

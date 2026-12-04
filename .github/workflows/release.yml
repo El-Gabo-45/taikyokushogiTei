@@ -30,6 +30,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            platform: linux
             name: linux-x86_64-gnu
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
@@ -37,21 +38,25 @@ jobs:
           # Fully static Linux binary: no glibc version requirements,
           # runs on any distro (and old ones).
           - os: ubuntu-latest
+            platform: linux
             name: linux-x86_64-musl
             target: x86_64-unknown-linux-musl
             archive: tar.gz
             packages: 'musl-tools'
           - os: ubuntu-latest
+            platform: linux
             name: linux-i686-gnu
             target: i686-unknown-linux-gnu
             archive: tar.gz
             packages: 'gcc-multilib'
           - os: windows-latest
+            platform: windows
             name: windows-x86_64
             target: x86_64-pc-windows-msvc
             archive: zip
             packages: ''
           - os: windows-latest
+            platform: windows
             name: windows-i686
             target: i686-pc-windows-msvc
             archive: zip
@@ -59,11 +64,13 @@ jobs:
           # macOS arm64 and x86_64 are both built on the arm64 runner;
           # macOS cross-compiles between its own architectures for free.
           - os: macos-latest
+            platform: macos
             name: macos-aarch64
             target: aarch64-apple-darwin
             archive: tar.gz
             packages: ''
           - os: macos-latest
+            platform: macos
             name: macos-x86_64
             target: x86_64-apple-darwin
             archive: tar.gz
@@ -128,7 +135,7 @@ jobs:
           else
             VER="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           fi
-          BASE="taikyokushogi-${VER}-${{ matrix.name }}"
+          BASE="${{ matrix.platform }}-taikyokushogi-${VER}-${{ matrix.name }}"
           SRC="target/${{ matrix.target }}/release"
 
           # Three package variants per platform (see README "Prebuilt binaries"):

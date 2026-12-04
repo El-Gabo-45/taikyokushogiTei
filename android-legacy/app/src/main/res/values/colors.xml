@@ -2,14 +2,16 @@
 <resources>
     <color name="page_bg">#1a1a2e</color>
     <color name="panel_bg">#16213e</color>
+    <color name="deep_bg">#0a0a1a</color>
     <color name="border">#0f3460</color>
     <color name="accent">#f0526c</color>
     <color name="accent_2">#4a90d9</color>
     <color name="text">#e0e0e0</color>
     <color name="muted">#8a8fa8</color>
+    <color name="ok">#5cb85c</color>
+    <color name="warn">#e8b84a</color>
+    <color name="err">#d9534f</color>
     <color name="button_bg">#13294b</color>
     <color name="button_pressed">#1f4b7a</color>
     <color name="button_disabled">#1a2436</color>
-    <color name="ok">#5cb85c</color>
-    <color name="err">#d9534f</color>
 </resources>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="modes">
+        <item>@string/mode_human_random</item>
+        <item>@string/mode_human_ai</item>
+        <item>@string/mode_random_random</item>
+        <item>@string/mode_ai_ai</item>
+    </string-array>
+    <string-array name="colors">
+        <item>@string/color_black</item>
+        <item>@string/color_white</item>
+    </string-array>
+    <string-array name="depths">
+        <item>@string/depth_random</item>
+        <item>D1</item>
+        <item>D2</item>
+        <item>D3</item>
+        <item>D4</item>
+        <item>D5</item>
+        <item>D6</item>
+        <item>D7</item>
+        <item>D8</item>
+        <item>D9</item>
+        <item>D10</item>
+        <item>D11</item>
+        <item>D12</item>
+    </string-array>
+    <string-array name="controllers">
+        <item>@string/human</item>
+        <item>@string/ai</item>
+        <item>@string/random</item>
+    </string-array>
+    <string-array name="board_styles">
+        <item>@string/board_classic</item>
+        <item>@string/board_plain</item>
+        <item>@string/board_contrast</item>
+    </string-array>
+    <string-array name="piece_styles">
+        <item>@string/piece_classic</item>
+        <item>@string/piece_flat</item>
+        <item>@string/piece_outline</item>
+    </string-array>
+</resources>

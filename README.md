@@ -122,6 +122,8 @@ tags, pushes the branch, then publishes the tag after remote CI passes (when
 checks. The workflow builds packages for Linux x86_64 (glibc, a fully static
 musl build, and two glibc builds tuned for newer CPUs), Windows x86_64
 (`.zip`) and macOS (Apple Silicon + Intel).
+Release asset filenames start with the operating system (`linux-`, `windows-`,
+`macos-` or `android-`) so downloads are grouped together by platform.
 
 On Linux x86_64 the baseline `-gnu`/`-musl` archives stay the portable default
 for old CPUs. Extra tuned archives are published alongside them:
@@ -339,6 +341,8 @@ term, dense output, incremental-vs-refresh parity), the CLI's
 `debug nnue` does the same for the attached position, and the library
 exposes `taikyokushogi::nnue::explain(&board)` — see
 [docs/NNUE.md](docs/NNUE.md#debugging-a-network).
+The `debug-cli` binary includes the full engine CLI plus deeper `debug analyze`,
+`debug position` and `debug move` reports; see [docs/CLI.md](docs/CLI.md#debugging).
 
 ## Project structure
 

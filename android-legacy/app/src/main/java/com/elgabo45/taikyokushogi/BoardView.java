@@ -2,9 +2,10 @@ package com.elgabo45.taikyokushogi;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Shader;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
@@ -18,38 +19,28 @@ import java.util.List;
 /**
  * Native 36×36 Taikyoku Shogi board.
  *
- * Draws the exact board/theme palette used by the web frontend (wooden cells,
+ * Draws the same board/theme palette as the web renderer (wooden cells,
  * pentagon pieces, vertical kanji, promoted red ink, last-move/selection/legal
- * highlights) and maps taps to engine coordinates. No WebView is involved:
- * every pixel is Android Canvas and every move goes through the JNI router.
+ * highlights) and maps taps and drags to engine coordinates. No WebView is
+ * involved: every pixel is Android Canvas and every move goes through the JNI
+ * router.
  */
 public final class BoardView extends View {
     public interface Listener {
+        /** A square was tapped. */
         void onSquareTapped(int row, int col);
+
+        /** A piece was dragged from one square to another. */
+        void onPieceDropped(int fromRow, int fromCol, int toRow, int toCol);
     }
 
     static final int BOARD = 36;
     private static final int NO_PROGRESS_DRAW_PLIES = 1000;
+    private static final int MIN_ZOOM = 30;
+    private static final int MAX_ZOOM = 300;
 
-    // Web dark theme (web/src/game/themes.ts BASE_COLORS).
-    private static final int COLOR_VIEW_BG = 0xFF0A0A1A;
-    private static final int COLOR_BOARD_LIGHT = 0xFFD8B87A;
-    private static final int COLOR_BOARD_DARK = 0xFFD1AE6D;
-    private static final int COLOR_GRID = 0xA6000000;
-    private static final int COLOR_PIECE_LIGHT = 0xFFDDD190;
-    private static final int COLOR_PIECE_DARK = 0xFFD3AE5F;
-    private static final int COLOR_PIECE_INK = 0xFF000000;
-    private static final int COLOR_PROMOTED_INK = 0xFFB40100;
-    private static final int COLOR_PIECE_BORDER = 0xFF000000;
-    private static final int COLOR_SELECT = 0xFFFFD700;
-    private static final int COLOR_LEGAL_EMPTY = 0x8C5CB85C;
-    private static final int COLOR_LEGAL_CAPTURE = 0x8CD9534F;
-    private static final int COLOR_LAST_MOVE = 0x734A90D9;
-    private static final int COLOR_INSPECT = 0xFF4AD9D9;
-    private static final int COLOR_COORD = 0xFF888888;
-
-    private static final float MIN_CELL = 6f;
-    private static final float MAX_CELL = 84f;
+    private static final float MIN_CELL = 5f;
+    private static final float MAX_CELL = 120f;
 
     private final Paint cellPaint = new Paint();
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -62,9 +53,15 @@ public final class BoardView extends View {
     private Cell[][] cells = new Cell[BOARD][BOARD];
     private final List<MoveChoice> legal = new ArrayList<>();
 
+    private BoardTheme theme = BoardTheme.resolve("auto");
+    private boolean useKanji = true;
+    private boolean showLegal = true;
+    private boolean showCoords = true;
+    private boolean dragMove = true;
     private boolean flipped;
-    private boolean fitPending = true;
     private boolean userZoomed;
+    private float fitCell = 20f;
+    private int zoomPercent = 100;
     private float cell = 20f;
     private float panX;
     private float panY;
@@ -85,7 +82,12 @@ public final class BoardView extends View {
     private float downY;
     private float lastX;
     private float lastY;
+    private int downRow = -1;
+    private int downCol = -1;
     private boolean moved;
+    private boolean draggingPiece;
+    private int hoverRow = -1;
+    private int hoverCol = -1;
     private Listener listener;
 
     public BoardView(Context context) {
@@ -104,7 +106,6 @@ public final class BoardView extends View {
     }
 
     private void init() {
-        setBackgroundColor(COLOR_VIEW_BG);
         setFocusable(true);
         cellPaint.setStyle(Paint.Style.FILL);
         fillPaint.setStyle(Paint.Style.FILL);
@@ -116,6 +117,37 @@ public final class BoardView extends View {
 
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    // ── Options ──────────────────────────────────────────────────────
+
+    public void applyTheme(BoardTheme value) {
+        if (value != null) theme = value;
+        invalidate();
+    }
+
+    public BoardTheme getTheme() {
+        return theme;
+    }
+
+    public void setUseKanji(boolean value) {
+        useKanji = value;
+        invalidate();
+    }
+
+    public void setShowLegal(boolean value) {
+        showLegal = value;
+        invalidate();
+    }
+
+    public void setShowCoords(boolean value) {
+        showCoords = value;
+        invalidate();
+    }
+
+    public void setDragMove(boolean value) {
+        dragMove = value;
+        invalidate();
     }
 
     // ── State ────────────────────────────────────────────────────────
@@ -152,6 +184,8 @@ public final class BoardView extends View {
         selectedCol = -1;
         inspectRow = -1;
         inspectCol = -1;
+        hoverRow = -1;
+        hoverCol = -1;
         legal.clear();
         invalidate();
     }
@@ -225,6 +259,12 @@ public final class BoardView extends View {
         invalidate();
     }
 
+    public void clearInspect() {
+        inspectRow = -1;
+        inspectCol = -1;
+        invalidate();
+    }
+
     public void setLegalTargets(List<MoveChoice> moves) {
         legal.clear();
         if (moves != null) legal.addAll(moves);
@@ -240,32 +280,42 @@ public final class BoardView extends View {
         return flipped;
     }
 
+    public void setFlipped(boolean value) {
+        flipped = value;
+        invalidate();
+    }
+
     // ── Zoom / pan ───────────────────────────────────────────────────
 
-    /** Fit the entire 36×36 board inside the view (phones default to this). */
+    /** Fit the entire 36×36 board inside the view and reset to 100%. */
     public void fit() {
         int size = Math.min(getWidth(), getHeight());
-        if (size <= 0) {
-            fitPending = true;
-            return;
-        }
-        cell = Math.max(MIN_CELL, Math.min(MAX_CELL, (size * 0.96f) / BOARD));
+        if (size <= 0) return;
+        fitCell = Math.max(MIN_CELL, Math.min(MAX_CELL, (size * 0.96f) / BOARD));
+        zoomPercent = 100;
+        cell = fitCell;
         panX = 0f;
         panY = 0f;
         userZoomed = false;
-        fitPending = false;
         invalidate();
     }
 
     public void zoom(float factor) {
-        if (getWidth() <= 0 || getHeight() <= 0) return;
-        float next = Math.max(MIN_CELL, Math.min(MAX_CELL, cell * factor));
-        if (Math.abs(next - cell) < 0.01f) return;
-        cell = next;
-        panX = 0f;
-        panY = 0f;
-        userZoomed = true;
+        setZoomPercent(Math.round(zoomPercent * factor));
+    }
+
+    public void setZoomPercent(int percent) {
+        int next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, percent));
+        if (next == zoomPercent && userZoomed) return;
+        zoomPercent = next;
+        userZoomed = zoomPercent != 100;
+        cell = Math.max(MIN_CELL, Math.min(MAX_CELL, fitCell * zoomPercent / 100f));
+        clampPan();
         invalidate();
+    }
+
+    public int getZoomPercent() {
+        return zoomPercent;
     }
 
     private float boardPixels() {
@@ -292,7 +342,17 @@ public final class BoardView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
-        if (fitPending || !userZoomed) fit();
+        int size = Math.min(w, h);
+        if (size <= 0) return;
+        fitCell = Math.max(MIN_CELL, Math.min(MAX_CELL, (size * 0.96f) / BOARD));
+        cell = Math.max(MIN_CELL, Math.min(MAX_CELL, fitCell * zoomPercent / 100f));
+        if (!userZoomed) {
+            panX = 0f;
+            panY = 0f;
+        } else {
+            clampPan();
+        }
+        invalidate();
     }
 
     @Override
@@ -317,11 +377,18 @@ public final class BoardView extends View {
                 lastX = downX;
                 lastY = downY;
                 moved = false;
+                draggingPiece = false;
+                int[] down = squareAt(downX, downY);
+                downRow = down == null ? -1 : down[0];
+                downCol = down == null ? -1 : down[1];
+                hoverRow = downRow;
+                hoverCol = downCol;
                 // While zoomed the board pans itself; otherwise let the parent
                 // ScrollView keep vertical scrolling.
                 if (boardPixels() > getWidth() || boardPixels() > getHeight()) {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
+                invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = event.getX() - lastX;
@@ -331,36 +398,54 @@ public final class BoardView extends View {
                     Math.abs(event.getY() - downY) > slop) {
                     moved = true;
                 }
-                if (moved && (boardPixels() > getWidth() || boardPixels() > getHeight())) {
+                int[] current = squareAt(event.getX(), event.getY());
+                hoverRow = current == null ? -1 : current[0];
+                hoverCol = current == null ? -1 : current[1];
+
+                boolean zoomedOut = boardPixels() > getWidth() || boardPixels() > getHeight();
+                boolean overPiece = downRow >= 0 && downCol >= 0
+                    && pieceAt(downRow, downCol) != null;
+                if (moved && dragMove && overPiece) {
+                    draggingPiece = true;
+                } else if (moved && zoomedOut && !draggingPiece) {
                     panX += dx;
                     panY += dy;
                     clampPan();
-                    invalidate();
                 }
                 lastX = event.getX();
                 lastY = event.getY();
+                invalidate();
                 return true;
             }
-            case MotionEvent.ACTION_UP:
-                if (!moved) {
-                    int[] square = squareAt(event.getX(), event.getY());
-                    if (square != null) {
-                        performClick();
-                        if (listener != null) {
-                            listener.onSquareTapped(square[0], square[1]);
-                        }
+            case MotionEvent.ACTION_UP: {
+                int[] up = squareAt(event.getX(), event.getY());
+                if (draggingPiece && up != null && listener != null) {
+                    if (up[0] != downRow || up[1] != downCol) {
+                        listener.onPieceDropped(downRow, downCol, up[0], up[1]);
                     }
+                } else if (!moved && up != null) {
+                    performClick();
+                    if (listener != null) listener.onSquareTapped(up[0], up[1]);
                 }
                 moved = false;
+                draggingPiece = false;
+                hoverRow = -1;
+                hoverCol = -1;
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
+                invalidate();
                 return true;
+            }
             case MotionEvent.ACTION_CANCEL:
                 moved = false;
+                draggingPiece = false;
+                hoverRow = -1;
+                hoverCol = -1;
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
+                invalidate();
                 return true;
             default:
                 return super.onTouchEvent(event);
@@ -390,48 +475,63 @@ public final class BoardView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawColor(COLOR_VIEW_BG);
+        canvas.drawColor(theme.color("bg"));
 
         float board = boardPixels();
         float left = originX();
         float top = originY();
+        int boardLight = theme.color("boardLight");
+        int boardDark = theme.color("boardDark");
+        if (theme.boardStyle == BoardTheme.BOARD_CONTRAST) {
+            boardDark = BoardTheme.mix(boardDark, 0xFF000000, 0.22f);
+        }
+        boolean plain = theme.boardStyle == BoardTheme.BOARD_PLAIN;
 
         // Cells.
         cellPaint.setStyle(Paint.Style.FILL);
-        for (int r = 0; r < BOARD; r++) {
-            for (int c = 0; c < BOARD; c++) {
-                cellPaint.setColor((r + c) % 2 == 0 ? COLOR_BOARD_LIGHT : COLOR_BOARD_DARK);
+        for (int vr = 0; vr < BOARD; vr++) {
+            for (int vc = 0; vc < BOARD; vc++) {
+                cellPaint.setColor(plain || (vr + vc) % 2 == 0 ? boardLight : boardDark);
                 canvas.drawRect(
-                    left + c * cell,
-                    top + r * cell,
-                    left + (c + 1) * cell,
-                    top + (r + 1) * cell,
+                    left + vc * cell,
+                    top + vr * cell,
+                    left + (vc + 1) * cell,
+                    top + (vr + 1) * cell,
                     cellPaint
                 );
+
+                if ((lastFromRow >= 0 && viewRow(lastFromRow) == vr && viewCol(lastFromCol) == vc) ||
+                    (lastToRow >= 0 && viewRow(lastToRow) == vr && viewCol(lastToCol) == vc)) {
+                    fillPaint.setColor(theme.color("lastMove"));
+                    canvas.drawRect(
+                        left + vc * cell,
+                        top + vr * cell,
+                        left + (vc + 1) * cell,
+                        top + (vr + 1) * cell,
+                        fillPaint
+                    );
+                }
             }
         }
 
-        // Last move.
-        fillPaint.setColor(COLOR_LAST_MOVE);
-        drawSquare(canvas, lastFromRow, lastFromCol);
-        drawSquare(canvas, lastToRow, lastToCol);
-
         // Legal destinations.
-        for (MoveChoice move : legal) {
-            boolean capture = pieceAt(move.toRow, move.toCol) != null;
-            float x = left + viewCol(move.toCol) * cell;
-            float y = top + viewRow(move.toRow) * cell;
-            if (capture) {
-                fillPaint.setColor(COLOR_LEGAL_CAPTURE);
-                canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
-            } else {
-                fillPaint.setColor(COLOR_LEGAL_EMPTY);
-                canvas.drawCircle(
-                    x + cell / 2f,
-                    y + cell / 2f,
-                    Math.max(2f, cell * 0.18f),
-                    fillPaint
-                );
+        if (showLegal) {
+            for (MoveChoice move : legal) {
+                boolean capture = pieceAt(move.toRow, move.toCol) != null;
+                float x = left + viewCol(move.toCol) * cell;
+                float y = top + viewRow(move.toRow) * cell;
+                if (capture) {
+                    fillPaint.setColor(theme.color("legalCapture"));
+                    canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
+                } else {
+                    fillPaint.setColor(theme.color("legalEmpty"));
+                    canvas.drawCircle(
+                        x + cell / 2f,
+                        y + cell / 2f,
+                        Math.max(2f, cell * 0.18f),
+                        fillPaint
+                    );
+                }
             }
         }
 
@@ -444,19 +544,26 @@ public final class BoardView extends View {
                 float y = top + viewRow(r) * cell;
 
                 if (selectedRow == r && selectedCol == c) {
-                    fillPaint.setColor(COLOR_SELECT);
+                    fillPaint.setColor(theme.color("select"));
                     canvas.drawRect(
-                        x + 1,
-                        y + 1,
-                        x + cell - 1,
-                        y + cell - 1,
+                        x + 2,
+                        y + 2,
+                        x + cell - 2,
+                        y + cell - 2,
                         fillPaint
                     );
                 }
+                if (
+                    hoverRow == r && hoverCol == c &&
+                    selectedRow < 0 && !draggingPiece
+                ) {
+                    fillPaint.setColor(theme.color("hover"));
+                    canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
+                }
                 drawToken(canvas, x, y, piece);
                 if (inspectRow == r && inspectCol == c) {
-                    borderPaint.setColor(COLOR_INSPECT);
-                    borderPaint.setStrokeWidth(Math.max(1.5f, cell * 0.09f));
+                    borderPaint.setColor(theme.color("inspect"));
+                    borderPaint.setStrokeWidth(2f);
                     canvas.drawRect(
                         x + 1,
                         y + 1,
@@ -468,8 +575,22 @@ public final class BoardView extends View {
             }
         }
 
+        // Drag target/ghost feedback.
+        if (draggingPiece && hoverRow >= 0 && hoverCol >= 0) {
+            float x = left + viewCol(hoverCol) * cell;
+            float y = top + viewRow(hoverRow) * cell;
+            borderPaint.setColor(theme.color("select"));
+            borderPaint.setStrokeWidth(Math.max(1.5f, cell * 0.1f));
+            canvas.drawRect(x + 1, y + 1, x + cell - 1, y + cell - 1, borderPaint);
+            Cell source = pieceAt(downRow, downCol);
+            if (source != null) {
+                fillPaint.setColor(0x66FFFFFF);
+                canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
+            }
+        }
+
         // Grid over the pieces, like the web renderer.
-        gridPaint.setColor(COLOR_GRID);
+        gridPaint.setColor(theme.color("grid"));
         gridPaint.setStrokeWidth(Math.max(0.6f, cell * 0.022f));
         for (int i = 0; i <= BOARD; i++) {
             float p = i * cell;
@@ -478,8 +599,8 @@ public final class BoardView extends View {
         }
 
         // Coordinates at every sixth rank/file (and the last one).
-        if (cell >= 12f) {
-            textPaint.setColor(COLOR_COORD);
+        if (showCoords && cell >= 10f) {
+            textPaint.setColor(theme.color("coord"));
             textPaint.setTextSize(Math.max(7f, cell * 0.42f));
             for (int i = 0; i < BOARD; i++) {
                 if ((i + 1) % 6 != 0 && i != BOARD - 1) continue;
@@ -502,7 +623,7 @@ public final class BoardView extends View {
             float mid = top + board / 2f;
             float half = Math.max(cell * 1.2f, 18f);
             canvas.drawRect(left, mid - half, left + board, mid + half, fillPaint);
-            textPaint.setColor(COLOR_SELECT);
+            textPaint.setColor(theme.color("select"));
             textPaint.setFakeBoldText(true);
             textPaint.setTextSize(Math.max(12f, cell * 0.7f));
             textPaint.setTextAlign(Paint.Align.CENTER);
@@ -521,13 +642,6 @@ public final class BoardView extends View {
         );
     }
 
-    private void drawSquare(Canvas canvas, int row, int col) {
-        if (row < 0 || col < 0 || row >= BOARD || col >= BOARD) return;
-        float x = originX() + viewCol(col) * cell;
-        float y = originY() + viewRow(row) * cell;
-        canvas.drawRect(x, y, x + cell, y + cell, fillPaint);
-    }
-
     private int viewRow(int row) {
         return flipped ? BOARD - 1 - row : row;
     }
@@ -538,12 +652,14 @@ public final class BoardView extends View {
 
     /** Wooden pentagon + vertically stacked kanji (web `drawToken`). */
     private void drawToken(Canvas canvas, float x, float y, Cell piece) {
-        float pad = Math.max(1f, cell * 0.04f);
+        float pad = Math.max(1f, Math.round(cell * 0.04f));
         float size = cell - pad * 2f;
         float left = x + pad;
         float top = y + pad;
         float cx = left + size / 2f;
+        float cy = top + size / 2f;
         boolean faceDown = piece.color == 1;
+        int style = theme.pieceStyle;
 
         tokenPath.reset();
         if (faceDown) {
@@ -561,17 +677,41 @@ public final class BoardView extends View {
         }
         tokenPath.close();
 
-        fillPaint.setColor(faceDown ? COLOR_PIECE_DARK : COLOR_PIECE_LIGHT);
+        int light = theme.color("pieceLight");
+        int dark = theme.color("pieceDark");
+        if (style == BoardTheme.PIECE_FLAT) {
+            fillPaint.setShader(null);
+            fillPaint.setColor(faceDown ? dark : light);
+        } else if (style == BoardTheme.PIECE_OUTLINE) {
+            fillPaint.setShader(null);
+            fillPaint.setColor(theme.color("bg"));
+        } else {
+            fillPaint.setShader(new LinearGradient(
+                left,
+                top,
+                left + size,
+                top + size,
+                faceDown ? dark : light,
+                faceDown ? light : dark,
+                Shader.TileMode.CLAMP
+            ));
+            fillPaint.setColor(faceDown ? dark : light);
+        }
         canvas.drawPath(tokenPath, fillPaint);
-        borderPaint.setColor(COLOR_PIECE_BORDER);
-        borderPaint.setStrokeWidth(Math.max(0.7f, cell * 0.025f));
+        fillPaint.setShader(null);
+
+        borderPaint.setColor(theme.color("pieceBorder"));
+        borderPaint.setStrokeWidth(Math.max(
+            0.7f,
+            cell * (style == BoardTheme.PIECE_OUTLINE ? 0.07f : 0.025f)
+        ));
         canvas.drawPath(tokenPath, borderPaint);
 
         String abbrev = piece.piece;
         boolean promoted = abbrev.startsWith("+");
-        String symbol = PieceGlyphs.kanji(
-            promoted ? abbrev.substring(1) : abbrev
-        );
+        String symbol = useKanji
+            ? PieceGlyphs.kanji(promoted ? abbrev.substring(1) : abbrev)
+            : abbrev;
         int length = symbol.codePointCount(0, symbol.length());
         if (length == 0) return;
 
@@ -580,13 +720,13 @@ public final class BoardView extends View {
             (size * 0.78f) / (length * 0.92f)
         );
         inkPaint.setTextSize(Math.max(2f, font));
-        inkPaint.setColor(promoted ? COLOR_PROMOTED_INK : COLOR_PIECE_INK);
+        inkPaint.setColor(theme.color(promoted ? "promotedInk" : "pieceInk"));
         inkPaint.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics metrics = inkPaint.getFontMetrics();
         float baseline = -(metrics.ascent + metrics.descent) / 2f;
 
         canvas.save();
-        canvas.translate(cx, top + size / 2f);
+        canvas.translate(cx, cy);
         if (faceDown) canvas.rotate(180f);
         float line = font * 0.92f;
         float start = -((length - 1) * line) / 2f;

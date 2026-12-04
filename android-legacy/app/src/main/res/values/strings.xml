@@ -3,15 +3,154 @@
     <string name="app_name">Taikyoku Shogi Tei</string>
     <string name="mode_native">NATIVE</string>
     <string name="status_starting">Starting engine…</string>
-    <string name="new_game">New</string>
+
+    <string name="new_game">New Game</string>
+    <string name="start_game">▶ Start</string>
+    <string name="pause_game">⏸ Pause</string>
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
-    <string name="ai_move">AI move</string>
+    <string name="auto">Auto</string>
+    <string name="ai_move">AI Move</string>
+    <string name="analyze">Analyze</string>
+    <string name="kanji">Kanji</string>
+    <string name="abbr">Abbr</string>
     <string name="flip">Flip</string>
+    <string name="eval_bar">Eval bar</string>
+    <string name="eval_right">Eval: right</string>
+    <string name="eval_left">Eval: left</string>
+    <string name="legal">Legal moves</string>
+    <string name="coords">Coords</string>
+    <string name="drag_on">Drag: on</string>
+    <string name="drag_off">Drag: off</string>
     <string name="fit">Fit</string>
+    <string name="help">Help</string>
+    <string name="about">About</string>
+    <string name="zoom">Zoom</string>
+    <string name="zoom_default">100%</string>
     <string name="zoom_out">−</string>
     <string name="zoom_in">+</string>
     <string name="tap_piece">Tap a piece to see its legal moves.</string>
-    <string name="move_log">Move log</string>
+    <string name="move_log">Move Log</string>
     <string name="no_moves">No moves yet</string>
+
+    <string name="mode_label">Mode</string>
+    <string name="color_label">Play as</string>
+    <string name="depth_label">AI</string>
+    <string name="mode_human_random">Human vs Random</string>
+    <string name="mode_human_ai">Human vs AI</string>
+    <string name="mode_random_random">Random vs Random</string>
+    <string name="mode_ai_ai">AI vs AI</string>
+    <string name="color_black">Black</string>
+    <string name="color_white">White</string>
+    <string name="depth_random">Random</string>
+
+    <string name="position">Position</string>
+    <string name="turn">Turn</string>
+    <string name="move_number">Move</string>
+    <string name="pieces">Pieces</string>
+    <string name="material_b">Material (B)</string>
+    <string name="eval_stm">Eval (STM)</string>
+    <string name="no_progress">No-progress</string>
+    <string name="repetition">Repetition</string>
+    <string name="ready">Ready</string>
+
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="board_style">Board</string>
+    <string name="piece_style">Pieces</string>
+    <string name="colors">Colours…</string>
+    <string name="load_theme">Load theme…</string>
+    <string name="export_theme">Download JSON</string>
+    <string name="copy_theme">Copy JSON</string>
+    <string name="reset_theme">Reset</string>
+    <string name="board_classic">Classic</string>
+    <string name="board_plain">Plain</string>
+    <string name="board_contrast">Contrast</string>
+    <string name="piece_classic">Wooden</string>
+    <string name="piece_flat">Flat</string>
+    <string name="piece_outline">Outline</string>
+
+    <string name="engine">Engine</string>
+    <string name="version">Version</string>
+    <string name="backend">Backend</string>
+    <string name="hash">Hash</string>
+    <string name="piece_db">Piece DB</string>
+    <string name="techniques">Techniques</string>
+    <string name="depth">Depth</string>
+    <string name="score">Score</string>
+    <string name="nodes">Nodes</string>
+    <string name="time">Time</string>
+    <string name="engine_note">Last search telemetry reported by the Rust engine.</string>
+
+    <string name="piece_index">Piece Index</string>
+    <string name="filter_pieces">Filter</string>
+    <string name="filter_pieces_hint">Filter pieces…</string>
+    <string name="piece_inspector">Piece Inspector</string>
+    <string name="inspect_name">Name</string>
+    <string name="inspect_abbrev">Abbrev</string>
+    <string name="inspect_value">Value</string>
+    <string name="inspect_promotion">Promotion</string>
+    <string name="inspect_betza">Betza</string>
+    <string name="inspect_hint">Tap any piece to inspect its movement data.</string>
+    <string name="inspect_click">Tap a piece</string>
+    <string name="material_balance">Material Balance</string>
+
+    <string name="export_json">Export JSON</string>
+    <string name="export_pgn">Export PGN</string>
+    <string name="export_hint">JSON reloads in the CLI with load &lt;file.json&gt;; PGN is for reading/sharing.</string>
+
+    <string name="tsfen">TSFEN · Save / Load</string>
+    <string name="tsfen_hint">Paste a TSFEN string to load a position…</string>
+    <string name="export">Export</string>
+    <string name="copy">Copy</string>
+    <string name="download">Download</string>
+    <string name="load">Load</string>
+
+    <string name="games">Games</string>
+    <string name="games_filter">Filter saved names…</string>
+    <string name="saved_positions">Saved positions</string>
+    <string name="games_name_hint">Current position</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+
+    <string name="search_tree">Search tree</string>
+    <string name="search_tree_hint">best / score</string>
+    <string name="no_search">No search yet.</string>
+
+    <string name="analysis">Analysis</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="analysis_ready">Ready</string>
+    <string name="analysis_no_pv">No principal variation yet.</string>
+    <string name="analysis_settings">Analysis settings</string>
+    <string name="lines">Lines</string>
+    <string name="cpu_percent">CPU %</string>
+    <string name="apply_restart">Apply &amp; restart</string>
+
+    <string name="review">Review</string>
+    <string name="back">◀ Back</string>
+    <string name="forward">Forward ▶</string>
+    <string name="jump_to_ply">Jump to ply</string>
+    <string name="go">Go</string>
+    <string name="ply_zero">ply 0/0</string>
+
+    <string name="players">Players</string>
+    <string name="black">Black</string>
+    <string name="white">White</string>
+    <string name="human">Human</string>
+    <string name="ai">AI</string>
+    <string name="random">Random</string>
+    <string name="players_hint">Two computer players need the Auto toggle to start a game.</string>
+
+    <string name="engine_tools">Engine tools</string>
+    <string name="perft_depth">Perft depth</string>
+    <string name="run_perft">Run perft</string>
+    <string name="analyze_depth">Analyze depth</string>
+    <string name="refresh_eval">Refresh eval</string>
+    <string name="refresh_diag">Refresh diagnostics</string>
+    <string name="tool_ready">Ready.</string>
+
+    <string name="about_title">About this project</string>
+    <string name="about_body">Taikyoku Shogi Tei is a free engine for playing Taikyoku Shogi, the largest known shogi variant: a 36×36 board, 804 pieces and 301 piece types (209 initial, 92 promoted). Captured pieces are removed permanently — no drops — and the goal is to capture both royal pieces. There is no check or checkmate.\n\nThis native Android interface runs the same Rust engine as the web, desktop, CLI and WASM builds. It uses Android Canvas and widgets only, with no WebView.</string>
+    <string name="help_body">Select one of your pieces, then a highlighted destination — or drag it onto a legal square. Captures are permanent; there are no drops.\n\nModes: Human vs AI, Human vs Random, Random vs Random and AI vs AI. For computer-vs-computer games press ▶ Start.\n\nAnalysis runs a search without moving. Review lets you undo/redo or jump to any ply. The Piece Index lists all 301 piece types and the inspector shows its Betza/movement data.\n\nThemes, board style and piece style are in the Appearance panel. TSFEN exports/loads positions; JSON/PGN export the game.</string>
 </resources>

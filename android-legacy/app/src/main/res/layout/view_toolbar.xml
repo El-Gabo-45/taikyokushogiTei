@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView style="@style/FieldLabel" android:text="@string/mode_label" />
+
+            <Spinner
+                android:id="@+id/mode_select"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:entries="@array/modes" />
+
+            <TextView
+                android:id="@+id/color_label_view"
+                style="@style/FieldLabel"
+                android:text="@string/color_label" />
+
+            <Spinner
+                android:id="@+id/color_select"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:entries="@array/colors" />
+
+            <TextView
+                android:id="@+id/depth_label_view"
+                style="@style/FieldLabel"
+                android:text="@string/depth_label" />
+
+            <Spinner
+                android:id="@+id/ai_depth"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:entries="@array/depths" />
+
+            <Button
+                android:id="@+id/new_game"
+                style="@style/BoardButton"
+                android:text="@string/new_game" />
+
+            <Button
+                android:id="@+id/start_game"
+                style="@style/BoardButton"
+                android:text="@string/start_game"
+                android:visibility="gone" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/undo"
+                style="@style/SmallButton"
+                android:text="@string/undo" />
+
+            <Button
+                android:id="@+id/redo"
+                style="@style/SmallButton"
+                android:text="@string/redo" />
+
+            <Button
+                android:id="@+id/auto"
+                style="@style/SmallButton"
+                android:text="@string/auto" />
+
+            <Button
+                android:id="@+id/ai_move"
+                style="@style/SmallButton"
+                android:text="@string/ai_move" />
+
+            <Button
+                android:id="@+id/analyze"
+                style="@style/SmallButton"
+                android:text="@string/analyze" />
+
+            <Button
+                android:id="@+id/kanji"
+                style="@style/SmallButton"
+                android:text="@string/kanji" />
+
+            <Button
+                android:id="@+id/flip"
+                style="@style/SmallButton"
+                android:text="@string/flip" />
+
+            <Button
+                android:id="@+id/eval_bar"
+                style="@style/SmallButton"
+                android:text="@string/eval_bar" />
+
+            <Button
+                android:id="@+id/eval_side"
+                style="@style/SmallButton"
+                android:text="@string/eval_right" />
+
+            <Button
+                android:id="@+id/legal"
+                style="@style/SmallButton"
+                android:text="@string/legal" />
+
+            <Button
+                android:id="@+id/coords"
+                style="@style/SmallButton"
+                android:text="@string/coords" />
+
+            <Button
+                android:id="@+id/drag"
+                style="@style/SmallButton"
+                android:text="@string/drag_on" />
+
+            <Button
+                android:id="@+id/fit"
+                style="@style/SmallButton"
+                android:text="@string/fit" />
+
+            <Button
+                android:id="@+id/zoom_out"
+                style="@style/SmallButton"
+                android:text="@string/zoom_out" />
+
+            <Button
+                android:id="@+id/zoom_in"
+                style="@style/SmallButton"
+                android:text="@string/zoom_in" />
+
+            <TextView style="@style/FieldLabel" android:text="@string/theme" />
+
+            <Spinner
+                android:id="@+id/theme_select"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp" />
+
+            <Button
+                android:id="@+id/load_theme"
+                style="@style/SmallButton"
+                android:text="@string/load_theme" />
+
+            <Button
+                android:id="@+id/help"
+                style="@style/SmallButton"
+                android:text="@string/help" />
+
+            <Button
+                android:id="@+id/about"
+                style="@style/SmallButton"
+                android:text="@string/about" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView style="@style/FieldLabel" android:text="@string/zoom" />
+
+        <SeekBar
+            android:id="@+id/zoom_range"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:max="110"
+            android:progress="30" />
+
+        <TextView
+            android:id="@+id/zoom_label"
+            android:layout_width="46dp"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:text="@string/zoom_default"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

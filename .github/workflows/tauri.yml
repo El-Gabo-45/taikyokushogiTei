@@ -295,6 +295,24 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      - name: Prefix release assets with operating system
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in dist/*; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              *.apk) platform=android ;;
+              *.deb|*.rpm|*.AppImage) platform=linux ;;
+              *.msi|*.exe) platform=windows ;;
+              *.dmg) platform=macos ;;
+              *)
+                echo "ERROR: cannot identify platform for release asset $file" >&2
+                exit 1
+                ;;
+            esac
+            mv "$file" "dist/$platform-$(basename "$file")"
+          done
       - name: Verify release files
         shell: bash
         run: |
@@ -306,11 +324,11 @@ jobs:
             exit 1
           fi
           for apk in \
-            taikyokushogi-java-android-4.4-arm32.apk \
-            taikyokushogi-java-android-5-arm32.apk \
-            taikyokushogi-java-android-5-arm64.apk \
-            taikyokushogi-java-android-6-arm32.apk \
-            taikyokushogi-java-android-6-arm64.apk; do
+            android-taikyokushogi-java-android-4.4-arm32.apk \
+            android-taikyokushogi-java-android-5-arm32.apk \
+            android-taikyokushogi-java-android-5-arm64.apk \
+            android-taikyokushogi-java-android-6-arm32.apk \
+            android-taikyokushogi-java-android-6-arm64.apk; do
             test -f "dist/$apk"
           done
       - name: Attach Tauri bundles and Android APKs
