@@ -216,7 +216,9 @@
             android:layout_height="170dp"
             android:layout_marginTop="4dp"
             android:divider="@color/border"
-            android:dividerHeight="1dp" />
+            android:dividerHeight="1dp"
+            android:focusable="false"
+            android:focusableInTouchMode="false" />
     </LinearLayout>
 
     <!-- ── Piece inspector ──────────────────────────────────────── -->
@@ -418,7 +420,9 @@
             android:layout_width="match_parent"
             android:layout_height="140dp"
             android:divider="@color/border"
-            android:dividerHeight="1dp" />
+            android:dividerHeight="1dp"
+            android:focusable="false"
+            android:focusableInTouchMode="false" />
 
         <LinearLayout
             android:layout_width="match_parent"

@@ -23,6 +23,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -80,6 +81,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private final List<MoveChoice> legalTargets = new ArrayList<>();
 
     // ── Views ────────────────────────────────────────────────────────
+    private ScrollView mainScroll;
     private BoardView boardView;
     private EvalBarView evalBarView;
     private ScoreChartView scoreChartView;
@@ -205,6 +207,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private int timelineLen;
     private boolean autoPlay;
     private boolean autoScheduled;
+    /** Set for navigation actions that must not trigger an AI reply. */
+    private boolean skipAutoMove;
     private boolean startAfterReset;
     private boolean analysisActive;
     private int analysisGeneration;
@@ -258,6 +262,13 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
         boardView.setListener(this);
         badgeView.setText("NATIVE");
+        if (savedInstanceState == null) {
+            mainScroll.post(new Runnable() {
+                @Override public void run() {
+                    mainScroll.scrollTo(0, 0);
+                }
+            });
+        }
         setBusy(true);
         showMessage("Starting the Rust engine…", false);
 
@@ -269,6 +280,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     }
 
     private void bindViews() {
+        mainScroll = (ScrollView) findViewById(R.id.main_scroll);
         boardView = (BoardView) findViewById(R.id.board);
         evalBarView = (EvalBarView) findViewById(R.id.eval_bar_view);
         scoreChartView = (ScoreChartView) findViewById(R.id.score_chart);
@@ -299,6 +311,10 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
         piecesFilter = (EditText) findViewById(R.id.pieces_filter);
         piecesList = (ListView) findViewById(R.id.pieces_list);
+        // AbsListView forces focusableInTouchMode on in its constructor, which
+        // would let the list steal focus and drag the ScrollView down to it.
+        piecesList.setFocusable(false);
+        piecesList.setFocusableInTouchMode(false);
 
         inspectPreview = (TextView) findViewById(R.id.inspect_preview);
         inspectTitle = (TextView) findViewById(R.id.inspect_title);
@@ -355,6 +371,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         gamesFilter = (EditText) findViewById(R.id.games_filter);
         gamesName = (EditText) findViewById(R.id.games_name);
         gamesList = (ListView) findViewById(R.id.games_list);
+        gamesList.setFocusable(false);
+        gamesList.setFocusableInTouchMode(false);
 
         perftDepth = (EditText) findViewById(R.id.perft_depth);
         analyzeDepth = (EditText) findViewById(R.id.analyze_depth);
@@ -1155,6 +1173,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 lastRootMoves = null;
                 lastPv = null;
                 JSONObject next = body.optJSONObject("board");
+                skipAutoMove = true;
                 if (next != null) applyBoard(next, null);
                 else loadState();
             }
@@ -1181,6 +1200,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 lastRootMoves = null;
                 lastPv = null;
                 JSONObject next = body.optJSONObject("board");
+                skipAutoMove = true;
                 if (next != null) applyBoard(next, null);
                 else loadState();
             }
@@ -1210,6 +1230,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 lastRootMoves = null;
                 lastPv = null;
                 JSONObject next = response.optJSONObject("board");
+                skipAutoMove = true;
                 if (next != null) applyBoard(next, null);
                 else loadState();
                 if (!response.optBoolean("ok", false)) {
@@ -1772,7 +1793,11 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             analysisGeneration++;
             runAnalysis(analysisGeneration);
         }
-        maybeAutoMove();
+        // The web frontend only kicks its auto-play loop after a move, a reset,
+        // or a controller change. Navigation (undo/redo/goto) and loading a
+        // TSFEN must leave the AI idle so the user can inspect that position.
+        if (skipAutoMove) skipAutoMove = false;
+        else maybeAutoMove();
     }
 
     private void updatePanels() {
@@ -2070,6 +2095,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 lastSearch = null;
                 lastRootMoves = null;
                 lastPv = null;
+                skipAutoMove = true;
                 applyBoard(response, null);
                 showMessage("Position loaded", false);
             }

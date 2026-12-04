@@ -23,7 +23,9 @@ use super::*;
 use crate::Board as PubBoard;
 use crate::eval::nnue::format::{MAGIC, VERSION, ZSTD_MAGIC};
 use crate::types::make_cell;
-use crate::types::{BLACK, EMPTY_CELL, WHITE, cell_color, cell_piece};
+use crate::types::{BLACK, WHITE};
+#[cfg(target_arch = "x86_64")]
+use crate::types::{EMPTY_CELL, cell_color, cell_piece};
 
 fn net() -> Arc<Network> {
     Arc::new(Network::random(42))
