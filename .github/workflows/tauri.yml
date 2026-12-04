@@ -96,8 +96,10 @@ jobs:
           set -x
           version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
           application_id="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["identifier"])')"
+          application_id_android="${application_id//-/_}"
           echo "Version from tauri.conf.json: $version"
           echo "Application ID from tauri.conf.json: $application_id"
+          echo "Application ID for Android: $application_id_android"
           echo "ANDROID_HOME: ${ANDROID_HOME:-<unset>}"
           IFS=. read -r major minor patch <<< "$version"
           expected_code=$((major * 1000000 + minor * 1000 + patch))
@@ -117,7 +119,7 @@ jobs:
             echo "Checking APK: $apk"
             metadata="$("$aapt" dump badging "$apk" | head -1)"
             echo "APK metadata: $metadata"
-            [[ "$metadata" == *"name='$application_id'"* ]]
+            [[ "$metadata" == *"name='$application_id_android'"* ]]
             [[ "$metadata" == *"versionCode='$expected_code'"* ]]
             [[ "$metadata" == *"versionName='$version'"* ]]
           done
