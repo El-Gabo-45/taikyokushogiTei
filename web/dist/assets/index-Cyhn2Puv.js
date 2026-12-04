@@ -16870,7 +16870,7 @@ function telemetrySeries(history) {
 	];
 }
 // package.json
-var version = "6.1.1";
+var version = "6.1.2";
 // src/ui/updateNotice.ts
 var RELEASE_API = "https://api.github.com/repos/El-Gabo-45/taikyokushogiTei/releases/latest";
 var RELEASE_PAGE = "https://github.com/El-Gabo-45/taikyokushogiTei/releases/latest";
@@ -17609,7 +17609,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-DjcBsO5_.js");
+			const { wasmLoadNetwork } = await import("./wasm-CJPsMh0E.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -17736,7 +17736,7 @@ async function bootstrap() {
 	let useWasm = requested === "wasm";
 	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-Bts3so2q.js");
+			const { createTauriBackend } = await import("./tauri-BMhXiJQl.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -17760,7 +17760,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-DjcBsO5_.js");
+			const { createWasmBackend } = await import("./wasm-CJPsMh0E.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
