@@ -62,7 +62,9 @@
     <string name="load_theme">Load theme…</string>
     <string name="export_theme">Download JSON</string>
     <string name="copy_theme">Copy JSON</string>
+    <string name="copy_template">Copy template</string>
     <string name="reset_theme">Reset</string>
+    <string name="delete_theme">Delete theme</string>
     <string name="board_classic">Classic</string>
     <string name="board_plain">Plain</string>
     <string name="board_contrast">Contrast</string>
@@ -90,7 +92,10 @@
     <string name="inspect_abbrev">Abbrev</string>
     <string name="inspect_value">Value</string>
     <string name="inspect_promotion">Promotion</string>
+    <string name="inspect_promoted_from">Promoted from</string>
     <string name="inspect_betza">Betza</string>
+    <string name="inspect_piece_preview">Selected piece, enlarged</string>
+    <string name="inspect_movement_title">Movement</string>
     <string name="inspect_hint">Tap any piece to inspect its movement data.</string>
     <string name="inspect_click">Tap a piece</string>
     <string name="material_balance">Material Balance</string>
@@ -152,5 +157,5 @@
 
     <string name="about_title">About this project</string>
     <string name="about_body">Taikyoku Shogi Tei is a free engine for playing Taikyoku Shogi, the largest known shogi variant: a 36×36 board, 804 pieces and 301 piece types (209 initial, 92 promoted). Captured pieces are removed permanently — no drops — and the goal is to capture both royal pieces. There is no check or checkmate.\n\nThis native Android interface runs the same Rust engine as the web, desktop, CLI and WASM builds. It uses Android Canvas and widgets only, with no WebView.</string>
-    <string name="help_body">Select one of your pieces, then a highlighted destination — or drag it onto a legal square. Captures are permanent; there are no drops.\n\nModes: Human vs AI, Human vs Random, Random vs Random and AI vs AI. For computer-vs-computer games press ▶ Start.\n\nAnalysis runs a search without moving. Review lets you undo/redo or jump to any ply. The Piece Index lists all 301 piece types and the inspector shows its Betza/movement data.\n\nThemes, board style and piece style are in the Appearance panel. TSFEN exports/loads positions; JSON/PGN export the game.</string>
+    <string name="help_body">Select one of your pieces, then a highlighted destination — or drag it onto a legal square. Captures are permanent; there are no drops.\n\nModes: Human vs AI, Human vs Random, Random vs Random and AI vs AI. For computer-vs-computer games press ▶ Start.\n\nAnalysis runs a search without moving. Review lets you undo/redo or jump to any ply. The Piece Index lists all 301 piece types; the inspector shows an enlarged token, promotion links, Betza notation and a movement diagram.\n\nThemes, board style and piece style are in the Appearance panel. Imported themes can be kept together, edited, exported or shared with the web interface. TSFEN exports/loads positions; JSON/PGN export the game.</string>
 </resources>

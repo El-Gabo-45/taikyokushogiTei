@@ -12,6 +12,10 @@ settings:
 No CSS or JavaScript is needed to create a theme. Import one in the sidebar's
 **Appearance → Load / share a theme** panel (paste the JSON or choose a
 `.json` file), or use **Copy template** there to get a starting point.
+The Android legacy app imports and exports the same JSON format, so themes can
+be shared between the web and legacy interfaces. Both interfaces preserve
+multiple imported themes, and edits to a built-in theme create a separate
+`custom-<id>` theme.
 
 ## How to create a theme (step by step)
 
@@ -123,6 +127,9 @@ Save this as `my-theme.json` and load it in the Appearance panel:
 - `web/src/ui/renderer.ts` consumes the resolved theme; `applyTheme()` in
   `web/src/main.ts` maps `scheme` to the `data-theme` attribute and updates the
   `theme-color` meta tag. Custom themes therefore never need CSS of their own.
+- `android-legacy/app/src/main/java/com/elgabo45/taikyokushogi/BoardTheme.java`
+  validates and parses this same JSON format for the native board and page
+  palette.
 - Built-in themes live in the same file; adding one means adding a
   `make(...)` entry and, if it introduces a new page scheme, a matching
   `html[data-theme='…']` block in `vars.css`.

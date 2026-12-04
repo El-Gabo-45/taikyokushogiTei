@@ -15,7 +15,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
 import android.text.TextWatcher;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -114,16 +119,18 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private EditText piecesFilter;
     private ListView piecesList;
 
-    private TextView inspectPreview;
+    private PiecePreviewView inspectPreview;
     private TextView inspectTitle;
     private TextView inspectName;
     private TextView inspectAbbrev;
     private TextView inspectValue;
     private TextView inspectPromotes;
+    private TextView inspectPromotedFrom;
     private TextView inspectBetza;
     private TextView inspectTags;
     private TextView inspectHint;
     private TextView inspectMovement;
+    private MovementDiagramView inspectDiagram;
 
     private TextView searchTreeView;
 
@@ -219,12 +226,14 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private boolean syncingStyle;
     private boolean updatingReview;
 
-    private BoardTheme customTheme;
     private BoardTheme currentTheme;
     private PageTheme pageTheme;
     private boolean baseLight;
+    private final List<BoardTheme> customThemes = new ArrayList<>();
     private List<String> themeIds = new ArrayList<>();
     private List<BoardTheme> themeList = new ArrayList<>();
+    private String inspectedAbbrev;
+    private int inspectSide;
 
     private JSONArray allPieces = new JSONArray();
     private final List<JSONObject> filteredPieces = new ArrayList<>();
@@ -290,11 +299,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
      */
     private void applyBaseTheme() {
         String savedId = prefs.getString("theme", "auto");
-        String customJson = prefs.getString("custom_theme", null);
-        BoardTheme custom = customJson == null ? null : BoardTheme.fromJson(customJson);
-        BoardTheme saved = "custom".equals(savedId) && custom != null
-            ? custom
-            : BoardTheme.resolve(savedId);
+        loadCustomThemes();
+        BoardTheme saved = resolveTheme(savedId);
         pageTheme = PageTheme.resolve(saved.scheme, this);
         baseLight = pageTheme.light;
         setTheme(baseLight ? R.style.AppTheme_Light : R.style.AppTheme);
@@ -337,16 +343,18 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         piecesList.setFocusable(false);
         piecesList.setFocusableInTouchMode(false);
 
-        inspectPreview = (TextView) findViewById(R.id.inspect_preview);
+        inspectPreview = (PiecePreviewView) findViewById(R.id.inspect_preview);
         inspectTitle = (TextView) findViewById(R.id.inspect_title);
         inspectName = (TextView) findViewById(R.id.inspect_name);
         inspectAbbrev = (TextView) findViewById(R.id.inspect_abbrev);
         inspectValue = (TextView) findViewById(R.id.inspect_value);
         inspectPromotes = (TextView) findViewById(R.id.inspect_promotes);
+        inspectPromotedFrom = (TextView) findViewById(R.id.inspect_promoted_from);
         inspectBetza = (TextView) findViewById(R.id.inspect_betza);
         inspectTags = (TextView) findViewById(R.id.inspect_tags);
         inspectHint = (TextView) findViewById(R.id.inspect_hint);
         inspectMovement = (TextView) findViewById(R.id.inspect_movement);
+        inspectDiagram = (MovementDiagramView) findViewById(R.id.inspect_diagram);
 
         searchTreeView = (TextView) findViewById(R.id.search_tree);
 
@@ -431,9 +439,61 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             controllerDepth[1] = parseInt(depths[1], 2);
         }
 
-        String custom = prefs.getString("custom_theme", null);
-        if (custom != null) customTheme = BoardTheme.fromJson(custom);
-        if ("custom".equals(themeId) && customTheme == null) themeId = "auto";
+        if (findCustomTheme(themeId) == null && !BoardTheme.isBuiltin(themeId)) {
+            themeId = "auto";
+        }
+    }
+
+    private void loadCustomThemes() {
+        customThemes.clear();
+        String saved = prefs.getString("custom_themes", null);
+        if (saved != null) {
+            try {
+                JSONArray themes = new JSONArray(saved);
+                for (int i = 0; i < themes.length(); i++) {
+                    BoardTheme theme = BoardTheme.fromJson(themes.optString(i, ""));
+                    if (theme != null && !BoardTheme.isBuiltin(theme.id)) {
+                        upsertCustomTheme(theme);
+                    }
+                }
+            } catch (Exception error) {
+                customThemes.clear();
+            }
+        } else {
+            String legacy = prefs.getString("custom_theme", null);
+            BoardTheme theme = legacy == null ? null : BoardTheme.fromJson(legacy);
+            if (theme != null && !BoardTheme.isBuiltin(theme.id)) {
+                upsertCustomTheme(theme);
+            }
+        }
+    }
+
+    private BoardTheme findCustomTheme(String id) {
+        for (BoardTheme theme : customThemes) {
+            if (theme.id.equals(id)) return theme;
+        }
+        return null;
+    }
+
+    private void upsertCustomTheme(BoardTheme theme) {
+        for (int i = 0; i < customThemes.size(); i++) {
+            if (customThemes.get(i).id.equals(theme.id)) {
+                customThemes.remove(i);
+                break;
+            }
+        }
+        customThemes.add(theme);
+    }
+
+    private void persistCustomThemes() {
+        JSONArray themes = new JSONArray();
+        for (BoardTheme theme : customThemes) {
+            themes.put(theme.toJson());
+        }
+        prefs.edit()
+            .putString("custom_themes", themes.toString())
+            .remove("custom_theme")
+            .apply();
     }
 
     private void savePrefs() {
@@ -520,6 +580,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                     if (!abbrev.isEmpty()) pieceByAbbrev.put(abbrev, piece);
                 }
                 refreshPiecesList();
+                JSONObject inspected = pieceByAbbrev.get(inspectedAbbrev);
+                if (inspected != null) applyPieceInfo(inspected);
             }
         });
     }
@@ -744,10 +806,14 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 setThemeMessage("Theme JSON copied.");
             }
         });
+        bind(R.id.theme_template, new Runnable() {
+            @Override public void run() {
+                copyText("Theme template", BoardTheme.template().toJson());
+                setThemeMessage("Theme template copied.");
+            }
+        });
         bind(R.id.theme_reset, new Runnable() {
             @Override public void run() {
-                customTheme = null;
-                prefs.edit().remove("custom_theme").apply();
                 themeId = "auto";
                 currentTheme = BoardTheme.resolve("auto");
                 savePrefs();
@@ -755,6 +821,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 applyActiveTheme();
                 setThemeMessage("Theme reset to Auto.");
             }
+        });
+        bind(R.id.theme_delete, new Runnable() {
+            @Override public void run() { deleteCurrentTheme(); }
         });
         bind(R.id.theme_load_file, new Runnable() {
             @Override public void run() { showThemeLoadDialog(); }
@@ -874,7 +943,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (syncingStyle) return;
                 if (position == currentTheme.boardStyle) return;
-                makeCustomTheme(currentTheme.withStyles(position, currentTheme.pieceStyle));
+                editTheme(currentTheme.withStyles(position, currentTheme.pieceStyle));
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
@@ -882,7 +951,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (syncingStyle) return;
                 if (position == currentTheme.pieceStyle) return;
-                makeCustomTheme(currentTheme.withStyles(currentTheme.boardStyle, position));
+                editTheme(currentTheme.withStyles(currentTheme.boardStyle, position));
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
@@ -1481,17 +1550,20 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
     private void inspectCell(int row, int col, BoardView.Cell cell) {
         boardView.setInspect(row, col);
-        inspectTitle.setText("(" + row + ", " + col + ")");
-        String base = cell.promoted() ? cell.piece.substring(1) : cell.piece;
-        String kanji = PieceGlyphs.kanji(base);
-        inspectPreview.setText(kanji.isEmpty() ? cell.piece : kanji);
+        inspectedAbbrev = cell.piece;
+        inspectSide = cell.color;
+        inspectTitle.setText("(" + row + ", " + col + ") · " + cell.side());
+        inspectPreview.setPiece(cell.piece, inspectSide);
         inspectName.setText(cell.name.isEmpty() ? cell.piece : cell.name);
-        inspectAbbrev.setText(cell.piece);
-        inspectValue.setText(String.valueOf(cell.value));
-        inspectPromotes.setText("—");
+        inspectAbbrev.setText("[" + cell.piece + "]");
+        inspectValue.setText("value " + cell.value);
+        inspectPromotes.setText("no promotion");
+        inspectPromotedFrom.setText("—");
         inspectBetza.setText("—");
         inspectTags.setText(cell.side() + (cell.royal ? " · royal" : ""));
+        inspectHint.setText("Loading movement data…");
         inspectHint.setVisibility(View.VISIBLE);
+        inspectDiagram.setVisibility(View.GONE);
         inspectMovement.setVisibility(View.GONE);
         showMessage(describe(cell) + " at (" + row + ", " + col + ")", false);
 
@@ -1503,7 +1575,11 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         final String abbrev = cell.piece;
         request("GET", "/api/piece-info/" + Uri.encode(abbrev), "", new Callback() {
             @Override public void done(JSONObject body, String error) {
-                if (error != null) return;
+                if (!abbrev.equals(inspectedAbbrev)) return;
+                if (error != null) {
+                    inspectHint.setText("Movement data unavailable: " + error);
+                    return;
+                }
                 pieceByAbbrev.put(abbrev, body);
                 applyPieceInfo(body);
             }
@@ -2383,7 +2459,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
     private void showPieceInfo(JSONObject info) {
         boardView.clearInspect();
-        inspectTitle.setText("Piece Index");
+        inspectedAbbrev = info.optString("abbrev", "");
+        inspectSide = 0;
+        inspectTitle.setText("Piece Index · " + inspectedAbbrev);
         applyPieceInfo(info);
     }
 
@@ -2392,16 +2470,26 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         String name = info.optString("name", "");
         String base = abbrev.startsWith("+") ? abbrev.substring(1) : abbrev;
         String kanji = PieceGlyphs.kanji(base);
-        inspectPreview.setText(kanji.isEmpty() ? abbrev : kanji);
+        inspectPreview.setPiece(abbrev, inspectSide);
         inspectName.setText(name.isEmpty() ? abbrev : name);
-        inspectAbbrev.setText(abbrev);
-        inspectValue.setText(String.valueOf(info.optInt("value", 0)));
+        inspectAbbrev.setText("[" + abbrev + "]");
+        inspectValue.setText("value " + info.optInt("value", 0));
         String promotes = info.optString("promotes_to", "");
-        inspectPromotes.setText(promotes.isEmpty() ? "—" : promotes);
+        setPieceLinks(
+            inspectPromotes,
+            promotes.isEmpty() ? "no promotion" : "promotes to ",
+            promotes.isEmpty() ? new ArrayList<String>() : java.util.Collections.singletonList(promotes)
+        );
+        List<String> promotedFrom = buildPromotedFrom(abbrev);
+        setPieceLinks(inspectPromotedFrom, promotedFrom.isEmpty() ? "—" : "", promotedFrom);
         String betza = info.optString("betza", "");
-        inspectBetza.setText(betza.isEmpty() ? "—" : betza);
+        inspectBetza.setText(betza.isEmpty() ? "—" : "Betza: " + betza);
         inspectTags.setText(buildPieceTags(info));
-        inspectHint.setVisibility(View.VISIBLE);
+        inspectHint.setText("");
+        inspectDiagram.setPieceInfo(info, kanji.isEmpty() ? abbrev : kanji);
+        inspectDiagram.setPalette(pageTheme);
+        inspectDiagram.setContentDescription(name + ": " + buildMovement(info));
+        inspectDiagram.setVisibility(View.VISIBLE);
 
         String movement = buildMovement(info);
         if (movement.isEmpty()) {
@@ -2412,17 +2500,58 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         }
     }
 
+    private List<String> buildPromotedFrom(String abbrev) {
+        List<String> sources = new ArrayList<>();
+        for (int i = 0; i < allPieces.length(); i++) {
+            JSONObject piece = allPieces.optJSONObject(i);
+            if (piece == null || !abbrev.equals(piece.optString("promotes_to", ""))) {
+                continue;
+            }
+            sources.add(piece.optString("abbrev", ""));
+        }
+        return sources;
+    }
+
+    private void setPieceLinks(
+        TextView view,
+        String prefix,
+        List<String> abbreviations
+    ) {
+        SpannableStringBuilder text = new SpannableStringBuilder(prefix);
+        for (int i = 0; i < abbreviations.size(); i++) {
+            if (i > 0) text.append(", ");
+            final String abbrev = abbreviations.get(i);
+            int start = text.length();
+            text.append(abbrev);
+            text.setSpan(new ClickableSpan() {
+                @Override public void onClick(View widget) {
+                    JSONObject target = pieceByAbbrev.get(abbrev);
+                    if (target != null) showPieceInfo(target);
+                }
+
+                @Override public void updateDrawState(TextPaint paint) {
+                    paint.setColor(pageTheme == null ? 0xFF4A90D9 : pageTheme.accent2);
+                    paint.setUnderlineText(true);
+                }
+            }, start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        view.setText(text);
+        view.setMovementMethod(LinkMovementMethod.getInstance());
+        view.setHighlightColor(0x00000000);
+    }
+
     private String buildPieceTags(JSONObject info) {
         List<String> tags = new ArrayList<>();
         if (info.optBoolean("is_royal", false)) tags.add("royal");
+        int slides = info.optInt("slide_directions", 0);
+        if (slides > 0) tags.add(slides + (slides == 1 ? " slide" : " slides"));
+        int jumps = info.optInt("jump_destinations", 0);
+        if (jumps > 0) tags.add(jumps + (jumps == 1 ? " jump" : " jumps"));
+        int area = info.optInt("area_steps", 0);
+        if (area > 0) tags.add("area ×" + area);
         if (info.optBoolean("has_hook", false)) tags.add("hook");
-        if (info.optInt("area_steps", 0) > 0) {
-            tags.add("area " + info.optInt("area_steps", 0));
-        }
         if (info.optBoolean("has_range_capture", false)) tags.add("range capture");
         if (info.optBoolean("has_igui", false)) tags.add("igui");
-        if (info.optInt("slide_directions", 0) > 0) tags.add("slider");
-        if (info.optInt("jump_destinations", 0) > 0) tags.add("jumper");
         return join(" · ", tags);
     }
 
@@ -2461,6 +2590,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 parts.add(directionName(rangeCapture.optInt(i, 0)));
             }
             out.append("Range capture: ").append(join(", ", parts)).append('\n');
+        }
+        if (info.optBoolean("has_igui", false)) {
+            out.append("Igui: yes\n");
         }
         if (out.length() > 0 && out.charAt(out.length() - 1) == '\n') {
             out.setLength(out.length() - 1);
@@ -2586,7 +2718,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     // ── Appearance ───────────────────────────────────────────────────
 
     private BoardTheme resolveTheme(String id) {
-        if ("custom".equals(id) && customTheme != null) return customTheme;
+        BoardTheme custom = findCustomTheme(id);
+        if (custom != null) return custom;
         return BoardTheme.resolve(id);
     }
 
@@ -2597,9 +2730,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             themeIds.add(theme.id);
             themeList.add(theme);
         }
-        if (customTheme != null) {
-            themeIds.add("custom");
-            themeList.add(customTheme);
+        for (BoardTheme theme : customThemes) {
+            themeIds.add(theme.id);
+            themeList.add(theme);
         }
         List<String> names = new ArrayList<>();
         for (BoardTheme theme : themeList) names.add(theme.name);
@@ -2634,10 +2767,14 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         }
         pageTheme = page;
         boardView.applyTheme(currentTheme);
+        if (inspectPreview != null) inspectPreview.setPalette(currentTheme);
+        if (inspectDiagram != null) inspectDiagram.setPalette(pageTheme);
         syncingStyle = true;
         boardStyleSelect.setSelection(currentTheme.boardStyle);
         pieceStyleSelect.setSelection(currentTheme.pieceStyle);
         syncingStyle = false;
+        View deleteTheme = findViewById(R.id.theme_delete);
+        if (deleteTheme != null) deleteTheme.setEnabled(!BoardTheme.isBuiltin(themeId));
         applyPageTheme();
         if (themeMessage != null) {
             themeMessage.setText("Theme: " + currentTheme.name);
@@ -2655,15 +2792,59 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         if (scoreChartView != null) scoreChartView.setPalette(pageTheme);
     }
 
-    private void makeCustomTheme(BoardTheme base) {
-        customTheme = base.renamed("custom", "Custom");
-        themeId = "custom";
-        currentTheme = customTheme;
-        prefs.edit().putString("custom_theme", customTheme.toJson()).apply();
+    private void editTheme(BoardTheme edited) {
+        boolean alreadyEdited = edited.id.startsWith("custom-");
+        BoardTheme custom = alreadyEdited
+            ? edited
+            : edited.renamed(
+                "custom-" + edited.id,
+                edited.name + " (custom)"
+            );
+        upsertCustomTheme(custom);
+        persistCustomThemes();
+        themeId = custom.id;
+        currentTheme = custom;
         savePrefs();
         rebuildThemeSpinner();
         applyActiveTheme();
-        setThemeMessage("Custom theme saved.");
+        setThemeMessage("Theme updated.");
+    }
+
+    private boolean importTheme(BoardTheme theme) {
+        if (BoardTheme.isBuiltin(theme.id)) {
+            setThemeMessage("That id belongs to a built-in theme; choose another.", true);
+            return false;
+        }
+        upsertCustomTheme(theme);
+        persistCustomThemes();
+        themeId = theme.id;
+        currentTheme = theme;
+        savePrefs();
+        rebuildThemeSpinner();
+        applyActiveTheme();
+        setThemeMessage("Loaded theme “" + theme.name + "”.");
+        return true;
+    }
+
+    private void deleteCurrentTheme() {
+        if (BoardTheme.isBuiltin(themeId)) {
+            setThemeMessage("Select a custom theme to delete.", true);
+            return;
+        }
+        for (int i = 0; i < customThemes.size(); i++) {
+            if (customThemes.get(i).id.equals(themeId)) {
+                customThemes.remove(i);
+                persistCustomThemes();
+                themeId = "auto";
+                currentTheme = BoardTheme.resolve("auto");
+                savePrefs();
+                rebuildThemeSpinner();
+                applyActiveTheme();
+                setThemeMessage("Custom theme deleted.");
+                return;
+            }
+        }
+        setThemeMessage("Select a custom theme to delete.", true);
     }
 
     private void setThemeMessage(String text) {
@@ -2715,8 +2896,14 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             .setView(input)
             .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface dialog, int which) {
-                    int color = BoardTheme.parseColor(input.getText().toString());
-                    makeCustomTheme(currentTheme.withColor(key, color));
+                    Integer color = BoardTheme.parseThemeColor(
+                        input.getText().toString()
+                    );
+                    if (color == null) {
+                        setThemeMessage("Invalid CSS colour.", true);
+                        return;
+                    }
+                    editTheme(currentTheme.withColor(key, color));
                     setThemeMessage(BoardTheme.colorLabel(key) + " updated.");
                 }
             })
@@ -2746,8 +2933,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                         setThemeMessage("That JSON is not a valid theme.", true);
                         return;
                     }
-                    makeCustomTheme(theme);
-                    setThemeMessage("Loaded theme “" + theme.name + "”.");
+                    importTheme(theme);
                 }
             })
             .setNeutralButton("Pick file", new DialogInterface.OnClickListener() {
@@ -2803,8 +2989,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 setThemeMessage("That file is not a valid theme.", true);
                 return;
             }
-            makeCustomTheme(theme);
-            setThemeMessage("Loaded theme “" + theme.name + "” from file.");
+            if (importTheme(theme)) {
+                setThemeMessage("Loaded theme “" + theme.name + "” from file.");
+            }
         } else if (requestCode == REQ_EXPORT_FILE) {
             try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IllegalStateException("No output stream");

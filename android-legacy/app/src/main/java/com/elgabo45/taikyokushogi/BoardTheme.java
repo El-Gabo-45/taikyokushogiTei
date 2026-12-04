@@ -274,6 +274,10 @@ final class BoardTheme {
         return Collections.unmodifiableList(BUILTIN);
     }
 
+    static BoardTheme template() {
+        return resolve("parchment").renamed("my-theme", "My theme");
+    }
+
     static BoardTheme resolve(String id) {
         for (BoardTheme theme : BUILTIN) {
             if (theme.id.equals(id)) return theme;
@@ -341,32 +345,90 @@ final class BoardTheme {
         }
     }
 
-    /**
-     * Parse a theme file. Missing colours inherit the base palette; unknown
-     * keys are ignored. Returns `null` when the JSON is unusable.
-     */
+    /** Parse a complete theme file matching the web theme schema, or return null. */
     static BoardTheme fromJson(String json) {
         if (json == null || json.trim().isEmpty()) return null;
         try {
             JSONObject root = new JSONObject(json);
-            String id = root.optString("id", "custom");
-            String name = root.optString("name", "Custom");
-            String scheme = root.optString("scheme", "auto");
-            int boardStyle = parseBoardStyle(root.optString("boardStyle", "classic"));
-            int pieceStyle = parsePieceStyle(root.optString("pieceStyle", "classic"));
+            Object idValue = root.opt("id");
+            Object nameValue = root.opt("name");
+            Object schemeValue = root.opt("scheme");
+            Object boardStyleValue = root.opt("boardStyle");
+            Object pieceStyleValue = root.opt("pieceStyle");
+            if (
+                !(idValue instanceof String) ||
+                !(nameValue instanceof String) ||
+                !(schemeValue instanceof String) ||
+                !(boardStyleValue instanceof String) ||
+                !(pieceStyleValue instanceof String)
+            ) {
+                return null;
+            }
+            String id = (String) idValue;
+            String name = (String) nameValue;
+            String scheme = (String) schemeValue;
+            String boardStyleId = (String) boardStyleValue;
+            String pieceStyleId = (String) pieceStyleValue;
+            if (
+                id.length() < 1 ||
+                id.length() > 64 ||
+                !id.matches("[a-zA-Z0-9_-]+") ||
+                name.length() < 1 ||
+                name.length() > 60 ||
+                !isScheme(scheme) ||
+                !isBoardStyle(boardStyleId) ||
+                !isPieceStyle(pieceStyleId)
+            ) {
+                return null;
+            }
+            int boardStyle = parseBoardStyle(boardStyleId);
+            int pieceStyle = parsePieceStyle(pieceStyleId);
             Map<String, Integer> colors = new LinkedHashMap<>(BASE_COLORS);
             JSONObject source = root.optJSONObject("colors");
-            if (source != null) {
-                for (String key : COLOR_KEYS) {
-                    if (source.has(key)) {
-                        colors.put(key, parseColor(source.optString(key, "")));
-                    }
-                }
+            if (source == null) return null;
+            for (String key : COLOR_KEYS) {
+                Object colorValue = source.opt(key);
+                if (!(colorValue instanceof String)) return null;
+                String colorText = (String) colorValue;
+                if (!isThemeColor(colorText)) return null;
+                Integer color = parseColorValue(colorText);
+                if (color == null) return null;
+                colors.put(key, color);
             }
             return new BoardTheme(id, name, scheme, boardStyle, pieceStyle, colors);
         } catch (Exception error) {
             return null;
         }
+    }
+
+    private static boolean isScheme(String value) {
+        return "auto".equals(value) ||
+            "dark".equals(value) ||
+            "light".equals(value) ||
+            "parchment".equals(value) ||
+            "midnight".equals(value) ||
+            "forest".equals(value) ||
+            "crimson".equals(value) ||
+            "solar".equals(value);
+    }
+
+    private static boolean isBoardStyle(String value) {
+        return "classic".equals(value) ||
+            "plain".equals(value) ||
+            "contrast".equals(value);
+    }
+
+    private static boolean isPieceStyle(String value) {
+        return "classic".equals(value) ||
+            "flat".equals(value) ||
+            "outline".equals(value);
+    }
+
+    private static boolean isThemeColor(String value) {
+        return value != null &&
+            value.length() >= 1 &&
+            value.length() <= 64 &&
+            value.matches("(?i)(#[0-9a-f]{3,8}|rgba?\\([^)]*\\)|[a-zA-Z]+)");
     }
 
     static String colorLabel(String key) {
@@ -391,7 +453,16 @@ final class BoardTheme {
 
     /** `#rgb`, `#rrggbb`, `#rrggbbaa` or `rgb()/rgba()`; fallback: opaque black. */
     static int parseColor(String value) {
-        if (value == null) return 0xFF000000;
+        Integer color = parseColorValue(value);
+        return color == null ? 0xFF000000 : color;
+    }
+
+    static Integer parseThemeColor(String value) {
+        return isThemeColor(value) ? parseColorValue(value) : null;
+    }
+
+    private static Integer parseColorValue(String value) {
+        if (value == null) return null;
         String text = value.trim().toLowerCase(Locale.ROOT);
         try {
             if (text.startsWith("#")) {
@@ -416,29 +487,48 @@ final class BoardTheme {
                     long rgba = Long.parseLong(hex, 16);
                     return (int) (((rgba & 0xFF) << 24) | ((rgba >>> 8) & 0xFFFFFF));
                 }
+            } else if ("transparent".equals(text)) {
+                return 0x00000000;
             } else if (text.startsWith("rgb")) {
                 int open = text.indexOf('(');
                 int close = text.lastIndexOf(')');
                 if (open >= 0 && close > open) {
-                    String[] parts = text.substring(open + 1, close).split(",");
-                    if (parts.length >= 3) {
-                        int r = channel(parts[0]);
-                        int g = channel(parts[1]);
-                        int b = channel(parts[2]);
-                        int a = parts.length >= 4
-                            ? Math.round(parseFloat(parts[3], 1f) * 255f)
-                            : 255;
-                        return (clamp(a) << 24) | (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
+                    String function = text.substring(0, open);
+                    if (!"rgb".equals(function) && !"rgba".equals(function)) return null;
+                    String components = text.substring(open + 1, close).trim();
+                    String[] parts;
+                    if (components.contains(",")) {
+                        parts = components.split(",");
+                    } else {
+                        components = components.replace("/", " / ");
+                        parts = components.trim().split("\\s+");
+                        if (parts.length == 5 && "/".equals(parts[3])) {
+                            parts = new String[] { parts[0], parts[1], parts[2], parts[4] };
+                        }
                     }
+                    if (parts.length != 3 && parts.length != 4) return null;
+                    if (
+                        !isChannel(parts[0]) ||
+                        !isChannel(parts[1]) ||
+                        !isChannel(parts[2]) ||
+                        (parts.length == 4 && !isAlpha(parts[3]))
+                    ) {
+                        return null;
+                    }
+                    int r = channel(parts[0]);
+                    int g = channel(parts[1]);
+                    int b = channel(parts[2]);
+                    int a = parts.length == 4 ? alpha(parts[3]) : 255;
+                    return (clamp(a) << 24) | (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
                 }
             } else {
                 Integer named = CSS_COLORS.get(text);
                 if (named != null) return named;
             }
         } catch (RuntimeException ignored) {
-            // Malformed user colour: fall through to black instead of crashing.
+            return null;
         }
-        return 0xFF000000;
+        return null;
     }
 
     private static float parseFloat(String raw, float fallback) {
@@ -455,6 +545,22 @@ final class BoardTheme {
             return Math.round(parseFloat(value.substring(0, value.length() - 1), 0f) * 2.55f);
         }
         return Math.round(parseFloat(value, 0f));
+    }
+
+    private static boolean isChannel(String raw) {
+        return raw.trim().matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)%?");
+    }
+
+    private static boolean isAlpha(String raw) {
+        return raw.trim().matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)%?");
+    }
+
+    private static int alpha(String raw) {
+        String value = raw.trim();
+        if (value.endsWith("%")) {
+            return Math.round(parseFloat(value.substring(0, value.length() - 1), 0f) * 2.55f);
+        }
+        return Math.round(parseFloat(value, 1f) * 255f);
     }
 
     private static int clamp(int value) {

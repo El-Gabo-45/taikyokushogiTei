@@ -103,7 +103,9 @@
                 <Button android:id="@+id/theme_colors" style="@style/SmallButton" android:text="@string/colors" />
                 <Button android:id="@+id/theme_export" style="@style/SmallButton" android:text="@string/export_theme" />
                 <Button android:id="@+id/theme_copy" style="@style/SmallButton" android:text="@string/copy_theme" />
+                <Button android:id="@+id/theme_template" style="@style/SmallButton" android:text="@string/copy_template" />
                 <Button android:id="@+id/theme_reset" style="@style/SmallButton" android:text="@string/reset_theme" />
+                <Button android:id="@+id/theme_delete" style="@style/SmallButton" android:text="@string/delete_theme" />
                 <Button android:id="@+id/theme_load_file" style="@style/SmallButton" android:text="@string/load_theme" />
             </LinearLayout>
         </HorizontalScrollView>
@@ -233,14 +235,12 @@
         android:orientation="vertical"
         android:padding="10dp">
 
-        <TextView
+        <com.elgabo45.taikyokushogi.PiecePreviewView
             android:id="@+id/inspect_preview"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:text="—"
-            android:textColor="@color/accent"
-            android:textSize="34sp" />
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:layout_gravity="center_horizontal"
+            android:contentDescription="@string/inspect_piece_preview" />
 
         <TextView
             android:id="@+id/inspect_title"
@@ -267,6 +267,10 @@
             <TextView android:id="@+id/inspect_promotes" style="@style/InfoValue" android:text="—" />
         </LinearLayout>
         <LinearLayout style="@style/InfoRow">
+            <TextView style="@style/InfoLabel" android:text="@string/inspect_promoted_from" />
+            <TextView android:id="@+id/inspect_promoted_from" style="@style/InfoValue" android:text="—" />
+        </LinearLayout>
+        <LinearLayout style="@style/InfoRow">
             <TextView style="@style/InfoLabel" android:text="@string/inspect_betza" />
             <TextView android:id="@+id/inspect_betza" style="@style/InfoValue" android:text="—" />
         </LinearLayout>
@@ -287,6 +291,18 @@
             android:text="@string/inspect_hint"
             android:textColor="@color/muted"
             android:textSize="11sp" />
+
+        <TextView
+            style="@style/FieldLabel"
+            android:layout_marginTop="6dp"
+            android:text="@string/inspect_movement_title" />
+
+        <com.elgabo45.taikyokushogi.MovementDiagramView
+            android:id="@+id/inspect_diagram"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/inspect_movement"
