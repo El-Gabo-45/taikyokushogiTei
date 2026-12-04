@@ -16870,7 +16870,7 @@ function telemetrySeries(history) {
 	];
 }
 // package.json
-var version = "6.1.5";
+var version = "6.1.6";
 // src/ui/updateNotice.ts
 var RELEASE_API = "https://api.github.com/repos/El-Gabo-45/taikyokushogiTei/releases/latest";
 var RELEASE_PAGE = "https://github.com/El-Gabo-45/taikyokushogiTei/releases/latest";
