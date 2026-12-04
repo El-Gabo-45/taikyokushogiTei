@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Taikyoku Shogi Tei</title>
+    <meta name="description" content="Play Taikyoku Shogi Tei (taikyokushogiTei) online. full 36x36 board shogi engine with 804 pieces, AI, and NNUE evaluation (still experimental this feature).">
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 48rem; }
+      code { background: #eee; padding: 0.1rem 0.3rem; }
+      button, input { font: inherit; padding: 0.4rem 0.8rem; }
+      pre { background: #f6f6f6; padding: 1rem; overflow: auto; white-space: pre-wrap; }
+      .hint { color: #666; font-size: 0.9rem; }
+      .interface-preview { margin: 1.5rem 0 0; }
+      .interface-preview img { display: block; width: 100%; height: auto; border: 1px solid #ccc; }
+      .interface-preview figcaption { margin-top: 0.5rem; color: #666; font-size: 0.9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Taikyoku Shogi Tei</h1>
+    <p>The engine runs entirely in this browser — no API server.</p>
+    <p class="hint">
+      Serve this page over HTTP (<code>make pages</code> then open
+      <code>/wasm-demo.html</code>), or deploy it to GitHub Pages. Opening the
+      file with <code>file://</code> will block the WASM module.
+    </p>
+    <p>
+      <button id="run" disabled>Loading engine…</button>
+      <label for="net">NNUE (.tkn):</label>
+      <input id="net" type="file" accept=".tkn" />
+      <button id="clear-net" disabled>Clear NNUE</button>
+    </p>
+    <pre id="out">Loading engine…</pre>
+    <figure class="interface-preview">
+      <img
+        src="./screenshots/full-view.png"
+        alt="Taikyoku Shogi in WebAssembly mode, showing the full 36 by 36 board and engine panels."
+        width="1890"
+        height="917"
+        loading="lazy"
+      />
+      <figcaption>Current browser interface running with the WebAssembly engine.</figcaption>
+    </figure>
+
+    <script type="module">
+      const out = document.getElementById('out');
+      const run = document.getElementById('run');
+      const netInput = document.getElementById('net');
+      const clearNet = document.getElementById('clear-net');
+
+      function show(text) { out.textContent = text; }
+
+      try {
+        const m = await import('./wasm/taikyokushogi.js');
+        await m.default();
+        const engine = new m.WasmEngine();
+        run.disabled = false;
+        run.textContent = 'Run search';
+        clearNet.disabled = false;
+        show(
+          `Ready.\nperft(1)=${Number(engine.perft(1))}  perft(2)=${Number(engine.perft(2))}\n` +
+          `NNUE attached: ${engine.has_network()}\nTSFEN length=${engine.tsfen().length}`
+        );
+
+        run.addEventListener('click', () => {
+          const started = performance.now();
+          const result = JSON.parse(engine.search(2, 2000));
+          show(
+            `best=${result.best_move}  score=${result.score}  depth=${result.depth}\n` +
+            `nodes=${result.nodes}  engine_ms=${result.time_ms}  wall_ms=${Math.round(performance.now() - started)}\n` +
+            `NNUE attached: ${engine.has_network()}`
+          );
+        });
+
+        netInput.addEventListener('change', async () => {
+          const file = netInput.files?.[0];
+          if (!file) return;
+          try {
+            engine.load_network(new Uint8Array(await file.arrayBuffer()));
+            run.click();
+          } catch (error) {
+            show(`NNUE load failed: ${error}\nUse a raw .tkn (TKN1) file, not .tkn.zst.`);
+          }
+        });
+
+        clearNet.addEventListener('click', () => {
+          engine.clear_network();
+          show(`NNUE detached. Attached: ${engine.has_network()}`);
+        });
+      } catch (error) {
+        run.textContent = 'Engine unavailable';
+        show(
+          `Failed to load WASM: ${error}\n\n` +
+          'Make sure you opened this page over HTTP and ran `make pages` so ' +
+          'web/dist/wasm/taikyokushogi.js exists.'
+        );
+      }
+    </script>
+  </body>
+</html>

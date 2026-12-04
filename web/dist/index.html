@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Opt into OS-level text scaling so accessibility font settings apply. -->
+    <meta name="text-scale" content="scale" />
+    <meta name="description" content="Taikyoku Shogi Tei is a free engine and web GUI to play Taikyoku Shogi online: the 36x36 board with 804 pieces, AI opponents, move analysis and a serverless WebAssembly build." />
+    <meta name="author" content="El-Gabo-45" />
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
+    <meta name="theme-color" content="#1a1a2e" />
+    <link rel="canonical" href="https://el-gabo-45.github.io/taikyokushogiTei/" />
+    <link rel="sitemap" type="application/xml" href="./sitemap.xml" />
+
+    <!-- Social previews: machine-readable metadata, zero visual impact on the UI. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Taikyoku Shogi Engine Web GUI" />
+    <meta property="og:title" content="Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine" />
+    <meta property="og:description" content="Taikyoku Shogi Tei: play Taikyoku Shogi online on a 36x36 board with 804 pieces, AI opponents, analysis and a serverless WebAssembly build." />
+    <meta property="og:url" content="https://el-gabo-45.github.io/taikyokushogiTei/" />
+    <meta property="og:image" content="https://el-gabo-45.github.io/taikyokushogiTei/social-preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine" />
+    <meta name="twitter:description" content="Play Taikyoku Shogi online: 36x36 board, 804 pieces, AI opponents, analysis and a serverless WebAssembly build." />
+    <meta name="twitter:image" content="https://el-gabo-45.github.io/taikyokushogiTei/social-preview.png" />
+
+    <!-- Entity + SoftwareApplication structured data: brand ("Taikyoku Shogi
+         Tei") and generic terms ("Taikyoku Shogi online", 36x36 shogi engine)
+         are machine-readable without rendering a single extra pixel.
+         No fake ratings or keyword stuffing. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://el-gabo-45.github.io/taikyokushogiTei/#website",
+            "url": "https://el-gabo-45.github.io/taikyokushogiTei/",
+            "name": "Taikyoku Shogi Tei",
+            "alternateName": "Taikyoku Shogi online",
+            "inLanguage": "en",
+            "publisher": { "@id": "https://github.com/El-Gabo-45#person" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://el-gabo-45.github.io/taikyokushogiTei/#app",
+            "name": "Taikyoku Shogi Tei",
+            "alternateName": ["Taikyoku Shogi Engine Web GUI", "Taikyoku Shogi online", "36x36 shogi engine"],
+            "applicationCategory": "GameApplication",
+            "genre": "Board game",
+            "operatingSystem": "Any modern web browser",
+            "url": "https://el-gabo-45.github.io/taikyokushogiTei/",
+            "codeRepository": "https://github.com/El-Gabo-45/taikyokushogiTei",
+            "sameAs": [
+              "https://github.com/El-Gabo-45/taikyokushogiTei",
+              "https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs"
+            ],
+            "description": "Free web GUI and engine to play Taikyoku Shogi online: 36x36 board, 804 pieces, AI opponents and move analysis, with a WebAssembly build that needs no server.",
+            "keywords": "Taikyoku Shogi, Taikyoku Shogi Tei, 36x36 shogi, 804 pieces, shogi engine, WebAssembly",
+            "softwareVersion": "6.1.5",
+            "isAccessibleForFree": true,
+            "isPartOf": { "@id": "https://el-gabo-45.github.io/taikyokushogiTei/#website" },
+            "author": { "@id": "https://github.com/El-Gabo-45#person" },
+            "publisher": { "@id": "https://github.com/El-Gabo-45#person" },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+          },
+          {
+            "@type": "Person",
+            "@id": "https://github.com/El-Gabo-45#person",
+            "name": "El-Gabo-45",
+            "url": "https://github.com/El-Gabo-45"
+          }
+        ]
+      }
+    </script>
+    <title>Taikyoku Shogi Tei — Play Online 36×36 Shogi Engine</title>
+    <script type="module" crossorigin src="./assets/index-C8ITTMZn.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BvV7SiBf.css">
+  </head>
+  <body>
+    <a href="#content" class="skip-link">Skip to main content</a>
+
+    <!-- Single polite live region for board/selection/status announcements. -->
+    <p id="a11y-status" class="visually-hidden" aria-live="polite" aria-atomic="true"></p>
+
+    <div class="app">
+      <header class="header" aria-label="Game controls">
+        <h1 id="page-title">Taikyoku Shogi Tei <small>36×36 · 804 pieces</small> <span id="engine-mode" class="hint" hidden></span></h1>
+        <div class="toolbar" role="toolbar" aria-label="Game controls" aria-controls="board-canvas">
+          <div role="group" aria-label="Game mode">
+            <label for="mode-select">Mode</label>
+            <select id="mode-select" aria-label="Game mode">
+              <option value="human_vs_random">Human vs Random</option>
+              <option value="human_vs_ai" selected>Human vs AI</option>
+              <option value="random_vs_random">Random vs Random</option>
+              <option value="ai_vs_ai">AI vs AI</option>
+            </select>
+          </div>
+          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
+          <div role="group" aria-label="Player color" id="color-group">
+            <label for="color-select">Play as</label>
+            <select id="color-select" aria-label="Player color">
+              <option value="0">Black</option>
+              <option value="1">White</option>
+            </select>
+          </div>
+          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
+          <div role="group" aria-label="AI depth" id="depth-group">
+            <label for="ai-depth">AI</label>
+            <select id="ai-depth" aria-label="AI search depth">
+              <option value="0">Random</option>
+              <option value="1">D1</option>
+              <option value="2">D2</option>
+              <option value="3" selected>D3</option>
+              <option value="4">D4</option>
+              <option value="5">D5</option>
+              <option value="6">D6</option>
+              <option value="7">D7</option>
+              <option value="8">D8</option>
+              <option value="9">D9</option>
+              <option value="10">D10</option>
+              <option value="11">D11</option>
+              <option value="12">D12</option>
+            </select>
+          </div>
+          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
+          <button type="button" id="btn-new" aria-label="New game (N)">New Game</button>
+          <!-- Shown only when both sides are computer-controlled. -->
+          <button type="button" id="btn-start" hidden aria-pressed="false" title="Start or stop an automatic game">▶ Start game</button>
+          <button type="button" id="btn-undo" aria-label="Undo (U)">Undo</button>
+          <button type="button" id="btn-auto" aria-pressed="false" title="Auto-play (A)">Auto</button>
+          <button type="button" id="btn-ai-move" title="Ask the AI to move (Space)">AI Move</button>
+          <button type="button" id="btn-analyze" title="Analyze without moving">Analyze</button>
+          <button type="button" id="btn-kanji" aria-pressed="true" title="Kanji / English (K)">Kanji</button>
+          <button type="button" id="btn-flip" aria-pressed="false" title="Flip board (F)">Flip</button>
+          <button type="button" id="btn-eval-bar" aria-pressed="true" title="Toggle evaluation bar">Eval bar</button>
+          <button type="button" id="btn-eval-side" title="Switch evaluation bar side">Eval: right</button>
+          <button type="button" id="btn-legal" aria-pressed="true" title="Show legal move markers">Legal moves</button>
+          <button type="button" id="btn-coords" aria-pressed="true" title="Show board coordinates">Coords</button>
+          <button type="button" id="btn-drag" aria-pressed="true" title="Toggle drag to move pieces">Drag: on</button>
+          <button type="button" id="btn-fit" title="Fit the whole board on screen">Fit</button>
+          <select id="theme-select" title="Change theme" aria-label="Theme"></select>
+          <button type="button" id="btn-theme-load" title="Load theme from JSON file" aria-label="Load theme">Load theme</button>
+          <input id="theme-import-file" class="theme-file" type="file" accept=".json,application/json" hidden />
+          <button type="button" id="btn-help" aria-label="Open keyboard shortcuts and help">Help</button>
+          <a id="repo-link" class="repo-link" href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer" aria-label="View source on GitHub">GitHub ↗</a>
+          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
+          <span class="zoom">
+            <label for="zoom-range">Zoom</label>
+            <input id="zoom-range" type="range" min="70" max="180" step="5" value="100" aria-label="Board zoom" />
+            <span id="zoom-label">100%</span>
+          </span>
+        </div>
+        <div class="status-bar">
+          <span id="busy" aria-live="polite"></span>
+          <span id="status" aria-live="polite">Loading…</span>
+        </div>
+      </header>
+
+      <section id="update-notice" class="update-notice" role="status" aria-live="polite" hidden>
+        <p id="update-notice-message"></p>
+        <a id="update-notice-link" href="https://github.com/El-Gabo-45/taikyokushogiTei/releases/latest" target="_blank" rel="noopener noreferrer">Get the update</a>
+        <button type="button" id="update-notice-dismiss">Dismiss</button>
+      </section>
+
+      <main class="main" id="content">
+        <div class="board-wrap">
+          <div class="board-stack">
+            <canvas id="board-canvas" tabindex="0" aria-label="Taikyoku Shogi board. Click a square, or focus the board and use arrow keys to move the cursor, then Enter or Space to select a piece or play a move."></canvas>
+            <!-- Annotations live on their own layer so analysis updates never
+                 repaint the 804 pieces underneath. Non-interactive: clicks stay
+                 on the base canvas. -->
+            <canvas id="board-overlay" aria-hidden="true"></canvas>
+          </div>
+          <div id="eval-bar" class="eval-bar" role="img" aria-label="Material balance">
+            <div class="eval-bar-white" id="eval-bar-white"></div>
+            <div class="eval-bar-black" id="eval-bar-black"></div>
+            <span class="eval-bar-label" id="eval-bar-label">0</span>
+          </div>
+        </div>
+
+        <aside class="sidebar">
+          <section class="panel" aria-label="Position information">
+            <h2>Position</h2>
+            <div class="info-row"><span class="label">Turn</span><span class="value" id="info-turn">Black</span></div>
+            <div class="info-row"><span class="label">Move</span><span class="value" id="info-move">1</span></div>
+            <div class="info-row"><span class="label">Pieces</span><span class="value"><span id="info-black">402</span> / <span id="info-white">402</span></span></div>
+            <div class="info-row"><span class="label">Material (B)</span><span class="value" id="info-score">0</span></div>
+            <div class="info-row"><span class="label">Eval (STM)</span><span class="value" id="info-eval">0</span></div>
+            <div class="info-row"><span class="label">No-progress</span><span class="value" id="info-progress">0 / 1000</span></div>
+            <div class="info-row"><span class="label">Repetition</span><span class="value" id="info-repetition">1 / 3</span></div>
+            <div id="status-msg" class="status-msg info" role="status">—</div>
+          </section>
+
+          <section class="panel appearance-panel" aria-label="Appearance and themes">
+            <h2>Appearance <span class="hint" id="theme-name">Auto</span></h2>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-theme-delete" aria-label="Delete the selected custom theme">Delete</button>
+              <span class="hint">Change theme from the selector in the top toolbar.</span>
+            </div>
+            <div class="engine-tool-row">
+              <label for="board-style-select">Board</label>
+              <select id="board-style-select">
+                <option value="classic">Classic</option>
+                <option value="plain">Plain</option>
+                <option value="contrast">Contrast</option>
+              </select>
+              <label for="piece-style-select">Pieces</label>
+              <select id="piece-style-select">
+                <option value="classic">Wooden</option>
+                <option value="flat">Flat</option>
+                <option value="outline">Outline</option>
+              </select>
+            </div>
+            <details class="theme-details">
+              <summary>Colours</summary>
+              <div class="theme-color-grid">
+                <label for="color-board-light">Square A <input id="color-board-light" type="color" value="#d8b87a" /></label>
+                <label for="color-board-dark">Square B <input id="color-board-dark" type="color" value="#d1ae6d" /></label>
+                <label for="color-bg">Canvas <input id="color-bg" type="color" value="#0a0a1a" /></label>
+                <label for="color-piece-light">Piece A <input id="color-piece-light" type="color" value="#ddd190" /></label>
+                <label for="color-piece-dark">Piece B <input id="color-piece-dark" type="color" value="#d3ae5f" /></label>
+                <label for="color-piece-ink">Ink <input id="color-piece-ink" type="color" value="#000000" /></label>
+                <label for="color-promoted-ink">Promoted <input id="color-promoted-ink" type="color" value="#b40100" /></label>
+                <label for="color-piece-border">Border <input id="color-piece-border" type="color" value="#000000" /></label>
+                <label for="color-coord">Coords <input id="color-coord" type="color" value="#888888" /></label>
+                <label for="color-select">Selection <input id="color-select" type="color" value="#ffd700" /></label>
+              </div>
+              <p class="hint">Changing a colour saves a custom theme in this browser.</p>
+            </details>
+            <details class="theme-details">
+              <summary>Load / share a theme</summary>
+              <div class="engine-tool-row">
+                <button type="button" id="btn-theme-export">Download JSON</button>
+                <button type="button" id="btn-theme-copy">Copy JSON</button>
+                <button type="button" id="btn-theme-reset">Reset</button>
+              </div>
+              <label for="theme-import-file">Theme file (.json)</label>
+              <input id="theme-import-file" class="theme-file" type="file" accept=".json,application/json" />
+              <label for="theme-import-json">Or paste theme JSON</label>
+              <textarea id="theme-import-json" class="tsfen-box" spellcheck="false" aria-label="Theme JSON"></textarea>
+              <div class="engine-tool-row">
+                <button type="button" id="btn-theme-import">Load theme</button>
+                <button type="button" id="btn-theme-template">Copy template</button>
+              </div>
+              <p id="theme-message" class="hint" role="status"></p>
+              <p class="hint"><button type="button" class="link-button" id="btn-theme-format">Theme format (docs/THEMES.md)</button></p>
+            </details>
+          </section>
+
+          <section class="panel" aria-label="Engine information">
+            <h2>Engine</h2>
+            <div class="engine-grid">
+              <div class="info-row"><span class="label">Version</span><span class="value" id="engine-version">—</span></div>
+              <div class="info-row"><span class="label">Backend</span><span class="value" id="engine-backend">—</span></div>
+              <div class="info-row"><span class="label">Hash</span><span class="value" id="engine-hash">—</span></div>
+              <div class="info-row"><span class="label">Piece DB</span><span class="value" id="engine-pieces">—</span></div>
+              <div class="info-row"><span class="label">Techniques</span><span class="value" id="engine-techniques">—</span></div>
+            </div>
+            <div class="engine-grid" style="margin-top:6px; border-top:1px solid rgba(255,255,255,.06); padding-top:5px;">
+              <div class="info-row"><span class="label">Depth</span><span class="value" id="search-depth">—</span></div>
+              <div class="info-row"><span class="label">Score</span><span class="value" id="search-score">—</span></div>
+              <div class="info-row"><span class="label">Nodes</span><span class="value" id="search-nodes">—</span></div>
+              <div class="info-row"><span class="label">Time</span><span class="value" id="search-time">—</span></div>
+            </div>
+            <div class="engine-note">Last search telemetry reported by the Rust engine.</div>
+          </section>
+
+          <section class="panel piece-panel" aria-label="Piece index">
+            <h2>Piece Index</h2>
+            <div class="engine-tool-row">
+              <label for="pieces-filter">Filter</label>
+              <input id="pieces-filter" type="search" placeholder="Filter pieces…" autocomplete="off" spellcheck="false" />
+            </div>
+            <div id="pieces-list"></div>
+          </section>
+
+          <section class="panel" aria-label="Piece inspector">
+            <h2>Piece Inspector <span id="inspect-title" style="color:var(--muted);text-transform:none;letter-spacing:0">—</span></h2>
+            <div class="inspect-preview">
+              <canvas id="inspect-piece" width="72" height="72" aria-label="Selected piece" role="img"></canvas>
+              <span class="hint">Selected piece, enlarged</span>
+            </div>
+            <div class="info-row"><span class="label">Name</span><span class="value" id="inspect-name">Click a piece</span></div>
+            <div class="info-row"><span class="label">Abbrev</span><span class="value" id="inspect-abbrev">—</span></div>
+            <div class="info-row"><span class="label">Value</span><span class="value" id="inspect-value">—</span></div>
+            <div class="info-row"><span class="label">Promotion</span><span class="value" id="inspect-promotes">—</span></div>
+            <div class="info-row"><span class="label">Betza</span><span class="value" id="inspect-betza">—</span></div>
+            <div id="inspect-tags" class="piece-tags"></div>
+            <div id="inspect-hint" class="hint">Hover/click any piece to inspect its movement data.</div>
+            <div id="inspect-movement" class="inspect-movement" hidden></div>
+          </section>
+
+          <section class="panel" aria-label="Material balance chart">
+            <h2>Material Balance</h2>
+            <canvas id="score-chart" aria-label="Material balance over the game" role="img"></canvas>
+          </section>
+
+          <section class="panel" aria-label="Move log">
+            <h2>Move Log</h2>
+            <div class="move-log" id="move-log"></div>
+            <div class="button-row" style="margin-top:6px">
+              <button type="button" id="btn-export-game" aria-label="Export game as JSON">Export JSON</button>
+              <button type="button" id="btn-export-game-pgn" aria-label="Export game as PGN">Export PGN</button>
+            </div>
+            <div class="hint">JSON reloads in the CLI with <code>load &lt;file.json&gt;</code>; PGN is for reading/sharing.</div>
+          </section>
+
+          <section class="panel" aria-label="Position TSFEN">
+            <h2>TSFEN · Save / Load</h2>
+            <textarea id="tsfen-box" class="tsfen-box" spellcheck="false" placeholder="Paste a TSFEN string to load a position…" aria-label="Position in TSFEN format"></textarea>
+            <div class="button-row">
+              <button type="button" id="btn-save" aria-label="Export current position as TSFEN">Export</button>
+              <button type="button" id="btn-copy" aria-label="Copy TSFEN to clipboard">Copy</button>
+              <button type="button" id="btn-download" aria-label="Download TSFEN as a file">Download</button>
+              <button type="button" id="btn-load" aria-label="Load position from TSFEN">Load</button>
+            </div>
+            <div class="shortcuts">
+              <kbd>N</kbd> new · <kbd>U</kbd> undo · <kbd>A</kbd> auto · <kbd>K</kbd> kanji ·
+              <kbd>F</kbd> flip · <kbd>Space</kbd> AI move · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>D</kbd> dev tools
+            </div>
+          </section>
+
+          <section class="panel games-panel" id="games-panel">
+            <h2>Games <span class="hint" id="games-count">0</span></h2>
+            <search>
+              <label for="games-filter">Filter</label>
+              <input id="games-filter" type="search" placeholder="Filter saved names…" autocomplete="off" spellcheck="false" />
+            </search>
+            <label for="games-list">Saved positions</label>
+            <select id="games-list" size="6"></select>
+            <div class="engine-tool-row">
+              <label for="games-name">Name</label>
+              <input id="games-name" type="text" placeholder="Current position" autocomplete="off" />
+              <button type="button" id="btn-games-save">Save</button>
+            </div>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-games-load">Load</button>
+              <button type="button" id="btn-games-delete">Delete</button>
+            </div>
+          </section>
+
+          <section class="panel tree-panel" id="tree-panel">
+            <h2>Search tree <span class="hint">best / score</span></h2>
+            <div id="search-tree" class="search-tree"><p class="hint">No search yet.</p></div>
+          </section>
+
+          <section class="panel analysis-panel" id="analysis-panel">
+            <div class="analysis-head">
+              <h2>Analysis</h2>
+              <button type="button" id="btn-analysis-start">Start</button>
+              <button type="button" id="btn-analysis-stop" disabled>Stop</button>
+            </div>
+            <p class="analysis-status" id="analysis-status" aria-live="polite">Ready</p>
+            <p class="analysis-pv" id="analysis-pv">No principal variation yet.</p>
+            <ul class="analysis-candidates" id="analysis-candidates"></ul>
+            <details class="analysis-settings">
+              <summary>Analysis settings</summary>
+              <div class="engine-tool-row">
+                <label for="analysis-depth">Depth</label>
+                <input id="analysis-depth" type="number" min="1" max="12" value="4" />
+                <label for="analysis-lines">Lines</label>
+                <input id="analysis-lines" type="number" min="1" max="5" value="3" />
+              </div>
+              <div class="engine-tool-row">
+                <label for="analysis-cpu">CPU %</label>
+                <input id="analysis-cpu" type="range" min="10" max="100" step="10" value="100" />
+                <output id="analysis-cpu-out">100%</output>
+              </div>
+              <button type="button" id="btn-analysis-restart">Apply &amp; restart</button>
+            </details>
+          </section>
+
+          <section class="panel review-panel" id="review-panel">
+            <div class="analysis-head">
+              <h2>Review</h2>
+              <span class="hint" id="review-ply">ply 0/0</span>
+            </div>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-review-back">◀ Back</button>
+              <button type="button" id="btn-review-forward">Forward ▶</button>
+            </div>
+            <label for="review-slider">Jump to ply</label>
+            <input id="review-slider" type="range" min="0" max="0" value="0" />
+            <div class="engine-tool-row">
+              <input id="review-goto" type="number" min="0" value="0" aria-label="Ply number to jump to" />
+              <button type="button" id="btn-review-goto">Go</button>
+            </div>
+          </section>
+
+          <fieldset class="panel players-panel">
+            <legend>Players</legend>
+            <div class="engine-tool-row">
+              <label for="black-controller">Black</label>
+              <select id="black-controller" name="black-controller">
+                <option value="human">Human</option>
+                <option value="ai">AI</option>
+                <option value="random">Random</option>
+              </select>
+              <label for="black-depth">Depth</label>
+              <input id="black-depth" type="number" min="0" max="12" value="2" />
+            </div>
+            <div class="engine-tool-row">
+              <label for="white-controller">White</label>
+              <select id="white-controller" name="white-controller">
+                <option value="human">Human</option>
+                <option value="ai">AI</option>
+                <option value="random">Random</option>
+              </select>
+              <label for="white-depth">Depth</label>
+              <input id="white-depth" type="number" min="0" max="12" value="2" />
+            </div>
+            <p class="hint">Two computer players need the Auto toggle to start a game.</p>
+          </fieldset>
+
+          <!-- Engine tools: native disclosure, no JS needed to expand/collapse -->
+          <details class="panel engine-tools" id="engine-tools">
+            <summary>Engine tools</summary>
+            <div class="engine-tool-row">
+              <label for="perft-depth">Perft depth</label>
+              <input id="perft-depth" type="number" min="1" max="4" value="2" />
+              <button type="button" id="btn-perft">Run perft</button>
+            </div>
+            <div class="engine-tool-row">
+              <label for="analyze-depth">Analyze depth</label>
+              <input id="analyze-depth" type="number" min="1" max="12" value="2" />
+              <button type="button" id="btn-analyze-depth">Analyze</button>
+            </div>
+            <div class="engine-tool-row" id="wasm-net-row" hidden>
+              <label for="wasm-net">NNUE .tkn</label>
+              <input id="wasm-net" type="file" accept=".tkn" />
+            </div>
+            <div class="engine-tool-row">
+              <button type="button" id="btn-refresh-eval">Refresh eval</button>
+              <button type="button" id="btn-refresh-diag">Refresh diagnostics</button>
+            </div>
+            <output id="engine-tool-output" aria-live="polite">Ready.</output>
+          </details>
+
+          <details class="panel about-panel">
+            <summary>About this project</summary>
+            <div class="about-body">
+              <p>
+                Taikyoku Shogi Tei is a free engine for playing Taikyoku Shogi online,
+                the largest known shogi variant: a 36×36 board, 804 pieces and 301
+                piece types (209 initial, 92 promoted). Captured pieces are removed
+                permanently — no drops — and the goal is to capture both royal pieces.
+                There is no check or checkmate.
+              </p>
+              <p>
+                This project implements the rules and a Rust engine with principal
+                variation search, quiescence, transposition tables, NNUE evaluation,
+                multi-threaded search, USI and ATSI v0 adapters, and a WebAssembly
+                build that runs the same interface with no server.
+              </p>
+              <ul>
+                <li>36×36 board · 804 pieces · 301 piece types</li>
+                <li>AI opponents, analysis panel and perft verification</li>
+                <li>NNUE training, GPU backend and WebAssembly build</li>
+              </ul>
+              <p class="hint">
+                <a href="https://github.com/El-Gabo-45/taikyokushogiTei#readme" target="_blank" rel="noopener noreferrer">README</a> ·
+                <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a> ·
+                <a href="https://github.com/El-Gabo-45/taikyokushogiTei/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+              </p>
+            </div>
+          </details>
+
+          <!-- Developer tools panel — access to the project's investigation tools -->
+          <section class="panel dev-tools" aria-label="Developer tools" hidden>
+            <h2>
+              Developer Tools
+              <button type="button" class="dev-toggle" aria-label="Collapse developer tools">▾</button>
+            </h2>
+            <div class="dev-grid">
+              <button type="button" id="dev-nnue-pack" aria-label="Pack NNUE network">NNUE Pack</button>
+              <button type="button" id="dev-nnue-parity" aria-label="Run NNUE parity gate">NNUE Parity</button>
+              <button type="button" id="dev-version-race" aria-label="Run version strength race">Version Race</button>
+              <button type="button" id="dev-strength" aria-label="Run Elo strength report">Strength Report</button>
+              <button type="button" id="dev-coverage" aria-label="Run dataset coverage">Coverage</button>
+              <button type="button" id="dev-calibration" aria-label="Run bucket calibration">Calibration</button>
+            </div>
+            <div class="dev-note">Launches the matching Cargo / make target against the Rust backend.</div>
+
+            <h2 class="dev-subhead">Diagnostics</h2>
+            <div class="dev-grid">
+              <button type="button" id="dev-refresh-logs" aria-label="Refresh server logs">Refresh logs</button>
+              <button type="button" id="dev-copy-config" aria-label="Copy server config">Copy config</button>
+              <button type="button" id="dev-export-logs" aria-label="Download logs as JSON">Export logs</button>
+              <button type="button" id="dev-toggle-auto" aria-label="Toggle auto-refresh">Auto: off</button>
+            </div>
+            <div id="dev-config" class="dev-config">Config not loaded</div>
+            <div id="dev-gpu" class="dev-config">GPU: not loaded</div>
+            <div class="dev-filter" role="group" aria-label="Log level filter">
+              <button type="button" data-level="error">ERROR</button>
+              <button type="button" data-level="warn">WARN</button>
+              <button type="button" data-level="info" aria-pressed="true">INFO</button>
+            </div>
+            <pre id="dev-logs" class="dev-logs">Logs not loaded</pre>
+            <h3 class="dev-subhead">Search telemetry (last 60 searches)</h3>
+            <canvas id="dev-search-chart" class="dev-chart" width="260" height="90" aria-label="Search telemetry chart"></canvas>
+            <div id="dev-search-stats" class="dev-config">No searches yet</div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="site-footer">
+        <span>Taikyoku Shogi Tei · v6.1.5</span>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">Docs</a>
+      </footer>
+
+      <!-- Native help dialog: the browser handles focus and inert background. -->
+      <dialog id="help-dialog" aria-labelledby="help-title">
+        <h2 id="help-title">Controls &amp; shortcuts</h2>
+        <p>Select one of your pieces, then a highlighted destination — or drag it straight onto a legal square. Captures are permanent; there are no drops.</p>
+        <ul>
+          <li><kbd>N</kbd> new game · <kbd>U</kbd> undo · <kbd>A</kbd> auto-play</li>
+          <li><kbd>K</kbd> kanji/English · <kbd>F</kbd> flip board · <kbd>Space</kbd> ask AI</li>
+          <li><kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>D</kbd> developer tools · <kbd>?</kbd> this help</li>
+          <li>Focus the board, then use <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> to move the cursor and <kbd>Enter</kbd> to select or move.</li>
+          <li><strong>AI vs AI / Random vs Random:</strong> press <em>▶ Start game</em> in the toolbar to watch the two engines play.</li>
+          <li><strong>Theme:</strong> cycle built-ins with the Theme button, or use the Appearance panel to edit colours, styles and load a JSON theme.</li>
+          <li><strong>Piece index:</strong> the sidebar lists all 301 piece types, searchable by name or kanji; open a piece for its movement details.</li>
+        </ul>
+        <div class="help-project">
+          <p class="hint">Open-source project, documentation and theme format:</p>
+          <button type="button" id="btn-repo-info">View project on GitHub ↗</button>
+        </div>
+        <button type="button" id="help-close">Close</button>
+      </dialog>
+
+      <!-- Secondary modal opened from Help: points at the source repository. -->
+      <dialog id="repo-dialog" aria-labelledby="repo-title">
+        <h2 id="repo-title">Taikyoku Shogi — project</h2>
+        <p>An open-source 36×36 shogi engine with a Rust core, REST/USI/ATSI adapters, NNUE evaluation and this WebAssembly-capable web GUI.</p>
+        <div class="repo-links">
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer">Main repository ↗</a>
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/issues" target="_blank" rel="noopener noreferrer">Issues &amp; bug reports ↗</a>
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/releases" target="_blank" rel="noopener noreferrer">Releases ↗</a>
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/tree/main/docs" target="_blank" rel="noopener noreferrer">Documentation ↗</a>
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/blob/main/docs/THEMES.md" target="_blank" rel="noopener noreferrer">Theme JSON format ↗</a>
+          <a href="https://github.com/El-Gabo-45/taikyokushogiTei/blob/main/web/README.md" target="_blank" rel="noopener noreferrer">Web GUI source ↗</a>
+        </div>
+        <button type="button" id="repo-close">Close</button>
+      </dialog>
+
+      <!-- Native <dialog> for move disambiguation (promotion / igui) -->
+      <dialog id="choice-dialog" aria-labelledby="choice-title" aria-describedby="choice-description">
+        <h2 id="choice-title">Choose a move</h2>
+        <p id="choice-description"></p>
+        <div class="options" id="choice-options"></div>
+        <button type="button" class="cancel-row" aria-label="Cancel move selection">Cancel</button>
+      </dialog>
+    </div>
+  </body>
+</html>
