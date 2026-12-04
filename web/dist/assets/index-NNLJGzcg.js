@@ -1383,7 +1383,7 @@ var Doc = class {
 	}
 };
 // node_modules/zod/v4/core/versions.js
-var version = {
+var version$1 = {
 	major: 4,
 	minor: 6,
 	patch: 7
@@ -1394,7 +1394,7 @@ var $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	inst ?? (inst = {});
 	inst._zod.def = def;
 	inst._zod.bag = inst._zod.bag || {};
-	inst._zod.version = version;
+	inst._zod.version = version$1;
 	const defChecks = inst._zod.def.checks;
 	const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
 	for (const ch of checks) for (const fn of ch._zod.onattach) fn(inst);
@@ -16869,6 +16869,91 @@ function telemetrySeries(history) {
 		history.map((s) => s.hashfull / 1e3)
 	];
 }
+// package.json
+var version = "6.0.5";
+// src/ui/updateNotice.ts
+var RELEASE_API = "https://api.github.com/repos/El-Gabo-45/taikyokushogiTei/releases/latest";
+var RELEASE_PAGE = "https://github.com/El-Gabo-45/taikyokushogiTei/releases/latest";
+var DISMISSED_VERSION_KEY = "taikyokushogi-dismissed-update";
+function versionParts(value) {
+	const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
+	if (!match) return null;
+	const parts = match.slice(1).map(Number);
+	return parts.every(Number.isSafeInteger) ? parts : null;
+}
+function isNewerVersion(current, candidate) {
+	const currentParts = versionParts(current);
+	const candidateParts = versionParts(candidate);
+	if (!currentParts || !candidateParts) return false;
+	for (let index = 0; index < currentParts.length; index += 1) {
+		const currentPart = currentParts[index];
+		const candidatePart = candidateParts[index];
+		if (currentPart === void 0 || candidatePart === void 0) return false;
+		if (candidatePart !== currentPart) return candidatePart > currentPart;
+	}
+	return false;
+}
+async function fetchLatestVersion(fetcher) {
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 8e3);
+	try {
+		const response = await fetcher(RELEASE_API, {
+			headers: { Accept: "application/vnd.github+json" },
+			signal: controller.signal
+		});
+		if (!response.ok) throw new Error(`GitHub release check returned HTTP ${response.status}`);
+		const release = await response.json();
+		if (typeof release !== "object" || release === null || !("tag_name" in release) || typeof release.tag_name !== "string" || !versionParts(release.tag_name)) throw new Error("GitHub latest release has an invalid version tag");
+		return release.tag_name;
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+async function findAvailableUpdate(fetcher = fetch, current = version) {
+	const latestVersion = await fetchLatestVersion(fetcher);
+	return isNewerVersion(current, latestVersion) ? latestVersion : null;
+}
+function getStorage(view) {
+	try {
+		return view.localStorage;
+	} catch (error) {
+		console.warn("Update notice preference storage is unavailable:", error);
+		return null;
+	}
+}
+async function initializeUpdateNotice(doc = document, fetcher = fetch) {
+	const notice = doc.getElementById("update-notice");
+	const message = doc.getElementById("update-notice-message");
+	const link = doc.getElementById("update-notice-link");
+	const dismiss = doc.getElementById("update-notice-dismiss");
+	const view = doc.defaultView;
+	if (!notice || !message || !link || !dismiss || !view) return;
+	try {
+		const latestVersion = await findAvailableUpdate(fetcher);
+		if (!latestVersion) return;
+		const storage = getStorage(view);
+		let dismissedVersion = null;
+		try {
+			dismissedVersion = storage?.getItem(DISMISSED_VERSION_KEY) ?? null;
+		} catch (error) {
+			console.warn("Could not read the dismissed update version:", error);
+		}
+		if (dismissedVersion === latestVersion) return;
+		message.textContent = `Version ${latestVersion} is available.`;
+		link.href = RELEASE_PAGE;
+		notice.hidden = false;
+		dismiss.addEventListener("click", () => {
+			notice.hidden = true;
+			try {
+				storage?.setItem(DISMISSED_VERSION_KEY, latestVersion);
+			} catch (error) {
+				console.warn("Could not save the dismissed update version:", error);
+			}
+		}, { once: true });
+	} catch (error) {
+		console.debug("Update check could not complete:", error);
+	}
+}
 // \0vite/preload-helper.js
 var scriptRel = "modulepreload";
 var assetsURL = function(dep, importerUrl) {
@@ -17524,7 +17609,7 @@ $("wasm-net").addEventListener("change", async (event) => {
 	if (!file) return;
 	try {
 		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-B5uc7J8J.js");
+			const { wasmLoadNetwork } = await import("./wasm-DWnN7wi9.js");
 			return { wasmLoadNetwork };
 		}, [], import.meta.url);
 		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -17651,7 +17736,7 @@ async function bootstrap() {
 	let useWasm = requested === "wasm";
 	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-C5QcAolw.js");
+			const { createTauriBackend } = await import("./tauri-B83db3xR.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -17675,7 +17760,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-B5uc7J8J.js");
+			const { createWasmBackend } = await import("./wasm-DWnN7wi9.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
@@ -17704,6 +17789,7 @@ async function bootstrap() {
 	if (isTauri && requested !== "wasm") state.announce("Native Tauri engine", "success");
 	else if (useWasm) state.announce("WebAssembly mode — no server required", "success");
 }
+initializeUpdateNotice();
 bootstrap().catch((err) => {
 	const status = document.getElementById("status");
 	if (status) status.textContent = `⚠️ Error: ${err instanceof Error ? err.message : String(err)} — neither the Rust server nor the WASM engine could start.`;

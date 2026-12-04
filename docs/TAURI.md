@@ -86,6 +86,28 @@ and `armv7` (ARMv7/32-bit). The workflow
 [`tauri.yml`](../.github/workflows/tauri.yml) builds Linux, Windows, macOS and
 uploads both Android APKs on every manual run or version tag.
 
+## Installing updates and keeping data
+
+The browser and Tauri interfaces check GitHub Releases when they start; the
+legacy Android interface does the same asynchronously. A newer stable release
+adds a dismissible notice with a link to the download page. The notice does not
+install an update in the background.
+
+Android updates must keep the same application ID and release signing key.
+Tauri keeps its configured identifier; the Java legacy app has its separate,
+stable `com.elgabo45.taikyokushogi.legacy` ID, so both apps can coexist. Tauri
+derives Android `versionCode` from SemVer, and the legacy Gradle build derives
+its version name and code from the root `Cargo.toml`; CI checks both values in
+the APKs. Use the signed release APK and the matching ABI/API variant when
+updating. Debug APKs use a different signature and cannot replace release
+installs.
+
+Normal in-place Android updates retain app data, including saved themes and
+preferences, provided the ID and signing key stay unchanged. Browser
+`localStorage` is retained across deployments at the same origin; Tauri webview
+data is retained across normal app upgrades. Uninstalling an app, clearing its
+storage, or changing the browser origin can remove or separate that data.
+
 ### Android release signing
 
 Release APKs must be signed before Android can install them. The Tauri

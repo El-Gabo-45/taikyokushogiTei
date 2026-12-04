@@ -39,6 +39,7 @@ import {
 	renderPieceIndex,
 } from "./ui/pieces";
 import { describeSearch, telemetrySeries } from "./ui/telemetry";
+import { initializeUpdateNotice } from "./ui/updateNotice";
 
 // ── Bootstrap ──────────────────────────────────────────────────────
 
@@ -1042,6 +1043,8 @@ async function bootstrap(): Promise<void> {
 		state.announce("WebAssembly mode — no server required", "success");
 	}
 }
+
+void initializeUpdateNotice();
 
 void bootstrap().catch((err: unknown) => {
 	const status = document.getElementById("status");

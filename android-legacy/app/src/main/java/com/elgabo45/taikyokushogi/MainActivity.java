@@ -2,6 +2,7 @@ package com.elgabo45.taikyokushogi;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -21,6 +22,7 @@ import android.text.TextPaint;
 import android.text.TextWatcher;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
+import android.util.Log;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -33,16 +35,22 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.elgabo45.taikyokushogi.bridge.NativeBridge;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -65,6 +73,11 @@ import java.util.regex.Pattern;
 public final class MainActivity extends Activity implements BoardView.Listener {
     private static final String TAG = "TaikyokuNative";
     private static final String PREFS = "taikyokushogi-native";
+    private static final String RELEASE_API =
+        "https://api.github.com/repos/El-Gabo-45/taikyokushogiTei/releases/latest";
+    private static final String RELEASE_PAGE =
+        "https://github.com/El-Gabo-45/taikyokushogiTei/releases/latest";
+    private static final String DISMISSED_UPDATE_KEY = "dismissed_update_version";
     private static final String[] MODES = {
         "human_vs_random", "human_vs_ai", "random_vs_random", "ai_vs_ai"
     };
@@ -81,6 +94,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     // activity recreation (rotation), so the shared router state is never
     // touched by two requests at once.
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
+    private static final ExecutorService UPDATE_CHECKER =
+        Executors.newSingleThreadExecutor();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<Button> buttons = new ArrayList<>();
@@ -94,6 +109,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private TextView badgeView;
     private TextView statusView;
     private TextView messageView;
+    private UpdateNoticeView updateNoticeView;
     private TextView statusMsgView;
     private TextView moveLogView;
     private ProgressBar progressView;
@@ -284,12 +300,88 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         }
         setBusy(true);
         showMessage("Starting the Rust engine…", false);
+        checkForUpdate();
 
         ENGINE.execute(new Runnable() {
             @Override public void run() {
                 initializeEngine();
             }
         });
+    }
+
+    private void checkForUpdate() {
+        UPDATE_CHECKER.execute(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) new URL(RELEASE_API).openConnection();
+                    connection.setRequestMethod("GET");
+                    connection.setRequestProperty("Accept", "application/vnd.github+json");
+                    connection.setRequestProperty(
+                        "User-Agent", "TaikyokuShogiTei/" + BuildConfig.VERSION_NAME);
+                    connection.setConnectTimeout(8_000);
+                    connection.setReadTimeout(8_000);
+                    int responseCode = connection.getResponseCode();
+                    if (responseCode != HttpURLConnection.HTTP_OK) {
+                        throw new IOException(
+                            "GitHub release check returned HTTP " + responseCode);
+                    }
+
+                    StringBuilder body = new StringBuilder();
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                            connection.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            body.append(line);
+                        }
+                    }
+                    String latestVersion =
+                        new JSONObject(body.toString()).optString("tag_name", "");
+                    if (!UpdateNoticeView.isNewerVersion(
+                            BuildConfig.VERSION_NAME, latestVersion)) {
+                        return;
+                    }
+
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (latestVersion.equals(
+                                    prefs.getString(DISMISSED_UPDATE_KEY, null))) {
+                                return;
+                            }
+                            updateNoticeView.showUpdate(
+                                latestVersion,
+                                new View.OnClickListener() {
+                                    @Override public void onClick(View view) {
+                                        openReleasePage();
+                                    }
+                                },
+                                new View.OnClickListener() {
+                                    @Override public void onClick(View view) {
+                                        prefs.edit()
+                                            .putString(DISMISSED_UPDATE_KEY, latestVersion)
+                                            .apply();
+                                        updateNoticeView.hideNotice();
+                                    }
+                                });
+                        }
+                    });
+                } catch (IOException | JSONException error) {
+                    Log.w(TAG, "Update check could not complete", error);
+                } finally {
+                    if (connection != null) connection.disconnect();
+                }
+            }
+        });
+    }
+
+    private void openReleasePage() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_PAGE)));
+        } catch (ActivityNotFoundException error) {
+            Log.e(TAG, "No activity can open the release page", error);
+            Toast.makeText(this, R.string.update_open_failed, Toast.LENGTH_LONG).show();
+        }
     }
 
     /**
@@ -314,6 +406,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         badgeView = (TextView) findViewById(R.id.engine_badge);
         statusView = (TextView) findViewById(R.id.status);
         messageView = (TextView) findViewById(R.id.message);
+        updateNoticeView = (UpdateNoticeView) findViewById(R.id.update_notice);
         statusMsgView = (TextView) findViewById(R.id.status_msg);
         moveLogView = (TextView) findViewById(R.id.move_log);
         progressView = (ProgressBar) findViewById(R.id.progress);

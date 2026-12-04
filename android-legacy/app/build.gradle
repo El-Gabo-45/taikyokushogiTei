@@ -2,6 +2,21 @@ plugins {
     id "com.android.application"
 }
 
+def versionMatcher = rootProject.file("../Cargo.toml").getText("UTF-8") =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"$/
+if (!versionMatcher.find()) {
+    throw new IllegalStateException("Could not read the app version from ../Cargo.toml")
+}
+def appVersionParts = (1..3).collect { versionMatcher.group(it).toInteger() }
+if (appVersionParts.any { it > 999 }) {
+    throw new IllegalStateException("Android version components must be less than 1000")
+}
+def appVersion = appVersionParts.join(".")
+def appVersionCode = appVersionParts[0] * 1_000_000L +
+    appVersionParts[1] * 1_000L + appVersionParts[2]
+if (appVersionCode < 1 || appVersionCode > 2_100_000_000L) {
+    throw new IllegalStateException("Android versionCode must be between 1 and 2100000000")
+}
+
 android {
     namespace "com.elgabo45.taikyokushogi"
     compileSdk 35
@@ -10,8 +25,8 @@ android {
         applicationId "com.elgabo45.taikyokushogi.legacy"
         minSdk 19
         targetSdk 35
-        versionCode 1
-        versionName "6.0.5"
+        versionCode appVersionCode.toInteger()
+        versionName appVersion
     }
 
     flavorDimensions "androidTarget"
@@ -67,6 +82,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+
     // Piece labels are Japanese kanji embedded as UTF-8 source; never let
     // javac fall back to the host locale.
     tasks.withType(JavaCompile) {
@@ -75,4 +94,6 @@ android {
 }
 
 dependencies {
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.14.1"
 }

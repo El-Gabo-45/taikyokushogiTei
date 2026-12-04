@@ -89,6 +89,23 @@ jobs:
         run: cargo tauri icon src-tauri/icons/app-icon.svg
       - name: Build Android release
         run: cargo tauri android build --apk --split-per-abi --target aarch64 --target armv7
+      - name: Verify Tauri APK upgrade identity and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          application_id="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["identifier"])')"
+          IFS=. read -r major minor patch <<< "$version"
+          expected_code=$((major * 1000000 + minor * 1000 + patch))
+          aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
+          mapfile -t apks < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | sort)
+          test "${#apks[@]}" -ge 2
+          for apk in "${apks[@]}"; do
+            metadata="$("$aapt" dump badging "$apk" | head -1)"
+            [[ "$metadata" == *"name='$application_id'"* ]]
+            [[ "$metadata" == *"versionCode='$expected_code'"* ]]
+            [[ "$metadata" == *"versionName='$version'"* ]]
+          done
       - name: Verify both Android ABIs were produced
         run: |
           test "$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | wc -l)" -ge 2
@@ -242,6 +259,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          IFS=. read -r major minor patch <<< "$version"
+          expected_code=$((major * 1000000 + minor * 1000 + patch))
+          aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
+          for apk in android-legacy/app/build/outputs/apk/*/release/*.apk; do
+            metadata="$("$aapt" dump badging "$apk" | head -1)"
+            [[ "$metadata" == *"name='com.elgabo45.taikyokushogi.legacy'"* ]]
+            [[ "$metadata" == *"versionCode='$expected_code'"* ]]
+            [[ "$metadata" == *"versionName='$version'"* ]]
+          done
           for apk in android-legacy/signed-apks/*-arm32.apk; do
             unzip -l "$apk" | grep -q 'lib/armeabi-v7a/libtaikyokushogi.so'
             ! unzip -l "$apk" | grep -q 'lib/arm64-v8a/'

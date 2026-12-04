@@ -2,4 +2,7 @@
 <resources>
     <!-- Keyed tag used by UiTheme to remember each view's palette role. -->
     <item name="theme_role" type="id" />
+    <item name="update_notice_message" type="id" />
+    <item name="update_notice_download" type="id" />
+    <item name="update_notice_dismiss" type="id" />
 </resources>

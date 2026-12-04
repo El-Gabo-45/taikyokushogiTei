@@ -66,4 +66,11 @@
             android:textColor="@color/muted"
             android:textSize="11sp" />
     </LinearLayout>
+
+    <com.elgabo45.taikyokushogi.UpdateNoticeView
+        android:id="@+id/update_notice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:visibility="gone" />
 </LinearLayout>

@@ -470,6 +470,53 @@ aside.sidebar {
 
 /* Components — Taikyoku Shogi Web GUI */
 
+/* Update availability stays visible until dismissed and does not cover game controls. */
+.update-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.update-notice[hidden] {
+  display: none;
+}
+
+.update-notice p {
+  flex: 1 1 180px;
+  margin: 0;
+}
+
+.update-notice a,
+.update-notice button {
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--button-bg);
+  color: var(--button-fg);
+  font: inherit;
+}
+
+.update-notice a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.update-notice a:hover,
+.update-notice a:focus-visible,
+.update-notice button:hover,
+.update-notice button:focus-visible {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+
 /* Panels */
 .panel {
   background: var(--bg-panel);

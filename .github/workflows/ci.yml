@@ -273,6 +273,10 @@ jobs:
         run: ./gradlew assembleDebug
         working-directory: android-legacy
 
+      - name: Test legacy update notice UI
+        run: ./gradlew testAndroid50Arm64DebugUnitTest
+        working-directory: android-legacy
+
       - name: Verify Java APK variant ABIs
         shell: bash
         run: |
@@ -295,6 +299,21 @@ jobs:
               unzip -l "$apk" | grep -q 'lib/arm64-v8a/libtaikyokushogi.so'
               ! unzip -l "$apk" | grep -q 'lib/armeabi-v7a/'
             fi
+          done
+
+      - name: Verify legacy APK upgrade identity and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          IFS=. read -r major minor patch <<< "$version"
+          expected_code=$((major * 1000000 + minor * 1000 + patch))
+          aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
+          for apk in android-legacy/app/build/outputs/apk/*/debug/*.apk; do
+            metadata="$("$aapt" dump badging "$apk" | head -1)"
+            [[ "$metadata" == *"name='com.elgabo45.taikyokushogi.legacy'"* ]]
+            [[ "$metadata" == *"versionCode='$expected_code'"* ]]
+            [[ "$metadata" == *"versionName='$version'"* ]]
           done
 
   desktop-32:
