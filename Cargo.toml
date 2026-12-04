@@ -1,6 +1,6 @@
 [package]
 name = "taikyokushogi-tei"
-version = "6.1.4"
+version = "6.1.5"
 edition = "2024"
 rust-version = "1.89"
 description = "Taikyoku Shogi engine — the largest known shogi variant (36x36 board, 804 pieces, 301 piece types: 209 initial + 92 promoted)"
