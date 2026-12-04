@@ -59,11 +59,11 @@ public final class UpdateNoticeViewTest {
 
     @Test
     public void onlyStrictlyNewerSemanticVersionsTriggerAnUpdate() {
-        assertTrue(UpdateNoticeView.isNewerVersion("6.0.5", "v6.0.6"));
-        assertTrue(UpdateNoticeView.isNewerVersion("6.0.5", "v6.1.0"));
-        assertTrue(UpdateNoticeView.isNewerVersion("6.0.5", "v7.0.0"));
-        assertFalse(UpdateNoticeView.isNewerVersion("6.0.5", "v6.0.5"));
-        assertFalse(UpdateNoticeView.isNewerVersion("6.0.5", "v6.0.4"));
-        assertFalse(UpdateNoticeView.isNewerVersion("6.0.5", "development"));
+        assertTrue(UpdateNoticeView.isNewerVersion("6.1.0", "v6.0.6"));
+        assertTrue(UpdateNoticeView.isNewerVersion("6.1.0", "v6.1.0"));
+        assertTrue(UpdateNoticeView.isNewerVersion("6.1.0", "v7.0.0"));
+        assertFalse(UpdateNoticeView.isNewerVersion("6.1.0", "v6.1.0"));
+        assertFalse(UpdateNoticeView.isNewerVersion("6.1.0", "v6.0.4"));
+        assertFalse(UpdateNoticeView.isNewerVersion("6.1.0", "development"));
     }
 }
