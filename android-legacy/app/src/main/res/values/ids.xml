@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keyed tag used by UiTheme to remember each view's palette role. -->
+    <item name="theme_role" type="id" />
+</resources>

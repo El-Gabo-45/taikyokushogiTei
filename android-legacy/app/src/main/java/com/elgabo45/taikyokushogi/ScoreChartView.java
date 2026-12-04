@@ -21,6 +21,7 @@ public final class ScoreChartView extends View {
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private int[] scores = new int[0];
+    private PageTheme palette;
 
     public ScoreChartView(Context context) {
         super(context);
@@ -61,6 +62,12 @@ public final class ScoreChartView extends View {
         invalidate();
     }
 
+    /** Page palette for the panel background, line and latest-ply dot. */
+    public void setPalette(PageTheme page) {
+        palette = page;
+        invalidate();
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     protected void onDraw(Canvas canvas) {
@@ -69,10 +76,18 @@ public final class ScoreChartView extends View {
         int height = getHeight();
         if (width <= 0 || height <= 0) return;
 
-        int panel = getResources().getColor(R.color.panel_bg);
-        int accent = getResources().getColor(R.color.accent_2);
-        int okColor = getResources().getColor(R.color.ok);
-        int errColor = getResources().getColor(R.color.err);
+        int panel = palette == null
+            ? getResources().getColor(R.color.panel_bg)
+            : palette.panel;
+        int accent = palette == null
+            ? getResources().getColor(R.color.accent_2)
+            : palette.accent2;
+        int okColor = palette == null
+            ? getResources().getColor(R.color.ok)
+            : palette.ok;
+        int errColor = palette == null
+            ? getResources().getColor(R.color.err)
+            : palette.err;
 
         canvas.drawColor(panel);
 
@@ -80,7 +95,9 @@ public final class ScoreChartView extends View {
         float centerY = height / 2f;
 
         // Zero line.
-        paint.setColor(0x33FFFFFF);
+        paint.setColor(
+            palette == null ? 0x33FFFFFF : (palette.light ? 0x22000000 : 0x33FFFFFF)
+        );
         paint.setStrokeWidth(1f);
         canvas.drawLine(pad, centerY, width - pad, centerY, paint);
 

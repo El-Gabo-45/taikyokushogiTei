@@ -14,4 +14,10 @@
     <color name="button_bg">#13294b</color>
     <color name="button_pressed">#1f4b7a</color>
     <color name="button_disabled">#1a2436</color>
+
+    <!-- Base window colours for the light Holo theme; PageTheme repaints the
+         actual surfaces at runtime from the web theme's scheme. -->
+    <color name="light_page_bg">#f4f5f8</color>
+    <color name="light_text">#1b2030</color>
+    <color name="light_muted">#5a6070</color>
 </resources>

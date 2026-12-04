@@ -22,7 +22,8 @@
                 android:id="@+id/mode_select"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:entries="@array/modes" />
+                android:entries="@array/modes"
+                android:saveEnabled="false" />
 
             <TextView
                 android:id="@+id/color_label_view"
@@ -33,7 +34,8 @@
                 android:id="@+id/color_select"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:entries="@array/colors" />
+                android:entries="@array/colors"
+                android:saveEnabled="false" />
 
             <TextView
                 android:id="@+id/depth_label_view"
@@ -44,7 +46,8 @@
                 android:id="@+id/ai_depth"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:entries="@array/depths" />
+                android:entries="@array/depths"
+                android:saveEnabled="false" />
 
             <Button
                 android:id="@+id/new_game"
@@ -151,7 +154,8 @@
             <Spinner
                 android:id="@+id/theme_select"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp" />
+                android:layout_height="36dp"
+                android:saveEnabled="false" />
 
             <Button
                 android:id="@+id/load_theme"

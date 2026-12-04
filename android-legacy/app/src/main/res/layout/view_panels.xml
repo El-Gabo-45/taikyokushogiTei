@@ -77,14 +77,16 @@
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:entries="@array/board_styles" />
+                android:entries="@array/board_styles"
+                android:saveEnabled="false" />
             <TextView style="@style/FieldLabel" android:text="@string/piece_style" />
             <Spinner
                 android:id="@+id/piece_style_select"
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:entries="@array/piece_styles" />
+                android:entries="@array/piece_styles"
+                android:saveEnabled="false" />
         </LinearLayout>
 
         <HorizontalScrollView
@@ -664,7 +666,8 @@
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:entries="@array/controllers" />
+                android:entries="@array/controllers"
+                android:saveEnabled="false" />
             <TextView style="@style/FieldLabel" android:text="@string/depth" />
             <EditText
                 android:id="@+id/black_depth"
@@ -690,7 +693,8 @@
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:entries="@array/controllers" />
+                android:entries="@array/controllers"
+                android:saveEnabled="false" />
             <TextView style="@style/FieldLabel" android:text="@string/depth" />
             <EditText
                 android:id="@+id/white_depth"

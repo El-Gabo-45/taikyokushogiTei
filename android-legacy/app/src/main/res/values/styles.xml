@@ -9,6 +9,18 @@
         <item name="android:textColorSecondary">@color/muted</item>
     </style>
 
+    <!-- Light base theme for web schemes whose page is light (light,
+         parchment, solar). It makes the platform widgets and dialogs light;
+         PageTheme then repaints the exact palette. -->
+    <style name="AppTheme.Light" parent="@android:style/Theme.Holo.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/light_page_bg</item>
+        <item name="android:colorBackground">@color/light_page_bg</item>
+        <item name="android:textColorPrimary">@color/light_text</item>
+        <item name="android:textColorSecondary">@color/light_muted</item>
+    </style>
+
     <style name="BoardButton">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">40dp</item>

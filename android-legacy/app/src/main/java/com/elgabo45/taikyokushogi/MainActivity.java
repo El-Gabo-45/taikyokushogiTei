@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -220,6 +221,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
     private BoardTheme customTheme;
     private BoardTheme currentTheme;
+    private PageTheme pageTheme;
+    private boolean baseLight;
     private List<String> themeIds = new ArrayList<>();
     private List<BoardTheme> themeList = new ArrayList<>();
 
@@ -242,8 +245,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        applyBaseTheme();
+        setContentView(R.layout.activity_main);
         bindViews();
         loadPrefs();
         currentTheme = resolveTheme(themeId);
@@ -277,6 +281,23 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 initializeEngine();
             }
         });
+    }
+
+    /**
+     * Choose the Holo dark/light base before inflation so platform widgets
+     * (spinners, edit boxes, dialogs) match a web theme's light or dark page.
+     * PageTheme then repaints the exact palette after the views exist.
+     */
+    private void applyBaseTheme() {
+        String savedId = prefs.getString("theme", "auto");
+        String customJson = prefs.getString("custom_theme", null);
+        BoardTheme custom = customJson == null ? null : BoardTheme.fromJson(customJson);
+        BoardTheme saved = "custom".equals(savedId) && custom != null
+            ? custom
+            : BoardTheme.resolve(savedId);
+        pageTheme = PageTheme.resolve(saved.scheme, this);
+        baseLight = pageTheme.light;
+        setTheme(baseLight ? R.style.AppTheme_Light : R.style.AppTheme);
     }
 
     private void bindViews() {
@@ -1640,7 +1661,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         final int depth = Math.max(1, Math.min(12, parseInt(analysisDepth.getText().toString(), 4)));
         int cpu = Math.max(10, Math.min(100, parseInt(analysisCpu.getText().toString(), 100)));
         final int budget = Math.max(200, ANALYSIS_TIME_MS * cpu / 100);
-        analysisStatusView.setTextColor(getResources().getColor(R.color.muted));
+        analysisStatusView.setTextColor(
+            pageTheme == null ? getResources().getColor(R.color.muted) : pageTheme.muted
+        );
         analysisStatusView.setText("Analyzing d" + depth + " · " + budget + " ms");
         JSONObject body = new JSONObject();
         try {
@@ -1656,7 +1679,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             @Override public void done(JSONObject response, String error) {
                 if (!analysisActive || generation != analysisGeneration) return;
                 if (error != null) {
-                    analysisStatusView.setTextColor(getResources().getColor(R.color.err));
+                    analysisStatusView.setTextColor(
+                        pageTheme == null ? getResources().getColor(R.color.err) : pageTheme.err
+                    );
                     analysisStatusView.setText("Analysis failed: " + error);
                     analysisActive = false;
                     updateStateButtons();
@@ -1839,12 +1864,11 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             state.optInt("repetition_count", 0) + " / " +
             state.optInt("repetition_limit", 3)
         );
+        boolean repeated = state.optBoolean("repetition_reached", false);
         infoRepetition.setTextColor(
-            getResources().getColor(
-                state.optBoolean("repetition_reached", false)
-                    ? R.color.err
-                    : R.color.text
-            )
+            pageTheme == null
+                ? getResources().getColor(repeated ? R.color.err : R.color.text)
+                : (repeated ? pageTheme.err : pageTheme.text)
         );
     }
 
@@ -2594,14 +2618,41 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
     private void applyActiveTheme() {
         if (currentTheme == null) currentTheme = BoardTheme.resolve("auto");
+        PageTheme page = PageTheme.resolve(currentTheme.scheme, this);
+        if (page.light != baseLight) {
+            // Holo widgets and dialogs are chosen before inflation, so a
+            // light/dark page switch needs a fresh activity. The engine state
+            // is process-wide, so the game survives the recreation.
+            baseLight = page.light;
+            savePrefs();
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    recreate();
+                }
+            });
+            return;
+        }
+        pageTheme = page;
         boardView.applyTheme(currentTheme);
         syncingStyle = true;
         boardStyleSelect.setSelection(currentTheme.boardStyle);
         pieceStyleSelect.setSelection(currentTheme.pieceStyle);
         syncingStyle = false;
+        applyPageTheme();
         if (themeMessage != null) {
             themeMessage.setText("Theme: " + currentTheme.name);
         }
+    }
+
+    /** Repaint the native chrome with the active web theme's page scheme. */
+    private void applyPageTheme() {
+        if (pageTheme == null) return;
+        getWindow().setBackgroundDrawable(new ColorDrawable(pageTheme.bg));
+        View content = findViewById(android.R.id.content);
+        if (content != null) UiTheme.apply(this, content, pageTheme);
+        if (mainScroll != null) mainScroll.setBackgroundColor(pageTheme.bg);
+        if (evalBarView != null) evalBarView.setPalette(pageTheme);
+        if (scoreChartView != null) scoreChartView.setPalette(pageTheme);
     }
 
     private void makeCustomTheme(BoardTheme base) {
@@ -2623,7 +2674,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private void setThemeMessage(String text, boolean error) {
         if (themeMessage == null) return;
         themeMessage.setTextColor(
-            getResources().getColor(error ? R.color.warn : R.color.ok)
+            pageTheme == null
+                ? getResources().getColor(error ? R.color.warn : R.color.ok)
+                : (error ? pageTheme.warn : pageTheme.ok)
         );
         themeMessage.setText(text);
     }
@@ -2651,8 +2704,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         input.setSingleLine(true);
         input.setText(BoardTheme.hex(currentTheme.color(key)));
         input.setInputType(InputType.TYPE_CLASS_TEXT);
-        input.setTextColor(0xFFE0E0E0);
-        input.setHint("#rrggbb, #rrggbbaa, rgb(), rgba()");
+        input.setTextColor(pageTheme == null ? 0xFFE0E0E0 : pageTheme.text);
+        input.setHintTextColor(pageTheme == null ? 0xFF8A8FA8 : pageTheme.muted);
+        input.setHint("#rrggbb, #rrggbbaa, rgb(), rgba(), colour name");
         int pad = dp(12);
         input.setPadding(pad, pad, pad, pad);
 
@@ -2676,7 +2730,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         input.setMinLines(6);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setText(currentTheme.toJson());
-        input.setTextColor(0xFFE0E0E0);
+        input.setTextColor(pageTheme == null ? 0xFFE0E0E0 : pageTheme.text);
+        input.setHintTextColor(pageTheme == null ? 0xFF8A8FA8 : pageTheme.muted);
         input.setTextSize(11f);
         int pad = dp(12);
         input.setPadding(pad, pad, pad, pad);
@@ -2817,7 +2872,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     @SuppressWarnings("deprecation")
     private void showMessage(String text, boolean error) {
         String value = text == null ? "" : text;
-        int color = getResources().getColor(error ? R.color.err : R.color.muted);
+        int color = pageTheme == null
+            ? getResources().getColor(error ? R.color.err : R.color.muted)
+            : (error ? pageTheme.err : pageTheme.muted);
         messageView.setTextColor(color);
         messageView.setText(value);
         if (statusMsgView != null) {
