@@ -364,32 +364,46 @@ def _passes(dr, dc, mods, color):
     fwd_dr = -1 if color == 0 else 1
     right_dc = 1 if color == 0 else -1
     for m in mods:
-        if m == 'f' and dr == fwd_dr: return True
-        if m == 'b' and dr == -fwd_dr: return True
-        if m == 'r' and dc == right_dc: return True
-        if m == 'l' and dc == -right_dc: return True
-        if m == 'v' and dc == 0: return True
-        if m == 's' and dr == 0: return True
+        if m == 'f' and dr == fwd_dr:
+            return True
+        if m == 'b' and dr == -fwd_dr:
+            return True
+        if m == 'r' and dc == right_dc:
+            return True
+        if m == 'l' and dc == -right_dc:
+            return True
+        if m == 'v' and dc == 0:
+            return True
+        if m == 's' and dr == 0:
+            return True
     return False
 
 def betza_moves(betza, color):
     if not betza:
         return []
     out = []
-    i = 0; n = len(betza)
+    i = 0
+    n = len(betza)
     while i < n:
-        ch = betza[i]; i += 1
+        ch = betza[i]
+        i += 1
         mods = []
         while i < n and betza[i] in 'fblrvsn':
-            mods.append(betza[i]); i += 1
+            mods.append(betza[i])
+            i += 1
         rng = 0
         while i < n and betza[i].isdigit():
-            rng = rng*10 + int(betza[i]); i += 1
+            rng = rng*10 + int(betza[i])
+            i += 1
         base = None
-        if ch in _STEP: base = ('step', _STEP[ch], 1)
-        elif ch in _SLIDE: base = ('slide', _SLIDE[ch], rng or 0)
-        elif ch == '=': continue
-        else: continue
+        if ch in _STEP:
+            base = ('step', _STEP[ch], 1)
+        elif ch in _SLIDE:
+            base = ('slide', _SLIDE[ch], rng or 0)
+        elif ch == '=':
+            continue
+        else:
+            continue
         kind, drcs, maxrng = base
         for (dr, dc) in drcs:
             if _passes(dr, dc, mods, color):
@@ -427,13 +441,17 @@ def parse_usimove(text, color):
     if len(text) < 4:
         return None
     def fc(ch):
-        if 'a' <= ch <= 'z': return ord(ch) - ord('a')
-        if 'A' <= ch <= 'J': return 26 + ord(ch) - ord('A')
+        if 'a' <= ch <= 'z':
+            return ord(ch) - ord('a')
+        if 'A' <= ch <= 'J':
+            return 26 + ord(ch) - ord('A')
         return None
     f1, r1, f2, r2 = text[0], text[1], text[2], text[3]
-    c1 = fc(f1); c2 = fc(f2)
+    c1 = fc(f1)
+    c2 = fc(f2)
     try:
-        r1v = int(r1); r2v = int(r2)
+        r1v = int(r1)
+        r2v = int(r2)
     except ValueError:
         return None
     if c1 is None or c2 is None:
@@ -551,7 +569,8 @@ class Board:
         }
 
     def apply(self, mv):
-        fr, fc = mv['from']; tr, tc = mv['to']
+        fr, fc = mv['from']
+        tr, tc = mv['to']
         cap_cell = self.cells[tr][tc]
         is_cap = cap_cell is not None or mv['promote']
         self.no_progress = 0 if (is_cap or mv['promote']) else self.no_progress + 1
@@ -602,7 +621,7 @@ class UsiEngine:
         self.path = str(path)
         self.net_path = str(Path(net_path).resolve()) if net_path else None
         self.proc: subprocess.Popen[str] | None = None
-        self.queue: queue.Queue[str] | None = None
+        self.queue: queue.Queue[str | None] | None = None
         self.thread: threading.Thread | None = None
 
     def start(self):
@@ -618,26 +637,35 @@ class UsiEngine:
         self.thread.start()
 
     def _reader(self):
-        if self.proc is None or self.queue is None:
+        proc = self.proc
+        q = self.queue
+        if proc is None or q is None:
+            return
+        stdout = proc.stdout
+        if stdout is None:
             return
         try:
-            for line in self.proc.stdout:
-                self.queue.put(line.rstrip("\n"))
+            for line in stdout:
+                q.put(line.rstrip("\n"))
         except Exception:
             pass
-        self.queue.put(None)
+        q.put(None)
 
     def _readline(self, timeout):
+        q = self.queue
+        if q is None:
+            return None
         try:
-            return self.queue.get(timeout=timeout)
+            return q.get(timeout=timeout)
         except queue.Empty:
             return None
 
     def _send(self, s):
-        if self.proc is None:
+        proc = self.proc
+        if proc is None or proc.stdin is None:
             return
-        self.proc.stdin.write(s + "\n")
-        self.proc.stdin.flush()
+        proc.stdin.write(s + "\n")
+        proc.stdin.flush()
 
     def _expect(self, token, timeout=10.0):
         deadline = time.monotonic() + timeout
@@ -659,7 +687,7 @@ class UsiEngine:
 
     def go(self, depth, timeout=60.0):
         self._send("position startpos")
-        self._send("go depth %d" % depth)
+        self._send(f"go depth {depth}")
         best = None
         deadline = time.monotonic() + timeout
         while True:
