@@ -93,15 +93,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          set -x
           version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
           application_id="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["identifier"])')"
+          echo "Version from tauri.conf.json: $version"
+          echo "Application ID from tauri.conf.json: $application_id"
+          echo "ANDROID_HOME: ${ANDROID_HOME:-<unset>}"
           IFS=. read -r major minor patch <<< "$version"
           expected_code=$((major * 1000000 + minor * 1000 + patch))
+          echo "Expected version code: $expected_code"
+          echo "Expected version name: $version"
           aapt="$ANDROID_HOME/build-tools/35.0.1/aapt"
+          if [ ! -x "$aapt" ]; then
+            echo "ERROR: aapt not found or not executable at $aapt" >&2
+            echo "ANDROID_HOME contents:" >&2
+            ls -la "$ANDROID_HOME/build-tools/" 2>/dev/null || true >&2
+            exit 1
+          fi
           mapfile -t apks < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | sort)
+          echo "Found ${#apks[@]} APK(s)"
           test "${#apks[@]}" -ge 2
           for apk in "${apks[@]}"; do
+            echo "Checking APK: $apk"
             metadata="$("$aapt" dump badging "$apk" | head -1)"
+            echo "APK metadata: $metadata"
             [[ "$metadata" == *"name='$application_id'"* ]]
             [[ "$metadata" == *"versionCode='$expected_code'"* ]]
             [[ "$metadata" == *"versionName='$version'"* ]]
