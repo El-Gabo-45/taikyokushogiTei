@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-	findAvailableUpdate,
-	isNewerVersion,
-} from "../src/ui/updateNotice";
+import { findAvailableUpdate, isNewerVersion } from "../src/ui/updateNotice";
 
 describe("update availability", () => {
 	it("compares semantic versions including a v-prefixed release tag", () => {

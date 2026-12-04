@@ -78,7 +78,9 @@ export async function initializeUpdateNotice(
 ): Promise<void> {
 	const notice = doc.getElementById("update-notice");
 	const message = doc.getElementById("update-notice-message");
-	const link = doc.getElementById("update-notice-link") as HTMLAnchorElement | null;
+	const link = doc.getElementById(
+		"update-notice-link",
+	) as HTMLAnchorElement | null;
 	const dismiss = doc.getElementById(
 		"update-notice-dismiss",
 	) as HTMLButtonElement | null;
