@@ -735,9 +735,13 @@ mod tests {
         let o = play_game(&a, &b, 6); // ply-capped at 6 → draw
         assert_eq!(o.result, GameResult::Draw);
         assert_eq!(o.plies, 6);
-        // unlimited cap must terminate on its own (same deterministic game)
-        let o2 = play_game(&a, &b, 0);
-        assert!(o2.plies > 6, "uncapped game should play past the cap");
+        // Keep the longer game bounded: this engine does not adjudicate
+        // repetition, so an uncapped self-play game may never terminate.
+        let o2 = play_game(&a, &b, 8);
+        assert!(
+            o2.plies > 6 && o2.plies <= 8,
+            "bounded game should play past the first cap"
+        );
     }
 
     #[test]
@@ -910,12 +914,12 @@ mod tests {
             games: 8,
             a: EngineConfig {
                 depth: 2,
-                time_ms: 100,
+                time_ms: 10,
                 ..EngineConfig::default()
             },
             b: EngineConfig {
                 depth: 1,
-                time_ms: 100,
+                time_ms: 10,
                 ..EngineConfig::default()
             },
             max_plies: 250,
