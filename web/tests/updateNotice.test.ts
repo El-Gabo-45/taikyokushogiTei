@@ -4,11 +4,11 @@ import { findAvailableUpdate, isNewerVersion } from "../src/ui/updateNotice";
 
 describe("update availability", () => {
 	it("compares semantic versions including a v-prefixed release tag", () => {
-		expect(isNewerVersion("6.1.3", "v6.2.0")).toBe(true);
-		expect(isNewerVersion("6.1.3", "v6.1.3")).toBe(false);
-		expect(isNewerVersion("6.1.3", "v7.0.0")).toBe(true);
-		expect(isNewerVersion("6.1.3", "v6.0.4")).toBe(false);
-		expect(isNewerVersion("6.1.3", "latest")).toBe(false);
+		expect(isNewerVersion("6.1.4", "v6.2.0")).toBe(true);
+		expect(isNewerVersion("6.1.4", "v6.1.4")).toBe(false);
+		expect(isNewerVersion("6.1.4", "v7.0.0")).toBe(true);
+		expect(isNewerVersion("6.1.4", "v6.0.4")).toBe(false);
+		expect(isNewerVersion("6.1.4", "latest")).toBe(false);
 	});
 
 	it("returns the newer tag from the releases API", async () => {
