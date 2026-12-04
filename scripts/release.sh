@@ -33,6 +33,16 @@ step()  { printf '\n==> %s\n' "$1"; }
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
 cd "$REPO"
 
+verify_legacy_version_wiring() {
+    local gradle_file="android-legacy/app/build.gradle"
+    local activity_file="android-legacy/app/src/main/java/com/elgabo45/taikyokushogi/MainActivity.java"
+    grep -Fq 'rootProject.file("../Cargo.toml")' "$gradle_file" \
+        && grep -Fq 'versionName appVersion' "$gradle_file" \
+        || die "legacy APK versionName must be derived from Cargo.toml"
+    grep -Fq 'engineVersion.setText(BuildConfig.VERSION_NAME)' "$activity_file" \
+        || die "legacy interface version must display the APK VERSION_NAME"
+}
+
 # ── arguments ──────────────────────────────────────────────────────────────
 VERSION="${1:-}"; [ -n "$VERSION" ] || usage; shift
 MSG=""; DRY_RUN=0; NO_PUSH=0; NO_WAIT_CI=0; TAG_ON_REMOTE=0
@@ -123,6 +133,7 @@ if git remote get-url origin >/dev/null 2>&1; then
     fi
 fi
 echo "    $CUR -> $VERSION on $BRANCH, tree clean, tag $TAG free"
+verify_legacy_version_wiring
 
 # Find every tracked text reference to the current engine version. The package
 # manifests are updated through their native tooling and lockfiles are excluded.
@@ -142,6 +153,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
      web/package.json:      version forced to $VERSION from Cargo.toml
      web/package-lock.json: version forced to $VERSION from Cargo.toml
      src-tauri:             Cargo.toml, tauri.conf.json, and Cargo.lock synchronized to $VERSION
+     android-legacy:        APK and interface versionName derived from Cargo.toml ($VERSION)
       tracked text references: every exact $CUR mention -> $VERSION
   3. git add Cargo.toml Cargo.lock web/package.json web/package-lock.json + references above
      git commit -m "$MSG"
@@ -196,6 +208,7 @@ grep -q "\"version\": \"$VERSION\"" src-tauri/tauri.conf.json \
 cargo update --manifest-path src-tauri/Cargo.toml --workspace --quiet \
     || die "failed to refresh src-tauri/Cargo.lock"
 echo "    Tauri manifest + config synchronized to $VERSION"
+echo "    Android legacy APK + interface versionName will be $VERSION ✓"
 
 # web/ version is forced from Cargo.toml (source of truth), not the other way
 # around. npm version rewrites both package.json and package-lock.json.

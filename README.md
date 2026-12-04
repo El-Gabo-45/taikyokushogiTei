@@ -119,7 +119,9 @@ the next valid version. The guarded flow checks the
 version and working tree, runs local CI, updates version files, commits and
 tags, pushes the branch, then publishes the tag after remote CI passes (when
 `gh` is available). Avoid pushing a tag manually when you want those release
-checks. The workflow builds packages for Linux x86_64 (glibc, a fully static
+checks. Android legacy derives the APK version and the version shown in its
+interface from the bumped root `Cargo.toml`, keeping all five APK variants in
+sync. The workflow builds packages for Linux x86_64 (glibc, a fully static
 musl build, and two glibc builds tuned for newer CPUs), Windows x86_64
 (`.zip`) and macOS (Apple Silicon + Intel).
 Release asset filenames start with the operating system (`linux-`, `windows-`,

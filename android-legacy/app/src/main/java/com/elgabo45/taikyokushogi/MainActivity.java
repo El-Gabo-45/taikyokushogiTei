@@ -420,6 +420,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         infoRepetition = (TextView) findViewById(R.id.info_repetition);
 
         engineVersion = (TextView) findViewById(R.id.engine_version);
+        engineVersion.setText(BuildConfig.VERSION_NAME);
         engineBackend = (TextView) findViewById(R.id.engine_backend);
         engineHash = (TextView) findViewById(R.id.engine_hash);
         enginePieces = (TextView) findViewById(R.id.engine_pieces);
@@ -2043,7 +2044,6 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
     private void updateEnginePanel() {
         if (engineInfo != null) {
-            engineVersion.setText(engineInfo.optString("version", "—"));
             engineBackend.setText(engineInfo.optString("eval_backend", "—"));
             engineHash.setText(engineInfo.optInt("hash_mb", 0) + " MB");
             enginePieces.setText(engineInfo.optInt("piece_types", 0) + " types");
