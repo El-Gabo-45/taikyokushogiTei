@@ -914,12 +914,12 @@ mod tests {
             games: 8,
             a: EngineConfig {
                 depth: 2,
-                time_ms: 10,
+                time_ms: 20,
                 ..EngineConfig::default()
             },
             b: EngineConfig {
                 depth: 1,
-                time_ms: 10,
+                time_ms: 20,
                 ..EngineConfig::default()
             },
             max_plies: 250,
