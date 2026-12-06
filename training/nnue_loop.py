@@ -83,10 +83,16 @@ def save_state(path, state):
 
 
 def selfplay_command(args, gen, data_dir, net=None):
+    # A node budget is reproducible across machines; a wall-clock budget is
+    # not. When `--nodes` is set it is the only limit (the positional time is
+    # forced to 0 so the clock cannot cut a different iteration on a slower
+    # host).
+    nodes = getattr(args, "nodes", 0)
+    time_ms = 0 if nodes else args.time_ms
     cmd = [
         args.cargo, "run", "--release", "--bin", "selfplay", "--",
         str(args.games), str(args.depth), str(args.max_moves),
-        str(args.workers), str(args.time_ms),
+        str(args.workers), str(time_ms),
         "--out", str(data_dir),
         "--opening-plies", str(args.opening_plies),
         "--seed", str(args.seed + gen),
@@ -95,14 +101,50 @@ def selfplay_command(args, gen, data_dir, net=None):
         "--top-k", str(args.top_k),
         "--temperature", str(args.temperature),
     ]
+    if nodes:
+        cmd += ["--nodes", str(nodes)]
     if net is not None:
         cmd += ["--net", str(net)]
     return cmd
 
 
-def train_command(args, gen, data_dir, challenger, state_path, incumbent):
+def generation_number(path):
+    match = GEN_RE.match(path.name)
+    return int(match.group(1)) if match else -1
+
+
+def training_data_dirs(work, current, window):
+    """Data directories for the newest `window` generations (0 = all kept)."""
+    generations = set(generation_dirs(work))
+    generations.add(Path(current))
+    ordered = sorted(generations, key=generation_number)
+    if window > 0:
+        ordered = ordered[-window:]
+    # Newest first: dataset.load keeps the first duplicate position, so this
+    # makes a fresh label win over the older copy of the same position.
+    return [p / "data" for p in reversed(ordered)]
+
+
+def validate_baseline(path):
+    """Refuse a baseline that is missing or not a raw TKN1 network."""
+    path = Path(path)
+    if not path.exists():
+        raise SystemExit(f"baseline network not found: {path}")
+    with path.open("rb") as f:
+        magic = f.read(4)
+    if magic != b"TKN1":
+        raise SystemExit(
+            f"baseline is not a raw TKN1 network: {path} "
+            "(a .tkn.zst must be decompressed for train.py --init)"
+        )
+
+
+def train_command(args, gen, data_dirs, challenger, state_path, incumbent):
+    if isinstance(data_dirs, (str, Path)):
+        data_dirs = [data_dirs]
     cmd = [
-        args.python, str(ROOT / "training" / "train.py"), str(data_dir),
+        args.python, str(ROOT / "training" / "train.py"),
+        *[str(d) for d in data_dirs],
         "--out", str(challenger),
         "--epochs", str(args.epochs),
         "--device", args.device,
@@ -111,6 +153,11 @@ def train_command(args, gen, data_dir, challenger, state_path, incumbent):
     ]
     if incumbent is not None:
         cmd += ["--init", str(incumbent)]
+        # A warm start must not overwrite the incumbent with a fresh full-size
+        # step; use the smaller warm-start rate for every later generation.
+        warm_lr = getattr(args, "warm_lr", 0.0)
+        if warm_lr and warm_lr > 0:
+            cmd += ["--lr", str(warm_lr)]
     if args.bucket_balance:
         cmd += ["--bucket-balance"]
     return cmd
@@ -153,16 +200,26 @@ def main():
     sp.add_argument("--depth", type=int, default=3)
     sp.add_argument("--max-moves", type=int, default=500)
     sp.add_argument("--workers", type=int, default=4)
-    sp.add_argument("--time-ms", type=int, default=500)
+    sp.add_argument("--time-ms", type=int, default=500,
+                    help="wall-clock limit per move when --nodes is 0; "
+                         "also used by the SPRT gate")
+    sp.add_argument("--nodes", type=int, default=100_000,
+                    help="node budget per move; 0 = use --time-ms instead. "
+                         "Node-limited self-play is reproducible across machines")
     sp.add_argument("--opening-plies", type=int, default=8)
     sp.add_argument("--diversity-plies", type=int, default=16)
     sp.add_argument("--top-k", type=int, default=3)
-    sp.add_argument("--temperature", type=float, default=25.0)
+    sp.add_argument("--temperature", type=float, default=150.0,
+                    help="softmax temperature in engine units (pawn = 500)")
     sp.add_argument("--seed", type=int, default=1)
 
     tr = ap.add_argument_group("training")
     tr.add_argument("--epochs", type=int, default=10)
     tr.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
+    tr.add_argument("--train-window", type=int, default=3,
+                    help="train on the newest N generation directories (0 = all kept)")
+    tr.add_argument("--warm-lr", type=float, default=5e-4,
+                    help="learning rate when warm-starting from an incumbent (0 = train.py default)")
     tr.add_argument("--bucket-balance", action="store_true",
                     help="pass --bucket-balance to train.py in every generation")
 
@@ -186,6 +243,12 @@ def main():
     elif best is None and Path(args.out_net).exists():
         best = args.out_net
     best = str(best) if best else None
+    if best is not None:
+        validate_baseline(best)
+    else:
+        print("warning: no incumbent network; generation 0 trains from scratch "
+              "and is promoted without a SPRT gate. Pass --baseline to start "
+              "from a verified network.")
 
     if not args.no_bucket_lock:
         bucket_lock.check(Arch())
@@ -203,9 +266,11 @@ def main():
         if run(selfplay_command(args, gen, data_dir, best), args.dry_run) != 0:
             raise SystemExit(f"self-play failed in generation {gen}")
 
+        train_dirs = training_data_dirs(work, gdir, args.train_window)
         print(f"=== generation {gen}: train -> {challenger}"
-              + (f" (warm start {best})" if best else " (from scratch)"))
-        if run(train_command(args, gen, data_dir, challenger, checkpoint, best), args.dry_run) != 0:
+              + (f" (warm start {best})" if best else " (from scratch)")
+              + f" on {len(train_dirs)} generation dir(s)")
+        if run(train_command(args, gen, train_dirs, challenger, checkpoint, best), args.dry_run) != 0:
             raise SystemExit(f"training failed in generation {gen}")
 
         if best is None:

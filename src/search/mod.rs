@@ -147,6 +147,15 @@ fn budget_exhausted(stop: &AtomicBool, deadline: Option<Instant>) -> bool {
     stop.load(Ordering::Relaxed) || deadline.is_some_and(|dl| Instant::now() >= dl)
 }
 
+/// Whether the node budget is exhausted (`0` = unlimited).
+///
+/// The node budget is exact, unlike the clock: a search that reaches it always
+/// stops part-way through an iteration. Callers must treat such a result as
+/// partial, exactly like a time-limited one.
+fn node_budget_exhausted(node_limit: u64, nodes: u64) -> bool {
+    node_limit != 0 && nodes >= node_limit
+}
+
 /// Report a completed iteration to the protocol callback and SMP master.
 fn report_iteration(
     state: &SearchState,
@@ -452,7 +461,7 @@ impl Searcher {
             // A cooperative stop, an expired deadline or an exhausted node
             // budget ends the deepening.
             if budget_exhausted(stop, deadline)
-                || (self.cfg.node_limit != 0 && state.nodes >= self.cfg.node_limit)
+                || node_budget_exhausted(self.cfg.node_limit, state.nodes)
             {
                 break;
             }
@@ -490,9 +499,14 @@ impl Searcher {
                 search_with_aspiration(&mut ctx, current_depth)
             };
 
-            // A time limit or cooperative stop can cut an iteration short; its
-            // partial result is kept only when no earlier iteration completed.
-            if budget_exhausted(stop, deadline) {
+            // A time limit, a cooperative stop or an exhausted node budget can
+            // cut an iteration short. A node limit *always* ends mid-iteration,
+            // so its partial score is a bound (not a real evaluation) and must
+            // be discarded exactly like a time-limited one. Keep it only when
+            // no earlier iteration completed.
+            if budget_exhausted(stop, deadline)
+                || node_budget_exhausted(self.cfg.node_limit, state.nodes)
+            {
                 if state.best.best_move.is_none() && result.best_move.is_some() {
                     state.best = result;
                 }
@@ -726,6 +740,32 @@ mod tests {
         // Clearing the budget restores unlimited searching for the next call.
         searcher.set_node_limit(0);
         assert_eq!(searcher.node_limit(), 0);
+    }
+
+    #[test]
+    fn node_limit_discards_the_aborted_iteration() {
+        // A node budget always stops in the middle of an iteration, and the
+        // partial PVS score is only a bound. The reported result must come
+        // from the last *completed* iteration, not from the aborted one.
+        let mut board = crate::board::Board::new();
+        board.setup_initial();
+        let mut plain = Searcher::new();
+        let depth1 = plain.search(&mut board, 1, 0);
+        assert!(depth1.best_move.is_some(), "depth 1 must find a move");
+        assert!(depth1.nodes > 0);
+
+        let mut limited = Searcher::new();
+        // Enough for depth 1 to finish, then depth 2 exhausts immediately.
+        limited.set_node_limit(depth1.nodes + 1);
+        let cut = limited.search(&mut board, 6, 0);
+        assert_eq!(
+            cut.best_move, depth1.best_move,
+            "an aborted depth 2 must not replace the completed depth-1 move"
+        );
+        assert_eq!(
+            cut.score, depth1.score,
+            "an aborted depth 2 must not replace the completed depth-1 score"
+        );
     }
 
     #[test]

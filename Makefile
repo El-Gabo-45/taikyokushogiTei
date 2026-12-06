@@ -29,7 +29,7 @@ DEVICE ?= auto
 GPU_INDEX ?= https://download.pytorch.org/whl/cu124
 
 NNUE_ENGINE ?= target/release/taikyokushogi-usi
-NNUE_BASELINE ?= models/teacher.tkn
+NNUE_BASELINE ?= nets/experimental-v1.tkn
 NNUE_VAL_GAMES ?= 10
 NNUE_MAX_PLIES ?= 500
 NNUE_MIN_ELO ?= 0

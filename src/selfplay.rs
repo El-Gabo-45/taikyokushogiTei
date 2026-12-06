@@ -442,8 +442,11 @@ impl SelfPlayWorker {
             }
             let scores: Vec<i32> = candidates.iter().map(|(_, s)| *s).collect();
             let idx = sample_softmax(&scores, config.temperature, rng);
-            let (mv, score) = candidates[idx];
-            Some((mv, score, r.nodes, r.time_ms))
+            let (mv, _) = candidates[idx];
+            // The label belongs to the *position*, so it is the score of the
+            // fully searched root move (`r.score`). A non-best candidate's
+            // score is only a fail-low bound and would poison the dataset.
+            Some((mv, r.score, r.nodes, r.time_ms))
         }
     }
 
@@ -1039,6 +1042,55 @@ mod tests {
         assert_eq!(cfg.max_moves, 500);
         assert!(cfg.depth >= 2);
         assert!(cfg.time_limit_ms > 0);
+    }
+
+    #[test]
+    fn diversity_keeps_the_position_search_score_as_the_label() {
+        // When diversity sampling picks a non-best root move, that move's
+        // score is a fail-low bound, not the position's value. The stored
+        // label must stay the fully searched root score.
+        let mut board = Board::new();
+        board.setup_initial();
+        let cfg = SelfPlayConfig {
+            depth: 2,
+            time_limit_ms: 0,
+            node_limit: 2_000,
+            opening_plies: 0,
+            top_k: 3,
+            diversity_plies: 8,
+            temperature: 1e9, // flat: sample a candidate almost uniformly
+            ..SelfPlayConfig::default()
+        };
+
+        let mut found_non_best = false;
+        for seed in 1..=64u64 {
+            crate::search::clear_default_searcher();
+            crate::search::set_node_limit(cfg.node_limit);
+            let mut rng = SplitMix(seed);
+            let (played, label, _, _) =
+                SelfPlayWorker::pick_move(&mut board, &cfg, &mut rng, 0).expect("legal position");
+            crate::search::set_node_limit(0);
+
+            // Repeat the identical search from a clean state: `label` must be
+            // that root score, not the sampled candidate's bound.
+            crate::search::clear_default_searcher();
+            crate::search::set_node_limit(cfg.node_limit);
+            let searched = crate::search::search(&mut board, cfg.depth, cfg.time_limit_ms);
+            crate::search::set_node_limit(0);
+
+            assert_eq!(
+                label, searched.score,
+                "a sampled move must not change the position label"
+            );
+            if Some(played) != searched.best_move {
+                found_non_best = true;
+                break;
+            }
+        }
+        assert!(
+            found_non_best,
+            "flat softmax over three candidates should sample a non-best move"
+        );
     }
 
     #[test]

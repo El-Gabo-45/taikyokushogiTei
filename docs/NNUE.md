@@ -258,13 +258,16 @@ make nnue-smoke     # full pipeline on 20 tiny games: data -> gate -> GPU train 
 promotion in a loop, keeping the newest `--keep` generation directories:
 
 ```bash
-make nnue-loop LOOP_GENS=5 LOOP_GAMES=200 LOOP_KEEP=3
+python3 training/nnue_loop.py --generations 5 --games 200 --depth 3 --keep 3
 python3 training/nnue_loop.py --generations 1 --dry-run   # print commands
 ```
 
-Self-play uses the current best network (diversity/adjudication enabled),
-training starts from its weights, and the challenger replaces `--out-net`
-only when `match_race` accepts H1 (exit 0). Promotions are registered in
+Self-play uses the current best network (diversity/adjudication enabled) and a
+reproducible per-move node budget (`--nodes`, default 100000) rather than a
+wall-clock limit. Training reads the newest `--train-window` generation
+directories (default 3) and warm-starts from the incumbent with a smaller
+`--warm-lr` (default 5e-4). The challenger replaces `--out-net` only when
+`match_race` accepts H1 (exit 0). Promotions are registered in
 `models/manifest.json`; `gens/loop_state.json` makes the loop resumable.
 Exit codes are `0` accepted, `1` rejected and `3` inconclusive (kept).
 
@@ -337,8 +340,10 @@ production path for large runs.
    The engine is deterministic, so without `--opening-plies` every game is
    identical; the first plies are random legal moves and are not recorded.
    `--diversity-plies N --top-k K --temperature T` samples among the best
-   `K` root moves for the first `N` searched plies, and `--adjudicate*` ends
-   clearly decided games early instead of playing to the move cap. Describe
+   `K` root moves for the first `N` searched plies (the stored label remains
+   the root search score, not a sampled candidate's fail-low bound), and
+   `--adjudicate*` ends clearly decided games early instead of playing to the
+   move cap. Describe
    the data: files are `TKD1` **v2** (see `training/dataset.py`): per position the
    side to move, result, search score, hand-crafted eval, ply, game id, the
    searched best move, a Zobrist hash and the piece list. v1 files remain

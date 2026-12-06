@@ -154,7 +154,10 @@ selfplay <games> <depth> <max_moves> <workers> <time_limit_ms>
   the same. The opening plies are random legal moves and are not recorded.
 - `--diversity-plies N` samples among the top `--top-k` root moves with a
   softmax temperature for the first `N` searched plies. This produces more
-  varied games than pure greedy play; the move is still searched.
+  varied games than pure greedy play; the move is still searched, and the
+  stored label is always the position's root search score (a non-best
+  candidate's score is only a fail-low bound). Temperature is in engine units
+  (pawn = 500), so values around 100–250 are a fraction of a pawn.
 - `--adjudicate*` ends clearly decided games early (score margin sustained for
   a number of plies) instead of playing to the move cap.
 - `--net` makes self-play use a network; omit it to generate data from the
@@ -305,7 +308,7 @@ gate, and only then store/register/promote an admitted candidate:
 
 ```bash
 make nnue-release NET=nets/candidate.tkn \
-  NNUE_BASELINE=models/teacher.tkn NNUE_VAL_GAMES=20 NNUE_RUN=run-001
+  NNUE_BASELINE=nets/experimental-v1.tkn NNUE_VAL_GAMES=20 NNUE_RUN=run-001
 ```
 
 `nnue-release` is intentionally explicit and can take a long time. For a
@@ -318,8 +321,8 @@ to 500 plies per game; override with `NNUE_MAX_PLIES` if needed.
 
 ```text
 for each generation:
-  selfplay (current best network, diversity + adjudication)
-  train.py --init <current best>  -> gen_NNNN/challenger.tkn
+  selfplay (current best network, node budget, diversity + adjudication)
+  train.py --init <current best> --lr <warm rate>  <- newest --train-window dirs
   match_race <challenger> vs <current best>  (SPRT)
   promote only if SPRT accepts H1
   prune generation directories older than --keep
@@ -328,9 +331,16 @@ for each generation:
 ```bash
 python3 training/nnue_loop.py --generations 5 --games 200 --depth 3 \
     --out-net nets/tk.tkn --keep 3 --bucket-balance
-make nnue-loop LOOP_GENS=5 LOOP_GAMES=200 LOOP_KEEP=3
 python3 training/nnue_loop.py --generations 1 --dry-run   # print commands only
 ```
+
+Self-play defaults to a per-move node budget (`--nodes 100000`) instead of a
+wall-clock limit, so a generation's data is reproducible on any machine;
+`--time-ms` is the self-play fallback when `--nodes 0` is passed (the SPRT gate
+always uses it). Training reads the newest
+`--train-window` generation directories (default 3) so the network does not
+forget older data after pruning, and a warm start uses `--warm-lr` (default
+`5e-4`, below `train.py`'s `2e-3`) instead of a full-size step.
 
 The loop keeps its position in `gens/loop_state.json`, so re-running continues
 where it stopped. Generation 0 has no incumbent and is promoted directly;
