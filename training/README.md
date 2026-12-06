@@ -159,7 +159,10 @@ selfplay <games> <depth> <max_moves> <workers> <time_limit_ms>
   candidate's score is only a fail-low bound). Temperature is in engine units
   (pawn = 500), so values around 100–250 are a fraction of a pawn.
 - `--adjudicate*` ends clearly decided games early (score margin sustained for
-  a number of plies) instead of playing to the move cap.
+  a number of plies) instead of playing to the move cap. The default material
+  margin is 200,000 (400 pawns) because a single Taikyoku capture can be worth
+  more than a chess-sized 30-pawn margin; a smaller margin ends games before
+  they produce any endgame positions.
 - `--net` makes self-play use a network; omit it to generate data from the
   hand-crafted evaluator + search labels. The loop passes the current best
   network so each generation is trained on its own predecessor's games.
@@ -322,25 +325,52 @@ to 500 plies per game; override with `NNUE_MAX_PLIES` if needed.
 ```text
 for each generation:
   selfplay (current best network, node budget, diversity + adjudication)
+  calibrate buckets from gen 0 data (only with --calibrate-first-gen)
   train.py --init <current best> --lr <warm rate>  <- newest --train-window dirs
-  match_race <challenger> vs <current best>  (SPRT)
+  match_race <challenger> vs <current best>  (SPRT, same node budget)
   promote only if SPRT accepts H1
   prune generation directories older than --keep
 ```
 
 ```bash
-python3 training/nnue_loop.py --generations 5 --games 200 --depth 3 \
-    --out-net nets/tk.tkn --keep 3 --bucket-balance
-python3 training/nnue_loop.py --generations 1 --dry-run   # print commands only
+# Moderate pipeline test (~100k samples): calibrate from generation 0,
+# train from scratch, promote without a gate (there is no incumbent yet).
+make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=400 LOOP_CALIBRATE=1 LOOP_BASELINE= \
+    LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
+
+# Second iteration (~1M samples): warm start from the first network and gate.
+make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=4000 LOOP_TRAIN_WINDOW=0 \
+    LOOP_BASELINE=nets/tk-test.tkn NET=nets/tk-1m.tkn
 ```
+
+`make nnue-loop` uses `NNUE_BASELINE` automatically when that file exists; pass
+`LOOP_BASELINE=` to force a from-scratch run. `--calibrate-first-gen` changes
+the architecture hash, so it refuses to run with a baseline and must use a
+fresh work directory / `--out-net`. It writes the new thresholds to
+`rules/nnue_arch.json` and re-freezes `rules/nnue_buckets.lock.json`; commit
+both together with the first network trained from that architecture.
 
 Self-play defaults to a per-move node budget (`--nodes 100000`) instead of a
 wall-clock limit, so a generation's data is reproducible on any machine;
-`--time-ms` is the self-play fallback when `--nodes 0` is passed (the SPRT gate
-always uses it). Training reads the newest
-`--train-window` generation directories (default 3) so the network does not
-forget older data after pruning, and a warm start uses `--warm-lr` (default
-`5e-4`, below `train.py`'s `2e-3`) instead of a full-size step.
+`--time-ms` is the self-play fallback when `--nodes 0` is passed. The SPRT gate
+uses the same node budget by default (`--sprt-nodes 0` switches it back to the
+clock). Training reads the newest `--train-window` generation directories
+(default 3) so the network does not forget older data after pruning, and a
+warm start uses `--warm-lr` (default `5e-4`, below `train.py`'s `2e-3`)
+instead of a full-size step.
+
+The gate defaults to `--sprt-games 400 --sprt-elo1 50`. With the high draw
+rate of this game, a true +50 Elo needs roughly 300 games, while +30 Elo needs
+about 1000; use `--sprt-elo1 30` only with a larger `--sprt-games` (or accept
+that the gate will often be inconclusive). Inconclusive (exit code 3) keeps
+the incumbent and does not promote the challenger.
+
+With the defaults above, self-play produces roughly 250 samples per game, so
+400 games ≈ 100k samples and 4000 games ≈ 1M. Expect roughly 50 minutes for
+the first batch and 8 hours for the second on a 4-worker machine; the actual
+rate depends on the node budget and CPU.
 
 The loop keeps its position in `gens/loop_state.json`, so re-running continues
 where it stopped. Generation 0 has no incumbent and is promoted directly;

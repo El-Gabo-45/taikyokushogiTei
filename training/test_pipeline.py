@@ -390,14 +390,17 @@ class LoopTests(unittest.TestCase):
         args = Namespace(cargo="cargo", python="python", games=10, depth=3,
                          max_moves=500, workers=2, time_ms=100, nodes=100_000,
                          opening_plies=6, seed=4, adjudicate=False,
+                         adjudicate_margin=200_000, adjudicate_plies=8,
                          diversity_plies=12, top_k=3, temperature=150.0,
                          epochs=2, device="cpu", warm_lr=5e-4, train_window=2,
-                         bucket_balance=True, sprt_games=50, sprt_elo0=0.0, sprt_elo1=10.0)
+                         bucket_balance=True, sprt_games=50, sprt_elo0=0.0,
+                         sprt_elo1=10.0, sprt_nodes=None)
         data = Path("/tmp/gen/data")
         sp = nnue_loop.selfplay_command(args, 2, data, "best.tkn")
         self.assertIn("--seed", sp)
         self.assertEqual(sp[sp.index("--seed") + 1], "6")
         self.assertEqual(sp[sp.index("--diversity-plies") + 1], "12")
+        self.assertEqual(sp[sp.index("--adjudicate-margin") + 1], "200000")
         self.assertEqual(sp[sp.index("--nodes") + 1], "100000")
         # The clock is disabled so the node budget is the only limit.
         self.assertEqual(sp[10], "0")
@@ -420,6 +423,25 @@ class LoopTests(unittest.TestCase):
         self.assertIn("netA=ch.tkn", gate)
         self.assertIn("netB=best.tkn", gate)
         self.assertIn("sprt=0.0:10.0", gate)
+        # By default the gate uses the same reproducible node budget as the
+        # self-play data, not the wall clock.
+        self.assertEqual(gate[9], "0")
+        self.assertIn("nodes=100000", gate)
+        args.sprt_nodes = 0
+        clock_gate = nnue_loop.sprt_command(args, "ch.tkn", "best.tkn")
+        self.assertEqual(clock_gate[9], "100")
+        self.assertFalse(any(g.startswith("nodes=") for g in clock_gate))
+
+    def test_calibration_only_comes_from_generation_zero(self):
+        from argparse import Namespace
+
+        import nnue_loop
+
+        args = Namespace(python="python")
+        cmd = nnue_loop.calibrate_command(args, Path("/tmp/gen/data"))
+        self.assertEqual(cmd[1:3], [str(nnue_loop.ROOT / "training" / "calibrate_buckets.py"),
+                                    "/tmp/gen/data"])
+        self.assertEqual(cmd[-2:], ["--apply", "--force"])
 
 
 if __name__ == "__main__":

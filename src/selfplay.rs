@@ -56,6 +56,11 @@ pub struct SelfPlayConfig {
     pub adjudicate: bool,
     /// Material lead that triggers adjudication, in internal units
     /// (pawn = 500). Ignored when `adjudicate` is false.
+    ///
+    /// The default is deliberately large (`200_000` = 400 pawns): a single
+    /// Taikyoku capture can be worth more than a chess-sized 30-pawn margin,
+    /// and a small margin would end games before they produce any endgame
+    /// positions.
     pub adjudicate_margin: i32,
     /// Consecutive plies a side must hold the material lead before the game
     /// is adjudicated.
@@ -111,7 +116,7 @@ impl Default for SelfPlayConfig {
             net: None,
             node_limit: 0,
             adjudicate: false,
-            adjudicate_margin: 15_000,
+            adjudicate_margin: 200_000,
             adjudicate_plies: 8,
             adjudicate_draw_margin: 0,
             adjudicate_draw_plies: 0,
@@ -1042,6 +1047,9 @@ mod tests {
         assert_eq!(cfg.max_moves, 500);
         assert!(cfg.depth >= 2);
         assert!(cfg.time_limit_ms > 0);
+        // A chess-sized 30-pawn margin is smaller than one big Taikyoku
+        // capture and would end most games before any endgame appears.
+        assert!(cfg.adjudicate_margin >= 100_000);
     }
 
     #[test]
@@ -1132,7 +1140,7 @@ mod tests {
             net: None,
             node_limit: 0,
             adjudicate: false,
-            adjudicate_margin: 15_000,
+            adjudicate_margin: 200_000,
             adjudicate_plies: 8,
             adjudicate_draw_margin: 0,
             adjudicate_draw_plies: 0,

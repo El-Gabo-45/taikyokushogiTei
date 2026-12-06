@@ -47,7 +47,7 @@ never mixed, which matters when two evaluators alternate in one process
 CLI: `taikyokushogi-cli --net nets/tk.tkn …` or `setoption net <path|none>`.
 `--net`/`setoption net` also accept a zstd-compressed `.tkn.zst`. Self-play:
 `selfplay … --net nets/tk.tkn`. Head to head:
-`cargo run --release --example match_race -- 200 3 3 2000 6 netA=a.tkn netB=b.tkn sprt=0:10`.
+`cargo run --release --example match_race -- 400 3 3 0 6 nodes=100000 netA=a.tkn netB=b.tkn sprt=0:50`.
 Web server: `TAIKYOKU_NET=nets/tk.tkn cargo run --release --features server
 --bin taikyokushogi-server` (`none` disables it).
 
@@ -258,18 +258,44 @@ make nnue-smoke     # full pipeline on 20 tiny games: data -> gate -> GPU train 
 promotion in a loop, keeping the newest `--keep` generation directories:
 
 ```bash
-python3 training/nnue_loop.py --generations 5 --games 200 --depth 3 --keep 3
+# Moderate first run (~100k samples): recalibrate buckets from generation 0
+# data, train from scratch, promote without a gate (no incumbent).
+make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=400 LOOP_CALIBRATE=1 LOOP_BASELINE= \
+    LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
+
+# Second iteration (~1M samples): warm start from the first network.
+make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=4000 LOOP_TRAIN_WINDOW=0 \
+    LOOP_BASELINE=nets/tk-test.tkn NET=nets/tk-1m.tkn
+
 python3 training/nnue_loop.py --generations 1 --dry-run   # print commands
 ```
 
 Self-play uses the current best network (diversity/adjudication enabled) and a
 reproducible per-move node budget (`--nodes`, default 100000) rather than a
-wall-clock limit. Training reads the newest `--train-window` generation
-directories (default 3) and warm-starts from the incumbent with a smaller
-`--warm-lr` (default 5e-4). The challenger replaces `--out-net` only when
-`match_race` accepts H1 (exit 0). Promotions are registered in
-`models/manifest.json`; `gens/loop_state.json` makes the loop resumable.
-Exit codes are `0` accepted, `1` rejected and `3` inconclusive (kept).
+wall-clock limit. The SPRT gate uses the same node budget by default
+(`--sprt-nodes 0` switches it back to the clock). Training reads the newest
+`--train-window` generation directories (default 3) and warm-starts from the
+incumbent with a smaller `--warm-lr` (default 5e-4). The challenger replaces
+`--out-net` only when `match_race` accepts H1 (exit 0); the gate defaults to
+400 games at `0:50` Elo because the high draw rate makes `0:10` at 200 games
+almost always inconclusive. Inconclusive (exit 3) keeps the incumbent.
+Promotions are registered in `models/manifest.json`; `gens/loop_state.json`
+makes the loop resumable.
+
+`--calibrate-first-gen` recalibrates the output buckets from the first
+generation's data (matching the loop's adjudication/node flags) before
+training. It changes the architecture hash, so it refuses to combine with a
+baseline and requires a fresh work directory / `--out-net`. It writes the new
+thresholds to `rules/nnue_arch.json` and re-freezes
+`rules/nnue_buckets.lock.json`; commit both with the first network trained from
+that architecture. `make nnue-loop` uses `NNUE_BASELINE` automatically when
+that file exists; pass `LOOP_BASELINE=` to force a from-scratch run.
+
+Sizing: roughly 250 samples per game with the loop flags, so 400 games ≈ 100k
+samples and 4000 games ≈ 1M (about 50 minutes and 8 hours respectively on a
+4-worker machine, depending on CPU).
 
 ### Training on a GPU
 
@@ -343,7 +369,8 @@ production path for large runs.
    `K` root moves for the first `N` searched plies (the stored label remains
    the root search score, not a sampled candidate's fail-low bound), and
    `--adjudicate*` ends clearly decided games early instead of playing to the
-   move cap. Describe
+   move cap (the default material margin is 200,000 = 400 pawns, since a
+   single Taikyoku capture can exceed a chess-sized margin). Describe
    the data: files are `TKD1` **v2** (see `training/dataset.py`): per position the
    side to move, result, search score, hand-crafted eval, ply, game id, the
    searched best move, a Zobrist hash and the piece list. v1 files remain

@@ -63,7 +63,7 @@ fn main() {
         adjudicate: has_flag("--adjudicate"),
         adjudicate_margin: flag("--adjudicate-margin")
             .and_then(|v| v.parse().ok())
-            .unwrap_or(15_000),
+            .unwrap_or(200_000),
         adjudicate_plies: flag("--adjudicate-plies")
             .and_then(|v| v.parse().ok())
             .unwrap_or(8),
