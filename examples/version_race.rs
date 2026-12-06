@@ -52,8 +52,8 @@
 //!   cargo run --release --example `version_race` -- 40 2 2000 6 \
 //!     engineA=target/release/taikyokushogi-cli \
 //!     engineB=target/version-race/target/release/taikyokushogi-cli
-//!   # SPRT: is the new version at least +10 Elo?
-//!   ... engineA=... engineB=... sprt=0:10
+//!   # SPRT: is the new version at least +50 Elo?
+//!   ... engineA=... engineB=... sprt=0:50
 //!
 //! Both engines are driven through their CLI (`position <tsfen>` then `go`,
 //! reading the `bestmove` line); the harness itself never searches, so the

@@ -336,13 +336,15 @@ for each generation:
 # Moderate pipeline test (~100k samples): calibrate from generation 0,
 # train from scratch, promote without a gate (there is no incumbent yet).
 make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
-    LOOP_GAMES=400 LOOP_CALIBRATE=1 LOOP_BASELINE= \
+    LOOP_GAMES=400 LOOP_WORKERS=6 LOOP_CALIBRATE=1 LOOP_BASELINE= \
     LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
 
 # Second iteration (~1M samples): warm start from the first network and gate.
 make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
-    LOOP_GAMES=4000 LOOP_TRAIN_WINDOW=0 \
-    LOOP_BASELINE=nets/tk-test.tkn NET=nets/tk-1m.tkn
+    LOOP_GAMES=4000 LOOP_WORKERS=6 LOOP_TRAIN_WINDOW=0 LOOP_EPOCHS=6 \
+    LOOP_BASELINE=nets/tk-test.tkn \
+    LOOP_SPRT_GAMES=400 LOOP_SPRT_ELO1=50 LOOP_SPRT_NODES=50000 \
+    NET=nets/tk-1m.tkn
 ```
 
 `make nnue-loop` uses `NNUE_BASELINE` automatically when that file exists; pass
@@ -368,9 +370,9 @@ that the gate will often be inconclusive). Inconclusive (exit code 3) keeps
 the incumbent and does not promote the challenger.
 
 With the defaults above, self-play produces roughly 250 samples per game, so
-400 games ≈ 100k samples and 4000 games ≈ 1M. Expect roughly 50 minutes for
-the first batch and 8 hours for the second on a 4-worker machine; the actual
-rate depends on the node budget and CPU.
+400 games ≈ 100k samples and 4000 games ≈ 1M (about 34 minutes and ~5.5–6 hours
+respectively on a 6-worker machine; phase 1 for 400 games took about 34 min end
+to end, phase 2 for 4,000 games ≈ 5.5–6 h of self-play).
 
 The loop keeps its position in `gens/loop_state.json`, so re-running continues
 where it stopped. Generation 0 has no incumbent and is promoted directly;
@@ -399,8 +401,8 @@ CLI and tools:
 taikyokushogi-cli --net nets/tk.tkn
 # inside the REPL: setoption net nets/tk.tkn   /   setoption net none
 ./target/release/selfplay 100 3 0 4 200 --net nets/tk.tkn
-cargo run --release --example match_race -- 200 3 3 2000 6 \
-    netA=nets/a.tkn netB=nets/b.tkn sprt=0:10
+cargo run --release --example match_race -- 200 3 3 0 6 nodes=100000 \
+    netA=nets/a.tkn netB=nets/b.tkn sprt=0:50
 cargo run --release --bin nnue -- info nets/tk.tkn
 cargo run --release --bin nnue -- verify nets/tk.tkn
 # Web server + GUI (engine panel shows Backend: nnue)
@@ -503,7 +505,8 @@ laptop. If you hit memory limits, lower `--batch` first.
   depth 2 it went 6–6–78 against the hand-crafted engine. See
   [`nets/README.md`](../nets/README.md).
 - The next step is more and deeper data, recalibrated buckets, retraining, and
-  a long SPRT (`match_race … sprt=0:10`) before claiming any gain.
+  a long SPRT (`match_race … sprt=0:50` with a node budget, e.g. `… nodes=100000`)
+  before claiming any gain.
 
 ## Migrating from the old pipeline
 

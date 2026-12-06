@@ -240,7 +240,7 @@ command is the hand-crafted counterpart — see
 ## Workflow
 
 ```text
-make nnue-data      # self-play (games, depth, workers, time, --opening-plies, --net)
+make nnue-data      # self-play (games, depth, workers, time, --opening-plies, --net; the loop uses --nodes instead of time)
 make nnue-gates     # bucket lock + unit gate on the data
 make nnue-buckets   # calibrate thresholds once; changing them needs BUCKET_FORCE=1
 make nnue-train     # train + export nets/tk.tkn (GPU when available)
@@ -261,13 +261,15 @@ promotion in a loop, keeping the newest `--keep` generation directories:
 # Moderate first run (~100k samples): recalibrate buckets from generation 0
 # data, train from scratch, promote without a gate (no incumbent).
 make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
-    LOOP_GAMES=400 LOOP_CALIBRATE=1 LOOP_BASELINE= \
+    LOOP_GAMES=400 LOOP_WORKERS=6 LOOP_CALIBRATE=1 LOOP_BASELINE= \
     LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
 
 # Second iteration (~1M samples): warm start from the first network.
 make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
-    LOOP_GAMES=4000 LOOP_TRAIN_WINDOW=0 \
-    LOOP_BASELINE=nets/tk-test.tkn NET=nets/tk-1m.tkn
+    LOOP_GAMES=4000 LOOP_WORKERS=6 LOOP_TRAIN_WINDOW=0 LOOP_EPOCHS=6 \
+    LOOP_BASELINE=nets/tk-test.tkn \
+    LOOP_SPRT_GAMES=400 LOOP_SPRT_ELO1=50 LOOP_SPRT_NODES=50000 \
+    NET=nets/tk-1m.tkn
 
 python3 training/nnue_loop.py --generations 1 --dry-run   # print commands
 ```
@@ -294,8 +296,8 @@ that architecture. `make nnue-loop` uses `NNUE_BASELINE` automatically when
 that file exists; pass `LOOP_BASELINE=` to force a from-scratch run.
 
 Sizing: roughly 250 samples per game with the loop flags, so 400 games ≈ 100k
-samples and 4000 games ≈ 1M (about 50 minutes and 8 hours respectively on a
-4-worker machine, depending on CPU).
+samples and 4000 games ≈ 1M (about 34 minutes and ~5.5–6 hours respectively on
+a 6-worker machine, depending on CPU).
 
 ### Training on a GPU
 
@@ -441,8 +443,8 @@ complying with its share-alike terms. The attribution notice is:
   scores slightly better than the hand-crafted eval (MSE 0.0077 vs 0.0081) but
   in 90 games at depth 2 it neither won nor lost against it (6-6-78 pooled), and
   the match harness showed a small A/B position bias. Train on far more and
-  deeper data and run a long SPRT (`match_race … sprt=0:10`) before claiming
-  anything.
+  deeper data and run a long SPRT (`match_race … sprt=0:50` with a node budget,
+  e.g. `… nodes=100000`) before claiming anything.
 * Evaluation cost (release build, one core, measured with
   `cargo run --release --example nnue_speed`): about **0.5–0.9 µs** per
   `evaluate()` with an up-to-date accumulator (≈0.53 µs for

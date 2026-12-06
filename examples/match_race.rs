@@ -43,10 +43,9 @@
 //! Examples:
 //!   # depth 3 vs depth 2, 100 games, Elo + CI every 10 games
 //!   cargo run --release --example `match_race` -- 100 3 2 2000 6
-//!   # SPRT test: is depth 3 >= +10 Elo over depth 2?
-//!   cargo run --release --example `match_race` -- 400 3 2 2000 6 sprt=0:10
+//!   # SPRT test: is depth 3 >= +50 Elo over depth 2?
+//!   cargo run --release --example `match_race` -- 400 3 2 0 6 nodes=100000 sprt=0:50
 //!   # Same, but with an exact node budget instead of a wall clock.
-//!   cargo run --release --example `match_race` -- 400 3 2 0 6 nodes=100000 sprt=0:10
 //!   # handcrafted (A) vs NNUE (B)
 //!   cargo run --release --example `match_race` -- 100 3 3 2000 6 netB=nets/net.tkn
 //!   # two different networks head to head
@@ -54,7 +53,7 @@
 //!
 //! The game results are deterministic (seeded LCG), so a given invocation
 //! is reproducible. For publishable claims use the SPRT mode with standard
-//! bounds (elo0=0, elo1=10, alpha=0.05, beta=0.10) and many games.
+//! bounds (elo0=0, elo1=50, alpha=0.05, beta=0.10) and many games.
 //!
 //! Exit codes (for unattended loops):
 //!   0  H1 accepted / no SPRT requested (the normal match finished)
