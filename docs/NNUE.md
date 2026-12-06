@@ -241,15 +241,32 @@ command is the hand-crafted counterpart — see
 
 ```text
 make nnue-data      # self-play (games, depth, workers, time, --opening-plies, --net)
-make nnue-gates     # unit gate on the data
-make nnue-buckets   # calibrate thresholds, write rules/nnue_arch.json, then rebuild
+make nnue-gates     # bucket lock + unit gate on the data
+make nnue-buckets   # calibrate thresholds once; changing them needs BUCKET_FORCE=1
 make nnue-train     # train + export nets/tk.tkn (GPU when available)
+make nnue-loop      # self-play -> warm-start train -> SPRT gate -> promote
 make nnue-parity    # Rust vs Python integer reference, normal and thinned positions
 make nnue-bench
 make nnue-pack      # zstd-compress the net and write its .sha256
 make nnue-verify-pack  # verify the checksum and that the engine loads the .zst
 make nnue-smoke     # full pipeline on 20 tiny games: data -> gate -> GPU train -> verify
 ```
+
+### Iterative generations
+
+`training/nnue_loop.py` runs self-play, warm-start training, an SPRT gate and
+promotion in a loop, keeping the newest `--keep` generation directories:
+
+```bash
+make nnue-loop LOOP_GENS=5 LOOP_GAMES=200 LOOP_KEEP=3
+python3 training/nnue_loop.py --generations 1 --dry-run   # print commands
+```
+
+Self-play uses the current best network (diversity/adjudication enabled),
+training starts from its weights, and the challenger replaces `--out-net`
+only when `match_race` accepts H1 (exit 0). Promotions are registered in
+`models/manifest.json`; `gens/loop_state.json` makes the loop resumable.
+Exit codes are `0` accepted, `1` rejected and `3` inconclusive (kept).
 
 ### Training on a GPU
 
@@ -309,21 +326,24 @@ cargo build --release --features gpu-wgpu --bin nnue
 It reads TKD1 samples, trains the full TKN1 "S" architecture (feature
 transformer, PSQT and the three dense layers) in f32 on the GPU, quantises the
 weights and writes a standard TKN1 v2 file that `Network::load` can use. The
-quick smoke run uses at most 2048 samples to keep memory bounded; raise the
-sample cap in `src/gpu_train.rs` for a real training session. The PyTorch
-pipeline above (`--device cuda|mps`) remains the production path for large
-runs.
+fifth positional argument is a sample cap (`0` = every sample); the quick
+smoke run keeps `GPU_SAMPLES=2048` so memory stays bounded, and a real run can
+pass `0`. The PyTorch pipeline above (`--device cuda|mps`) remains the
+production path for large runs.
 
 (or run the commands in the `Makefile` by hand). Details:
 
 1. **Data.** `selfplay N depth max_moves workers time_ms --out DIR --opening-plies 8 --seed S [--net F]`.
    The engine is deterministic, so without `--opening-plies` every game is
    identical; the first plies are random legal moves and are not recorded.
-   Use depth ≥ 2: at depth 1 the games observed during development ended in about 15 plies with a win.
-   At depth ≥ 2 most of the games observed during development hit the move cap, so results are mostly draws and
-   the search score carries most of the signal. Files are `TKD1` (see
-   `training/dataset.py`): per position the side to move, result, search score,
-   hand-crafted eval, ply and the piece list.
+   `--diversity-plies N --top-k K --temperature T` samples among the best
+   `K` root moves for the first `N` searched plies, and `--adjudicate*` ends
+   clearly decided games early instead of playing to the move cap. Describe
+   the data: files are `TKD1` **v2** (see `training/dataset.py`): per position the
+   side to move, result, search score, hand-crafted eval, ply, game id, the
+   searched best move, a Zobrist hash and the piece list. v1 files remain
+   readable (no move, hash 0). The hash enables duplicate removal; the move's
+   capture/promotion flags enable tactical-label filtering in `train.py`.
 2. **Unit gate** (`training/check_label_units.py`). Regresses the search score
    on the hand-crafted eval of the same positions: slope in [0.8, 1.25] and
    correlation > 0.9, otherwise training refuses to start. This catches a wrong
@@ -333,12 +353,21 @@ runs.
    game, from 804 pieces down), then freeze them. The thresholds in the
    repository were calibrated on 300 depth-2 games that rarely went below 480
    pieces, so bucket 0 holds every endgame; recalibrate with deeper data.
+   Thresholds are part of the architecture hash and are recorded in
+   `rules/nnue_buckets.lock.json`; `--apply` refuses to change them without
+   `--force`, and `train.py` refuses to run against a stale lock.
 4. **Training** (`training/train.py`). Loss: MSE between `sigmoid(pred/SC)` and
    `λ·sigmoid(score/SC) + (1−λ)·(result+1)/2` (λ = 0.7). `SC` is chosen from the
    data so the median |score| maps to a 75 % win probability: Taikyoku pieces are
    worth 500..20000, so a fixed "N pawns" scale would saturate most labels.
    The PSQT starts as a material count (class values, royals capped at 30000)
    and has its own learning rate, because it must move by thousands of units.
+   `--init` warm-starts from a TKN or `.pt` checkpoint, `--resume` also
+   restores the optimizer/scheduler, and `--save-state` writes the resumable
+   state. Duplicate positions and capture/promotion labels are dropped by
+   default (`--no-dedup`, `--keep-tactical` disable this); `--bucket-balance`
+   oversamples rare piece counts. A full generation can be automated with
+   `training/nnue_loop.py` (self-play → train → SPRT → promote).
 5. **Parity gate** (`training/parity_gate.py`). `nnue dump-positions` writes
    positions the engine evaluated incrementally (with `--thin`, random pieces
    are removed so every output bucket is exercised); Python recomputes feature

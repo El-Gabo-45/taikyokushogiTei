@@ -50,6 +50,8 @@ println!("{}: value={} area={} igui={}",
 
 // Own a Searcher to keep tables warm across moves and to size the TT:
 let mut searcher = taikyokushogi::search::Searcher::new();
+// Exact node budget for reproducible searches/games (0 = unlimited):
+searcher.set_node_limit(50_000);
 let r = board.search_with(&mut searcher, 4, 0);
 ```
 
@@ -95,7 +97,8 @@ prints it next to `compiler_info()`.
 | ---- | ------- |
 | `search(board, depth, ms)` | Single-threaded alpha-beta with the default per-thread `Searcher` |
 | `search_threads(board, depth, ms, threads)` | Same with Lazy SMP workers (1 = plain search, clamped to 1..=64) |
-| `Searcher` | Caller-owned engine: TT, heuristics, scratch pool, root cache; `new()`, `with_config(cfg)`, `share_tt()`, `clear()`, `set_hash_mb(mb)`, `hash_mb()`, `config()`, `search()`, `search_with_stop()`, `search_threads()` |
+| `Searcher` | Caller-owned engine: TT, heuristics, scratch pool, root cache; `new()`, `with_config(cfg)`, `share_tt()`, `clear()`, `set_hash_mb(mb)`, `hash_mb()`, `set_node_limit(n)`, `node_limit()`, `config()`, `search()`, `search_with_stop()`, `search_threads()` |
+| `search::params::skill_node_limit` / `skill_depth_limit` | Difficulty presets shared by the USI front-end and the HTTP API (`SkillLevel`/`skill`) |
 | `IterInfo` | Per-iteration snapshot (`depth`, `score`, `nodes`, `time_ms`, `best_move`) for `search_with_stop`'s callback |
 | `SearchConfig` | Technique on/off switches: `production()` (all on), `minimal()` (none), `classic()` (TT+ordering+reductions, no pruning) |
 | `DEFAULT_THREADS` / `MAX_THREADS` | 1 / 64 |

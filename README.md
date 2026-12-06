@@ -255,8 +255,9 @@ buffer (`/api/logs`) and an optional JSONL file (`TAIKYOKU_LOG_FILE`):
 ### CLI (`taikyokushogi-cli`)
 
 Interactive REPL + one-shot argv commands: search, TSFEN positions, perft,
-eval, save/load games, self-play, and Elo/SPRT strength measurement
-(`match` / `sprt`).
+eval, save/load games, self-play, and Elo/SPRT/tournament strength measurement
+(`match` / `sprt` / `tournament`). Node-limited search (`go nodes N`) makes
+regression games and difficulty levels reproducible.
 
 ```bash
 ./target/release/taikyokushogi-cli --threads 4 --go   # -> bestmove <mv> score  nodes <n>
@@ -270,7 +271,8 @@ Full flag + command reference and the ELO/SPRT guide:
 USI (Universal Shogi Interface) front-end so the engine can be registered
 in shogi GUIs (ShogiGUI, ShogiHome, Tama, …) and driven by USI harnesses:
 TSFEN positions, engine coordinate notation, full clock support
-(`wtime`/`btime`/`winc`/`byoyomi`/`movetime`), `stop`/`ponder`.
+(`wtime`/`btime`/`winc`/`byoyomi`/`movetime`), `stop`/`ponder`,
+`MultiPV` and a `SkillLevel` difficulty preset.
 
 ```bash
 cargo build --release --bin taikyokushogi-usi
