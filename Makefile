@@ -64,6 +64,7 @@ LOOP_KEEP  ?= 3
 LOOP_GAMES ?= 400
 LOOP_DEPTH ?= 3
 LOOP_EPOCHS ?= 10
+LOOP_WORKERS ?= 4
 LOOP_NODES ?= 100000
 LOOP_TEMP  ?= 150
 LOOP_ADJ_MARGIN ?= 200000
@@ -85,7 +86,7 @@ nnue-loop:
 	$(PY) training/nnue_loop.py \
 		--generations $(LOOP_GENS) --work-dir $(LOOP_WORK) --keep $(LOOP_KEEP) \
 		--games $(LOOP_GAMES) --depth $(LOOP_DEPTH) --epochs $(LOOP_EPOCHS) \
-		--nodes $(LOOP_NODES) --temperature $(LOOP_TEMP) \
+		--workers $(LOOP_WORKERS) --nodes $(LOOP_NODES) --temperature $(LOOP_TEMP) \
 		--adjudicate-margin $(LOOP_ADJ_MARGIN) \
 		--train-window $(LOOP_TRAIN_WINDOW) --warm-lr $(LOOP_WARM_LR) \
 		--sprt-games $(LOOP_SPRT_GAMES) --sprt-elo1 $(LOOP_SPRT_ELO1) \
