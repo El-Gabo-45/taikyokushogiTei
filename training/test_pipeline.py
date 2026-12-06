@@ -232,7 +232,7 @@ class WarmStartTests(unittest.TestCase):
         state = warm_start.tkn_to_state(ARCH, net)
         other = TKNet(ARCH)
         other.load_state_dict(state, strict=True)
-        for (name, a), (_, b) in zip(model.state_dict().items(), other.state_dict().items()):
+        for (name, a), (_, b) in zip(model.state_dict().items(), other.state_dict().items(), strict=True):
             np.testing.assert_allclose(a.detach().numpy(), b.detach().numpy(),
                                        atol=1.0 / 16.0, err_msg=name)
 
@@ -273,7 +273,7 @@ class WarmStartTests(unittest.TestCase):
             fresh_sched = torch.optim.lr_scheduler.CosineAnnealingLR(fresh_opt, T_max=4)
             extra = warm_start.restore_training(fresh, p, ARCH, fresh_opt, fresh_sched)
             self.assertEqual(warm_start.count_epoch(extra), 2)
-            self.assertAlmostEqual(extra["best_val"], 0.25)
+            self.assertAlmostEqual(float(extra["best_val"]), 0.25)
             self.assertEqual(fresh_sched.last_epoch, sched.last_epoch)
             np.testing.assert_allclose(fresh.fc2_b.detach().numpy(), model.fc2_b.detach().numpy())
 
@@ -300,7 +300,6 @@ class BucketLockTests(unittest.TestCase):
 
 class LoopTests(unittest.TestCase):
     def test_prune_keeps_the_newest_dirs(self):
-        import shutil
         import tempfile
 
         import nnue_loop

@@ -509,6 +509,16 @@ impl Searcher {
             report_iteration(&state, current_depth, &result, on_iter, publish);
         }
 
+        // A very small time budget (or a stop before the first iteration
+        // finishes) can leave `best_move` empty. Never report "no move" in a
+        // legal position: callers would forfeit or end the game. Fall back to
+        // the first legal move, which is deterministic and always playable.
+        if state.best.best_move.is_none() {
+            state.best.best_move = crate::movegen::generate_legal_moves(board)
+                .into_iter()
+                .next();
+        }
+
         let elapsed = state.start.elapsed().as_millis() as u64;
         if let Some(shared) = publish {
             shared.add_nodes(state.nodes);
@@ -716,6 +726,23 @@ mod tests {
         // Clearing the budget restores unlimited searching for the next call.
         searcher.set_node_limit(0);
         assert_eq!(searcher.node_limit(), 0);
+    }
+
+    #[test]
+    fn immediate_stop_still_returns_a_legal_move() {
+        // A very short time budget or an immediate `stop` used to leave
+        // `best_move == None`, which made match games end as draws and made
+        // the CLI print "bestmove none" in a legal position.
+        let mut board = crate::board::Board::new();
+        board.setup_initial();
+        let legal = crate::movegen::generate_legal_moves(&board);
+        let stop = AtomicBool::new(true);
+        let mut searcher = Searcher::new();
+        let r = searcher.search_with_stop(&mut board, 4, 0, &stop, None);
+        let Some(mv) = r.best_move else {
+            panic!("an immediate stop must still return a legal move");
+        };
+        assert!(legal.contains(&mv), "fallback move must be legal");
     }
 
     #[test]

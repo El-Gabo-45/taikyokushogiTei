@@ -706,6 +706,7 @@ fn match_engine_config(
 ) -> EngineConfig {
     EngineConfig {
         depth,
+        nodes: 0,
         time_ms,
         net,
         threads,

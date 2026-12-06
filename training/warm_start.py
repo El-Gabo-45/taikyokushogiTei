@@ -18,11 +18,10 @@ can only warm-start (there is no optimizer state to restore).
 import argparse
 from pathlib import Path
 
+import tkn
 import torch
-
 from arch import FT_SCALE, FV_SCALE, Arch
 from model import TKNet
-import tkn
 
 TKN_MAGIC = b"TKN1"
 

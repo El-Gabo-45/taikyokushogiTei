@@ -42,8 +42,13 @@ def generation_dirs(work):
     work = Path(work)
     if not work.is_dir():
         return []
-    found = [p for p in work.iterdir() if p.is_dir() and GEN_RE.match(p.name)]
-    return sorted(found, key=lambda p: int(GEN_RE.match(p.name).group(1)))
+    found = []
+    for path in work.iterdir():
+        match = GEN_RE.match(path.name)
+        if path.is_dir() and match:
+            found.append((int(match.group(1)), path))
+    found.sort(key=lambda item: item[0])
+    return [path for _, path in found]
 
 
 def prune_generations(work, keep, dry_run=False):
