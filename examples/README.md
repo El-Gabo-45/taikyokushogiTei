@@ -69,8 +69,8 @@ cargo run --release --example <name> -- [args...]
   ```bash
   # depth 3 vs depth 2, 100 games, report every batch
   cargo run --release --example match_race -- 100 3 2 2000 6
-  # SPRT: is depth 3 at least +10 Elo over depth 2?
-  cargo run --release --example match_race -- 400 3 2 2000 6 sprt=0:10
+  # SPRT: is depth 3 at least +50 Elo over depth 2?
+  cargo run --release --example match_race -- 400 3 2 0 6 nodes=100000 sprt=0:50
   # handcrafted (A) vs NNUE (B)
   cargo run --release --example match_race -- 100 3 3 2000 6 netB=nets/experimental-v1.tkn.zst
   # two different networks head to head
@@ -111,15 +111,17 @@ cargo run --release --example <name> -- [args...]
   both sides are genuinely different builds. **Positional args:** `games
   [depth] [time_ms] [opening_plies] [maxplies]`; **flags:** `engineA=PATH`,
   `engineB=PATH`, `netA=`, `netB=`, `depthA=`, `depthB=`, `threadsA=`,
-  `threadsB=`, `hash=`, `argA=`, `argB=`, `sprt=elo0:elo1`. The `make
-  version-race` target automates building the old commit in a git worktree:
+  `threadsB=`, `hash=`, `argA=`, `argB=`, `sprt=elo0:elo1`. The `nodes=`
+  flag overrides the positional time limit and is the same mechanism the
+  loop uses for reproducible self-play and gate budgets. The `make version-race`
+  target automates building the old commit in a git worktree:
 
   ```bash
   # current vs the previous commit (builds the old ref for you)
   make version-race
   make version-race OLD=HEAD~5
   # with NNUE on both sides, plus an SPRT stop rule
-  make version-race OLD=HEAD~3 RACE_NET=nets/experimental-v1.tkn.zst RACE_ARGS="sprt=0:10"
+  make version-race OLD=HEAD~3 RACE_NET=nets/experimental-v1.tkn.zst RACE_ARGS="sprt=0:50"
   # or run the harness directly with your own two binaries
   cargo run --release --example version_race -- 40 2 2000 6 \
     engineA=target/release/taikyokushogi-cli engineB=/path/to/old-cli

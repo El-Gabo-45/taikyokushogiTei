@@ -9,9 +9,13 @@ and a sliding window deletes generation directories older than ``--keep``.
 
     python3 training/nnue_loop.py --generations 5 --games 400 --depth 3
     python3 training/nnue_loop.py --generations 3 --dry-run   # print commands
+    python3 training/nnue_loop.py --generations 1 --calibrate-first-gen \
+        --work-dir gens/test --out-net nets/tk-test.tkn \
+        --games 400 --dry-run   # calibrate from scratch (no baseline)
 
-The bucket lock is checked before every generation: changing the frozen
-thresholds invalidates both the incumbent and the warm start.
+The bucket lock is checked before training starts; a forced first-generation
+calibration re-freezes it first, otherwise changing the frozen thresholds
+invalidates both the incumbent and the warm start.
 """
 
 import argparse
@@ -230,7 +234,7 @@ def main():
     sp.add_argument("--workers", type=int, default=4)
     sp.add_argument("--time-ms", type=int, default=500,
                     help="wall-clock limit per move when --nodes is 0; "
-                         "also used by the SPRT gate")
+                         "used as the SPRT gate limit only when --sprt-nodes 0")
     sp.add_argument("--nodes", type=int, default=100_000,
                     help="node budget per move; 0 = use --time-ms instead. "
                          "Node-limited self-play is reproducible across machines")
