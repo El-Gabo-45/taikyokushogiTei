@@ -155,6 +155,26 @@ impl Board {
         self.hash ^ self.nnue.as_deref().map_or(0, |st| st.net.tt_salt)
     }
 
+    /// Recompute the position hash from scratch, ignoring the incrementally
+    /// maintained `hash` field.
+    ///
+    /// This is the oracle used by the fuzz/invariant tests: after any
+    /// `apply_move`/`undo_move` pair, `self.hash` must equal this value. It is
+    /// O(pieces) and never used on the search hot path.
+    #[must_use]
+    pub fn recompute_hash(&self) -> u64 {
+        let mut h = 0u64;
+        for (sq, &cell) in self.cells.iter().enumerate() {
+            if cell != EMPTY_CELL {
+                h ^= zobrist_piece_key(cell_piece(cell), sq, cell_color(cell));
+            }
+        }
+        if self.side_to_move == WHITE {
+            h ^= zobrist_side_key();
+        }
+        h
+    }
+
     /// The attached network, if any.
     pub fn network(&self) -> Option<&std::sync::Arc<crate::eval::nnue::Network>> {
         self.nnue.as_deref().map(|st| &st.net)
@@ -739,6 +759,12 @@ impl Board {
                 }
             }
         }
+
+        // The incremental hash is the other piece of derived state that must
+        // match the cells exactly: TSFEN parsing and the other `rebuild`
+        // callers start from `hash = 0`, and a stale hash silently breaks
+        // repetition detection and transposition-table lookups.
+        self.hash = self.recompute_hash();
     }
 
     // remove_from_lists: used by apply_move for captured pieces

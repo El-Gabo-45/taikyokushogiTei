@@ -134,12 +134,14 @@ fn play_rung(args: &Args, d: u32, net: Option<std::sync::Arc<taikyokushogi::Netw
         games: args.games,
         a: EngineConfig {
             depth: d,
+            nodes: 0,
             time_ms: args.movetime,
             net: net.clone(),
             threads: args.threads,
         },
         b: EngineConfig {
             depth: d - 1,
+            nodes: 0,
             time_ms: args.movetime,
             net,
             threads: args.threads,

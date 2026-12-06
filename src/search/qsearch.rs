@@ -86,6 +86,9 @@ pub(crate) fn run(ctx: &mut Ctx, alpha: i32, beta: i32) -> i32 {
 impl Ctx<'_> {
     fn qsearch(&mut self, mut alpha: i32, beta: i32, qd: u32) -> i32 {
         *self.nodes += 1;
+        if self.node_limit_reached() {
+            return alpha;
+        }
         let init_q_alpha = alpha;
         let q_ply = self.ply + qd;
         // Same reasoning as pvs(): nodes here are expensive (movegen ~120-180us),

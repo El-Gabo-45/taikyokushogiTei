@@ -102,6 +102,8 @@ const BOARD: usize = crate::BOARD_SIZE;
 const MAX_DEPTH: u32 = 12;
 const MAX_TIME_MS: u64 = 120_000;
 const DEFAULT_TIME_MS: u64 = 30_000;
+/// Upper bound for a client-supplied node budget (same `DoS` reasoning).
+const MAX_NODES: u64 = 50_000_000;
 /// Random move marker (mirrors the CLI): depth 0 = pick uniformly at random.
 const RANDOM_DEPTH: u32 = 0;
 
@@ -826,13 +828,28 @@ fn snapshot_for_search(game: &Arc<Mutex<ServerGameState>>) -> Result<(Board, u64
     Ok((state.board.clone(), state.version))
 }
 
-/// Per-call depth/time semantics (finite, clamped) and the resulting
+/// Per-call depth/time/node semantics (finite, clamped) and the resulting
 /// search telemetry, shared by ai-move (applies) and search (analysis).
-fn search_plan(body_depth: Option<u32>, body_time: Option<u64>) -> (u32, u64) {
-    (
-        body_depth.unwrap_or(3).min(MAX_DEPTH),
-        body_time.unwrap_or(DEFAULT_TIME_MS).min(MAX_TIME_MS),
-    )
+fn search_plan(
+    body_depth: Option<u32>,
+    body_time: Option<u64>,
+    body_nodes: Option<u64>,
+    skill: Option<u32>,
+) -> (u32, u64, u64) {
+    let mut depth = body_depth.unwrap_or(3).min(MAX_DEPTH);
+    let time = body_time.unwrap_or(DEFAULT_TIME_MS).min(MAX_TIME_MS);
+    let mut nodes = body_nodes.unwrap_or(0).min(MAX_NODES);
+    // A difficulty preset is the fallback: explicit nodes/depth always win.
+    if let Some(level) = skill {
+        let level = level.min(20);
+        if body_nodes.is_none() {
+            nodes = crate::search::params::skill_node_limit(level).min(MAX_NODES);
+        }
+        if body_depth.is_none() {
+            depth = depth.min(crate::search::params::skill_depth_limit(level));
+        }
+    }
+    (depth, time, nodes)
 }
 
 /// What a search produced: the chosen move (if any) plus engine telemetry.
@@ -859,6 +876,7 @@ async fn execute_search(
     snapshot: Board,
     depth: u32,
     time_limit: u64,
+    nodes_limit: u64,
     permits: std::sync::Arc<tokio::sync::Semaphore>,
     logs: std::sync::Arc<crate::server::log::LogBuffer>,
 ) -> Result<SearchOutcome, ApiError> {
@@ -889,11 +907,16 @@ async fn execute_search(
             }
         } else {
             let mut pv = Vec::new();
+            // The default searcher is thread-local, so setting the budget here
+            // only affects this blocking-pool thread; clear it afterwards so a
+            // later unlimited request on the same thread is not capped.
+            crate::search::set_node_limit(nodes_limit);
             let r = board.search_with_callback(depth, time_limit, |info| {
                 if let Some(mv) = info.best_move {
                     pv.push(mv);
                 }
             });
+            crate::search::set_node_limit(0);
             let root_moves = crate::root_candidates(5);
             SearchOutcome {
                 best_move: r.best_move,
@@ -958,18 +981,21 @@ fn no_moves_outcome(game: &Arc<Mutex<ServerGameState>>) -> Result<Json<MoveRespo
 ///
 /// Returns a JSON error on a terminal position, a failed search, or when the
 /// board changed while the AI was thinking.
+#[allow(clippy::too_many_lines)]
 pub async fn post_ai_move(
     State(app): State<Arc<crate::server::AppState>>,
     SessionGame(game): SessionGame,
     Json(body): Json<AiMoveBody>,
 ) -> Result<Json<MoveResponse>, ApiError> {
-    let (depth, time_limit) = search_plan(body.depth, body.time_limit);
+    let (depth, time_limit, nodes_limit) =
+        search_plan(body.depth, body.time_limit, body.nodes, body.skill);
 
     let (snapshot, snapshot_version) = snapshot_for_search(&game)?;
     let outcome = execute_search(
         snapshot,
         depth,
         time_limit,
+        nodes_limit,
         app.search_permits.clone(),
         app.logs.clone(),
     )
@@ -1060,7 +1086,8 @@ pub async fn post_search(
     SessionGame(game): SessionGame,
     Json(body): Json<SearchBody>,
 ) -> Result<Json<SearchResponse>, ApiError> {
-    let (depth, time_limit) = search_plan(body.depth, body.time_limit);
+    let (depth, time_limit, nodes_limit) =
+        search_plan(body.depth, body.time_limit, body.nodes, body.skill);
 
     let (snapshot, _) = snapshot_for_search(&game)?;
     let tsfen_of_snapshot = snapshot.to_tsfen();
@@ -1069,6 +1096,7 @@ pub async fn post_search(
         snapshot,
         depth,
         time_limit,
+        nodes_limit,
         app.search_permits.clone(),
         app.logs.clone(),
     )

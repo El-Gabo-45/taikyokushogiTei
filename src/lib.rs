@@ -111,6 +111,8 @@ pub(crate) mod test_lock {
 }
 #[cfg(target_os = "android")]
 mod android_compat;
+pub mod bench;
+pub mod bench_data;
 mod bitboard;
 pub mod debugging;
 pub mod elo;
@@ -841,6 +843,19 @@ impl Board {
     #[must_use]
     pub fn material_score(&self) -> i32 {
         eval::material_score(&self.inner)
+    }
+
+    /// Incremental Zobrist position hash (side-to-move bit included).
+    #[must_use]
+    pub fn hash(&self) -> u64 {
+        self.inner.hash
+    }
+
+    /// Recompute the position hash from scratch; must equal [`Board::hash`].
+    /// Exposed for invariant/fuzz tests that verify apply/undo updates.
+    #[must_use]
+    pub fn recompute_hash(&self) -> u64 {
+        self.inner.recompute_hash()
     }
 
     /// Evaluate the position from the side to move's perspective.

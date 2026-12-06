@@ -344,6 +344,12 @@ pub struct MoveBody {
 pub struct AiMoveBody {
     pub depth: Option<u32>,
     pub time_limit: Option<u64>,
+    /// Hard node budget (0/absent = no node limit). Reproducible difficulty.
+    pub nodes: Option<u64>,
+    /// Difficulty preset 0..=20 (20 = full strength). Supplies a node budget
+    /// and a depth cap; an explicit `nodes`/`depth` in the body takes
+    /// precedence for that field.
+    pub skill: Option<u32>,
 }
 
 /// `POST /api/search` — analysis only, board is never mutated.
@@ -351,6 +357,8 @@ pub struct AiMoveBody {
 pub struct SearchBody {
     pub depth: Option<u32>,
     pub time_limit: Option<u64>,
+    pub nodes: Option<u64>,
+    pub skill: Option<u32>,
 }
 
 /// `POST /api/undo` — `plies` defaults to 1.

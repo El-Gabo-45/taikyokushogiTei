@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Run the NNUE iterative loop: self-play -> train -> SPRT -> promote.
+
+Each generation writes its data and challenger network into
+``WORK_DIR/gen_NNNN/``, then plays a match against the current best network.
+The challenger replaces ``--out-net`` only when the SPRT accepts H1 (or when
+there is no incumbent yet). A small JSON state file makes the loop resumable,
+and a sliding window deletes generation directories older than ``--keep``.
+
+    python3 training/nnue_loop.py --generations 5 --games 200 --depth 3
+    python3 training/nnue_loop.py --generations 3 --dry-run   # print commands
+
+The bucket lock is checked before every generation: changing the frozen
+thresholds invalidates both the incumbent and the warm start.
+"""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "training"))
+sys.path.insert(0, str(ROOT / "deploy"))
+
+import bucket_lock  # noqa: E402
+import tk_regmodel  # noqa: E402
+from arch import Arch  # noqa: E402
+
+GEN_RE = re.compile(r"^gen_(\d{4,})$")
+SPRT_EXIT = {0: "accepted", 1: "rejected", 3: "inconclusive"}
+
+
+def generation_dir(work, gen):
+    return Path(work) / f"gen_{gen:04d}"
+
+
+def generation_dirs(work):
+    work = Path(work)
+    if not work.is_dir():
+        return []
+    found = []
+    for path in work.iterdir():
+        match = GEN_RE.match(path.name)
+        if path.is_dir() and match:
+            found.append((int(match.group(1)), path))
+    found.sort(key=lambda item: item[0])
+    return [path for _, path in found]
+
+
+def prune_generations(work, keep, dry_run=False):
+    """Delete old ``gen_NNNN`` directories, keeping the newest `keep`."""
+    if keep <= 0:
+        return []
+    dirs = generation_dirs(work)
+    doomed = dirs[:-keep] if len(dirs) > keep else []
+    for path in doomed:
+        print(f"prune {path}")
+        if not dry_run:
+            shutil.rmtree(path)
+    return doomed
+
+
+def sprt_verdict(returncode):
+    """Map match_race's exit code; anything unexpected is an error."""
+    return SPRT_EXIT.get(returncode, f"error({returncode})")
+
+
+def load_state(path):
+    path = Path(path)
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_state(path, state):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def selfplay_command(args, gen, data_dir, net=None):
+    cmd = [
+        args.cargo, "run", "--release", "--bin", "selfplay", "--",
+        str(args.games), str(args.depth), str(args.max_moves),
+        str(args.workers), str(args.time_ms),
+        "--out", str(data_dir),
+        "--opening-plies", str(args.opening_plies),
+        "--seed", str(args.seed + gen),
+        "--adjudicate",
+        "--diversity-plies", str(args.diversity_plies),
+        "--top-k", str(args.top_k),
+        "--temperature", str(args.temperature),
+    ]
+    if net is not None:
+        cmd += ["--net", str(net)]
+    return cmd
+
+
+def train_command(args, gen, data_dir, challenger, state_path, incumbent):
+    cmd = [
+        args.python, str(ROOT / "training" / "train.py"), str(data_dir),
+        "--out", str(challenger),
+        "--epochs", str(args.epochs),
+        "--device", args.device,
+        "--seed", str(args.seed + gen),
+        "--save-state", str(state_path),
+    ]
+    if incumbent is not None:
+        cmd += ["--init", str(incumbent)]
+    if args.bucket_balance:
+        cmd += ["--bucket-balance"]
+    return cmd
+
+
+def sprt_command(args, challenger, incumbent):
+    # match_race's SPRT is one-sided for side A: accepting H1 means A is
+    # stronger by at least elo1. Put the challenger on side A so exit code 0
+    # is exactly "promote the challenger".
+    return [
+        args.cargo, "run", "--release", "--example", "match_race", "--",
+        str(args.sprt_games), str(args.depth), str(args.depth),
+        str(args.time_ms), str(args.opening_plies),
+        f"netA={challenger}", f"netB={incumbent}",
+        f"sprt={args.sprt_elo0}:{args.sprt_elo1}",
+    ]
+
+
+def run(cmd, dry_run=False):
+    print("$ " + " ".join(map(str, cmd)))
+    if dry_run:
+        return 0
+    return subprocess.call([str(c) for c in cmd], cwd=ROOT)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--generations", type=int, default=1, help="generations to run (including a resumed one)")
+    ap.add_argument("--work-dir", default="gens", help="generation directories live here")
+    ap.add_argument("--keep", type=int, default=3, help="sliding window: generation dirs to keep (0 = all)")
+    ap.add_argument("--out-net", default="nets/tk.tkn", help="promoted network path")
+    ap.add_argument("--baseline", default=None,
+                    help="incumbent network for generation 0 (default: --out-net if it exists)")
+    ap.add_argument("--manifest", default="models/manifest.json")
+    ap.add_argument("--state", default=None, help="resume state JSON (default WORK_DIR/loop_state.json)")
+    ap.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+
+    sp = ap.add_argument_group("self-play")
+    sp.add_argument("--games", type=int, default=200)
+    sp.add_argument("--depth", type=int, default=3)
+    sp.add_argument("--max-moves", type=int, default=500)
+    sp.add_argument("--workers", type=int, default=4)
+    sp.add_argument("--time-ms", type=int, default=500)
+    sp.add_argument("--opening-plies", type=int, default=8)
+    sp.add_argument("--diversity-plies", type=int, default=16)
+    sp.add_argument("--top-k", type=int, default=3)
+    sp.add_argument("--temperature", type=float, default=25.0)
+    sp.add_argument("--seed", type=int, default=1)
+
+    tr = ap.add_argument_group("training")
+    tr.add_argument("--epochs", type=int, default=10)
+    tr.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
+    tr.add_argument("--bucket-balance", action="store_true",
+                    help="pass --bucket-balance to train.py in every generation")
+
+    ga = ap.add_argument_group("gate")
+    ga.add_argument("--sprt-games", type=int, default=200)
+    ga.add_argument("--sprt-elo0", type=float, default=0.0)
+    ga.add_argument("--sprt-elo1", type=float, default=10.0)
+
+    ap.add_argument("--cargo", default="cargo")
+    ap.add_argument("--python", default=sys.executable)
+    ap.add_argument("--no-bucket-lock", action="store_true")
+    args = ap.parse_args()
+
+    work = Path(args.work_dir)
+    state_path = Path(args.state) if args.state else work / "loop_state.json"
+    state = load_state(state_path)
+    gen = int(state.get("next_generation", 0))
+    best = state.get("best_net")
+    if args.baseline:
+        best = args.baseline
+    elif best is None and Path(args.out_net).exists():
+        best = args.out_net
+    best = str(best) if best else None
+
+    if not args.no_bucket_lock:
+        bucket_lock.check(Arch())
+
+    for _ in range(args.generations):
+        gdir = generation_dir(work, gen)
+        data_dir = gdir / "data"
+        challenger = gdir / "challenger.tkn"
+        checkpoint = gdir / "train_state.pt"
+        if not args.dry_run:
+            data_dir.mkdir(parents=True, exist_ok=True)
+
+        print(f"\n=== generation {gen}: data -> {data_dir}"
+              + (f" (self-play with {best})" if best else ""))
+        if run(selfplay_command(args, gen, data_dir, best), args.dry_run) != 0:
+            raise SystemExit(f"self-play failed in generation {gen}")
+
+        print(f"=== generation {gen}: train -> {challenger}"
+              + (f" (warm start {best})" if best else " (from scratch)"))
+        if run(train_command(args, gen, data_dir, challenger, checkpoint, best), args.dry_run) != 0:
+            raise SystemExit(f"training failed in generation {gen}")
+
+        if best is None:
+            verdict = "promoted"
+            promote = True
+            print(f"=== generation {gen}: no incumbent, promoting the first network")
+        else:
+            print(f"=== generation {gen}: SPRT {challenger} vs {best}")
+            rc = run(sprt_command(args, challenger, best), args.dry_run)
+            verdict = sprt_verdict(rc)
+            promote = verdict == "accepted"
+            print(f"=== generation {gen}: verdict {verdict}")
+
+        if args.dry_run:
+            # Assume the gate accepts so the next generation's commands show
+            # the real warm-start and self-play shape.
+            verdict, promote = "dry-run", True
+
+        if promote:
+            if not args.dry_run:
+                out = Path(args.out_net)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(challenger, out)
+                tk_regmodel.register(out, f"loop-gen-{gen:04d}", manifest_path=args.manifest)
+            best = str(Path(args.out_net))
+            state["best_net"] = best
+            state["best_generation"] = gen
+            print(f"=== generation {gen}: promoted -> {args.out_net}")
+        else:
+            print(f"=== generation {gen}: keeping {best}")
+
+        state.setdefault("history", []).append({"generation": gen, "verdict": verdict})
+        state["next_generation"] = gen + 1
+        if not args.dry_run:
+            save_state(state_path, state)
+            prune_generations(work, args.keep)
+        gen += 1
+
+    print(f"\nloop done: {gen} generation(s) processed, best = {best}")
+
+
+if __name__ == "__main__":
+    main()
