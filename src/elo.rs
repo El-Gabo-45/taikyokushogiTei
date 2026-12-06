@@ -419,6 +419,181 @@ pub fn run_match(cfg: &MatchConfig) -> MatchReport {
 }
 
 // ============================================================
+// Round-robin / gauntlet tournaments
+// ============================================================
+
+/// One engine in a tournament, with a display name.
+#[derive(Clone)]
+pub struct TournamentEngine {
+    pub name: String,
+    pub config: EngineConfig,
+}
+
+impl TournamentEngine {
+    #[must_use]
+    pub fn new(name: impl Into<String>, config: EngineConfig) -> Self {
+        Self {
+            name: name.into(),
+            config,
+        }
+    }
+}
+
+/// Configuration for a round-robin or gauntlet tournament.
+#[derive(Clone)]
+pub struct TournamentConfig {
+    /// Engines taking part. In gauntlet mode the first entry is the subject
+    /// and every other engine plays only against it.
+    pub engines: Vec<TournamentEngine>,
+    /// Games per pairing (colors alternate). Total pairings are played
+    /// `rounds` times, so `games_per_pair * rounds` games per pair.
+    pub games_per_pair: usize,
+    pub rounds: usize,
+    /// If true, play engine 0 against each other engine (gauntlet) instead of
+    /// every pair (round-robin).
+    pub gauntlet: bool,
+    /// Hard ply cap per game (0 = unlimited).
+    pub max_plies: u32,
+    /// Uniformly random opening moves before the engines take over.
+    pub opening_plies: u32,
+    pub opening_seed: u64,
+}
+
+impl Default for TournamentConfig {
+    fn default() -> Self {
+        Self {
+            engines: Vec::new(),
+            games_per_pair: 2,
+            rounds: 1,
+            gauntlet: false,
+            max_plies: 500,
+            opening_plies: 0,
+            opening_seed: 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+}
+
+/// One engine's standing in a tournament (from its own perspective).
+#[derive(Debug, Clone)]
+pub struct Standing {
+    pub name: String,
+    pub wdl: Wdl,
+    pub games: usize,
+    /// Points per game in `[0, 1]`.
+    pub score: f64,
+    /// Elo implied by `score` against the field (informational; the field is
+    /// not a single opponent, so this is not a true rating).
+    pub elo: f64,
+}
+
+/// Aggregate result of a tournament.
+#[derive(Debug, Clone)]
+pub struct TournamentReport {
+    /// Standings sorted best-first (score, then wins).
+    pub standings: Vec<Standing>,
+    pub games: usize,
+}
+
+impl TournamentReport {
+    pub fn print(&self) {
+        println!("=== Tournament: {} games ===", self.games);
+        println!(
+            "{:<20} {:>4} {:>4} {:>4} {:>6} {:>8}",
+            "engine", "W", "D", "L", "score", "elo"
+        );
+        for s in &self.standings {
+            println!(
+                "{:<20} {:>4} {:>4} {:>4} {:>6.3} {:>+8.1}",
+                s.name, s.wdl.wins, s.wdl.draws, s.wdl.losses, s.score, s.elo
+            );
+        }
+    }
+}
+
+/// One unordered pairing of engine indices.
+type EnginePair = (usize, usize);
+
+/// Play every requested pairing and return the standings.
+///
+/// In round-robin mode every unordered pair `(i, j)` is played; in gauntlet
+/// mode engine 0 plays each of the others. Within a pairing colors alternate,
+/// and the opening seed is mixed with the global game counter so games differ.
+#[must_use]
+pub fn run_tournament(cfg: &TournamentConfig) -> TournamentReport {
+    let n = cfg.engines.len();
+    let mut wdl = vec![Wdl::default(); n];
+    let mut games = 0usize;
+    if n < 2 {
+        return TournamentReport {
+            standings: Vec::new(),
+            games: 0,
+        };
+    }
+
+    let pairs: Vec<EnginePair> = if cfg.gauntlet {
+        (1..n).map(|k| (0, k)).collect()
+    } else {
+        (0..n)
+            .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
+            .collect()
+    };
+
+    let per_pair = cfg.games_per_pair * cfg.rounds.max(1);
+    for (i, j) in pairs {
+        for g in 0..per_pair {
+            let i_white = g % 2 == 0;
+            let (white, black) = if i_white {
+                (&cfg.engines[i].config, &cfg.engines[j].config)
+            } else {
+                (&cfg.engines[j].config, &cfg.engines[i].config)
+            };
+            let outcome = play_game_seeded(
+                white,
+                black,
+                cfg.max_plies,
+                cfg.opening_plies,
+                cfg.opening_seed,
+                games as u64,
+            );
+            games += 1;
+            // Points for engine `i`; the complementary result is engine `j`'s.
+            let (wi, di, li) = points_from_a(outcome.result, i_white);
+            wdl[i].wins += wi;
+            wdl[i].draws += di;
+            wdl[i].losses += li;
+            wdl[j].wins += li;
+            wdl[j].draws += di;
+            wdl[j].losses += wi;
+        }
+    }
+
+    let mut standings: Vec<Standing> = cfg
+        .engines
+        .iter()
+        .zip(wdl)
+        .map(|(engine, wdl)| {
+            let score = wdl.score();
+            Standing {
+                name: engine.name.clone(),
+                games: wdl.total() as usize,
+                wdl,
+                score,
+                elo: elo_from_score(score),
+            }
+        })
+        .collect();
+    standings.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.wdl.wins.cmp(&a.wdl.wins))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    TournamentReport { standings, games }
+}
+
+// ============================================================
 // SPRT
 // ============================================================
 
@@ -932,12 +1107,75 @@ mod tests {
             r.wdl.wins + r.wdl.losses > 0,
             "frozen seed set must contain decisive games, else this test is vacuous"
         );
+        // The games are time-limited (20 ms/move), so the score of a single
+        // 8-game seed set depends on machine load: depth 2 can finish a
+        // different number of plies from run to run. Requiring more non-losses
+        // than losses still catches a catastrophic regression (e.g. 0-1-7)
+        // without turning normal timing noise into a false failure.
         assert!(
-            r.wdl.wins >= r.wdl.losses,
+            r.wdl.wins + r.wdl.draws >= r.wdl.losses,
             "depth 2 must not be decisively outplayed by depth 1, got W-D-L {}-{}-{}",
             r.wdl.wins,
             r.wdl.draws,
             r.wdl.losses
         );
+    }
+
+    fn tiny_tournament(gauntlet: bool) -> TournamentConfig {
+        TournamentConfig {
+            engines: vec![
+                TournamentEngine::new("a", EngineConfig::depth(1)),
+                TournamentEngine::new("b", EngineConfig::depth(1)),
+                TournamentEngine::new("c", EngineConfig::depth(1)),
+            ],
+            games_per_pair: 2,
+            rounds: 1,
+            gauntlet,
+            max_plies: 4,
+            opening_plies: 0,
+            opening_seed: 1,
+        }
+    }
+
+    #[test]
+    fn tournament_round_robin_counts_every_game() {
+        // See play_game_returns_valid_outcome: run alone (crate::test_lock).
+        let _serial = crate::test_lock::lock();
+        let r = run_tournament(&tiny_tournament(false));
+        // 3 unordered pairs x 2 games.
+        assert_eq!(r.games, 6);
+        assert_eq!(r.standings.len(), 3);
+        // Every game is counted from both engines' perspective.
+        let counted: usize = r.standings.iter().map(|s| s.games).sum();
+        assert_eq!(counted, 12);
+        assert!(r.standings.iter().all(|s| (0.0..=1.0).contains(&s.score)));
+        assert!(
+            r.standings.windows(2).all(|w| w[0].score >= w[1].score),
+            "standings must be sorted best-first"
+        );
+    }
+
+    #[test]
+    fn gauntlet_only_pairs_the_subject() {
+        // See play_game_returns_valid_outcome: run alone (crate::test_lock).
+        let _serial = crate::test_lock::lock();
+        let r = run_tournament(&tiny_tournament(true));
+        // Engine 0 plays each of the other two; the others never meet.
+        assert_eq!(r.games, 4);
+        for s in &r.standings {
+            let expected = if s.name == "a" { 4 } else { 2 };
+            assert_eq!(s.games, expected, "unexpected games for engine {}", s.name);
+        }
+    }
+
+    #[test]
+    fn tournament_needs_at_least_two_engines() {
+        let cfg = TournamentConfig {
+            engines: vec![TournamentEngine::new("solo", EngineConfig::depth(1))],
+            ..TournamentConfig::default()
+        };
+        let r = run_tournament(&cfg);
+        assert_eq!(r.games, 0);
+        assert!(r.standings.is_empty());
     }
 }

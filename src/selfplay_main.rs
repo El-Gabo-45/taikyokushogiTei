@@ -1,4 +1,4 @@
-#![allow(clippy::all)]
+#![allow(clippy::all, clippy::too_many_lines)]
 use taikyokushogi::selfplay::{SelfPlayConfig, run_selfplay};
 
 fn main() {
@@ -33,13 +33,20 @@ fn main() {
     println!("SQLite:        {out_dir_for_print}/games.db");
     println!();
 
-    // Optional flags: --net PATH  --opening-plies N  --seed N  --out DIR
+    // Optional flags: --net PATH  --out DIR  --seed N  --nodes N
+    //                 --opening-plies N  --adjudicate
+    //                 --adjudicate-margin N  --adjudicate-plies N
+    //                 --adjudicate-draw-margin N --adjudicate-draw-plies N
+    //                 --adjudicate-score-margin N --adjudicate-score-plies N
+    //                 --diversity-plies N --top-k K --temperature T
+    //                 --no-dedup --filter-tactical --max-abs-score N
     let flag = |name: &str| {
         args.iter()
             .position(|a| a == name)
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
+    let has_flag = |name: &str| args.iter().any(|a| a == name);
     let net = flag("--net").map(|path| {
         std::sync::Arc::new(taikyokushogi::Network::load(&path).unwrap_or_else(|e| {
             eprintln!("error: cannot load network `{path}`: {e}");
@@ -52,6 +59,39 @@ fn main() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(8),
         seed: flag("--seed").and_then(|v| v.parse().ok()).unwrap_or(1),
+        node_limit: flag("--nodes").and_then(|v| v.parse().ok()).unwrap_or(0),
+        adjudicate: has_flag("--adjudicate"),
+        adjudicate_margin: flag("--adjudicate-margin")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(15_000),
+        adjudicate_plies: flag("--adjudicate-plies")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8),
+        adjudicate_draw_margin: flag("--adjudicate-draw-margin")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        adjudicate_draw_plies: flag("--adjudicate-draw-plies")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        adjudicate_score_margin: flag("--adjudicate-score-margin")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        adjudicate_score_plies: flag("--adjudicate-score-plies")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        top_k: flag("--top-k").and_then(|v| v.parse().ok()).unwrap_or(1),
+        temperature: flag("--temperature")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0),
+        diversity_plies: flag("--diversity-plies")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        dedup: !has_flag("--no-dedup"),
+        // Data keeps tactical positions by default; the trainer filters them.
+        filter_tactical: has_flag("--filter-tactical"),
+        max_abs_score: flag("--max-abs-score")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100_000),
         net,
         num_games,
         num_workers,

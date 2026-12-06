@@ -50,6 +50,11 @@
 //! The game results are deterministic (seeded LCG), so a given invocation
 //! is reproducible. For publishable claims use the SPRT mode with standard
 //! bounds (elo0=0, elo1=10, alpha=0.05, beta=0.10) and many games.
+//!
+//! Exit codes (for unattended loops):
+//!   0  H1 accepted / no SPRT requested (the normal match finished)
+//!   1  H0 accepted (the challenger is not stronger)
+//!   3  inconclusive: games exhausted before either bound was crossed
 
 use taikyokushogi::{Board, GameResult};
 
@@ -304,7 +309,7 @@ fn main() {
                             cfg_a.name, elo1
                         );
                         println!("final: {line}");
-                        return;
+                        std::process::exit(0);
                     }
                     if llr <= lower {
                         println!(
@@ -313,7 +318,7 @@ fn main() {
                             cfg_a.name, elo1
                         );
                         println!("final: {line}");
-                        return;
+                        std::process::exit(1);
                     }
                 }
                 None => println!("{line}"),
@@ -347,4 +352,8 @@ fn main() {
 For a publishable claim: use the sprt=elo0:elo1 mode with many games,"
     );
     println!("or run >= 1000 games and report the confidence interval.");
+    if sprt.is_some() {
+        println!("=== SPRT: INCONCLUSIVE — game budget exhausted before a bound was crossed ===");
+        std::process::exit(3);
+    }
 }

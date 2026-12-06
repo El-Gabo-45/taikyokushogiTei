@@ -549,17 +549,15 @@ fn main() {
         #[cfg(feature = "gpu-wgpu")]
         Some("gpu-train") => {
             let data = rest.first().unwrap_or_else(|| {
-                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples]")
+                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all]")
             });
             let out = rest
                 .get(1)
                 .unwrap_or_else(|| die("usage: nnue gpu-train <data-dir> <out.tkn>"));
             let epochs = rest.get(2).and_then(|v| v.parse().ok()).unwrap_or(2usize);
             let batch = rest.get(3).and_then(|v| v.parse().ok()).unwrap_or(512usize);
-            let max_samples = rest
-                .get(4)
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(2048usize);
+            // 0 = train on every sample in the directory.
+            let max_samples = rest.get(4).and_then(|v| v.parse().ok()).unwrap_or(0usize);
             taikyokushogi::gpu_train::run(
                 std::path::Path::new(data),
                 std::path::Path::new(out),

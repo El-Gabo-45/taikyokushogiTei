@@ -55,6 +55,7 @@
 //!   save <file> | load <file>   save/load the game (TSFEN + moves) as JSON
 //!   selfplay ...                engine-vs-engine games (threads/nets per side)
 //!   match ... | sprt ...        Elo estimate / SPRT between two configs
+//!   tournament ...              round-robin / gauntlet standings
 //!   about | compiler | version  build and configuration info
 //!   quit | exit
 //!
@@ -75,12 +76,12 @@
 use std::fmt::Write;
 use std::io::{BufRead, Write as IoWrite};
 use std::sync::Arc;
-use taikyokushogi::elo::{self, EngineConfig, MatchConfig, Sprt};
+use taikyokushogi::elo::{
+    self, EngineConfig, MatchConfig, Sprt, TournamentConfig, TournamentEngine,
+};
 use taikyokushogi::search::Searcher;
 use taikyokushogi::search::params::SearchConfig;
 use taikyokushogi::{Board, Color, Move};
-
-mod bench_data;
 
 // ── Engine configuration ────────────────────────────────────────
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -711,6 +712,21 @@ fn match_engine_config(
     }
 }
 
+/// Parse one tournament engine spec `name:depth[:movetime_ms]`.
+fn parse_tournament_engine(spec: &str) -> Option<TournamentEngine> {
+    let mut parts = spec.split(':');
+    let name = parts.next()?;
+    let depth: u32 = parts.next()?.parse().ok()?;
+    if name.is_empty() {
+        return None;
+    }
+    let time_ms = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    Some(TournamentEngine::new(
+        name,
+        match_engine_config(depth, time_ms, 1, None),
+    ))
+}
+
 // ── Debug & research commands ──────────────────────────────────
 fn debug_position(board: &Board) {
     let legal = board.legal_moves();
@@ -1054,20 +1070,7 @@ fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
     }
 }
 
-/// Fixed regression positions for `bench search` (see `bench_data`).
-/// Never edit the list in place — the whole point is that the printed
-/// `bench hash` only changes when the engine's behaviour changes.
-use bench_data::BENCH_POSITIONS;
-
-/// FNV-1a, character by character (deterministic across platforms).
-fn fnv1a(h: &mut u64, data: &str) {
-    for b in data.as_bytes() {
-        *h ^= u64::from(*b);
-        *h = h.wrapping_mul(0x0000_0100_0000_01B3);
-    }
-    *h ^= 0x1D;
-}
-
+/// Fixed-width hex prefix used by the network arch hash report.
 fn hex16(hash: &[u8; 32]) -> String {
     let mut s = String::with_capacity(16);
     for b in &hash[..8] {
@@ -1079,55 +1082,10 @@ fn hex16(hash: &[u8; 32]) -> String {
 /// `bench search [depth]` — Stockfish-style deterministic bench: fixed
 /// positions, fixed depth, single-threaded, untimed. Node counts and the
 /// final `bench hash` are bit-reproducible, so diffing that one line
-/// across commits catches accidental functional changes.
+/// across commits catches accidental functional changes. The regression
+/// golden lives in [`taikyokushogi::bench`] and is checked by CI.
 fn bench_search(max_depth: u32) {
-    let mut searcher = taikyokushogi::search::Searcher::with_config(SearchConfig::production());
-    let mut hash = 0x9E37_79B9_7F4A_7C15u64;
-    let mut total_nodes = 0u64;
-    let t0 = std::time::Instant::now();
-    for (i, tsfen) in BENCH_POSITIONS.iter().enumerate() {
-        let mut board = match Board::from_tsfen(tsfen) {
-            Ok(b) => b,
-            Err(e) => {
-                println!("error: bench position {} is invalid: {e}", i + 1);
-                return;
-            }
-        };
-        for depth in 1..=max_depth {
-            let r = board.search_with(&mut searcher, depth, 0);
-            total_nodes += r.nodes;
-            let bm = r
-                .best_move
-                .as_ref()
-                .map(std::string::ToString::to_string)
-                .unwrap_or_default();
-            println!(
-                "pos {} d{}  nodes {:>10}  score {:+7}  best {}",
-                i + 1,
-                depth,
-                r.nodes,
-                r.score,
-                bm
-            );
-            let d = depth.to_string();
-            let sc = r.score.to_string();
-            let nd = r.nodes.to_string();
-            for part in [*tsfen, d.as_str(), sc.as_str(), bm.as_str(), nd.as_str()] {
-                fnv1a(&mut hash, part);
-            }
-        }
-    }
-    println!("───────────────────────────────");
-    println!(
-        "{} positions x depths 1..={}   nodes {}   {:.1}s",
-        BENCH_POSITIONS.len(),
-        max_depth,
-        total_nodes,
-        t0.elapsed().as_secs_f64()
-    );
-    println!(
-        "bench hash {hash:016x}   (diff this line across commits: changes == functional change)"
-    );
+    taikyokushogi::bench::run_with(max_depth, |line| println!("{line}"));
 }
 
 fn status(board: &Board, opt: &Options) {
@@ -1672,6 +1630,78 @@ fn execute_named(
             let r = elo::run_sprt(&cfg, &sprt);
             r.print();
         }
+        "tournament" => {
+            // tournament <name:depth[:movetime_ms]> ... [games N] [rounds N]
+            //            [maxplies N] [open K] [seed S] [gauntlet]
+            let mut cfg = TournamentConfig::default();
+            let mut i = 0;
+            while i < rest.len() {
+                let tok = rest[i];
+                if tok.contains(':') {
+                    if let Some(engine) = parse_tournament_engine(tok) {
+                        cfg.engines.push(engine);
+                    } else {
+                        println!("error: bad engine `{tok}` (expected name:depth[:movetime_ms])");
+                        return true;
+                    }
+                    i += 1;
+                    continue;
+                }
+                let value = rest.get(i + 1).copied();
+                match tok.to_ascii_lowercase().as_str() {
+                    "games" => {
+                        cfg.games_per_pair = value.and_then(|v| v.parse().ok()).unwrap_or(2);
+                        i += 2;
+                    }
+                    "rounds" => {
+                        cfg.rounds = value.and_then(|v| v.parse().ok()).unwrap_or(1);
+                        i += 2;
+                    }
+                    "maxplies" => {
+                        cfg.max_plies = value.and_then(|v| v.parse().ok()).unwrap_or(500);
+                        i += 2;
+                    }
+                    "open" => {
+                        cfg.opening_plies = value.and_then(|v| v.parse().ok()).unwrap_or(0);
+                        i += 2;
+                    }
+                    "seed" => {
+                        cfg.opening_seed = value
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+                        i += 2;
+                    }
+                    "gauntlet" => {
+                        cfg.gauntlet = true;
+                        i += 1;
+                    }
+                    other => {
+                        println!("warning: ignored `{other}`");
+                        i += 1;
+                    }
+                }
+            }
+            if cfg.engines.len() < 2 {
+                println!(
+                    "error: usage `tournament <name:depth[:ms]> <name:depth[:ms]> ... [games N] [rounds N] [maxplies N] [open K] [seed S] [gauntlet]`"
+                );
+                return true;
+            }
+            println!(
+                "tournament: {} engines, {} per pair x {} round(s), max plies {}{}",
+                cfg.engines.len(),
+                cfg.games_per_pair,
+                cfg.rounds,
+                cfg.max_plies,
+                if cfg.gauntlet {
+                    ", gauntlet"
+                } else {
+                    ", round-robin"
+                }
+            );
+            let r = elo::run_tournament(&cfg);
+            r.print();
+        }
         "about" => {
             println!("{}", taikyokushogi::compiler_info());
             println!(
@@ -1714,11 +1744,12 @@ fn execute_named(
         }
         "go" => {
             // Inline overrides, Stockfish-like:
-            //   go depth 5 | movetime 1000 | threads 4 | multipv 5
+            //   go depth 5 | movetime 1000 | nodes 50000 | threads 4 | multipv 5
             //   go searchmoves <mv>...      (or `moves <mv>...`)
             let mut d = opt.depth;
             let mut t = opt.movetime;
             let mut th = opt.threads;
+            let mut nodes = 0u64;
             let mut multipv = 0usize;
             let mut allowed: Vec<Move> = Vec::new();
             let mut args = rest.iter();
@@ -1727,6 +1758,9 @@ fn execute_named(
                     "depth" => d = args.next().and_then(|v| v.parse().ok()).unwrap_or(d),
                     "movetime" | "time" => {
                         t = args.next().and_then(|v| v.parse().ok()).unwrap_or(t);
+                    }
+                    "nodes" => {
+                        nodes = args.next().and_then(|v| v.parse().ok()).unwrap_or(nodes);
                     }
                     "threads" => {
                         th = args
@@ -1765,7 +1799,9 @@ fn execute_named(
             if !allowed.is_empty() {
                 opt.searcher.set_root_moves(&allowed);
             }
+            opt.searcher.set_node_limit(nodes);
             let r = cmd_go(board, opt, d, t, th);
+            opt.searcher.set_node_limit(0);
             let _ = r;
             if multipv > 0 {
                 print_root_candidates(opt, multipv);
@@ -2088,6 +2124,9 @@ fn print_help() {
   sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N]
                               [open K] [seed S] [netA F] [netB F]
                               SPRT test between 2 configs
+  tournament <name:depth[:ms]> ... [games N] [rounds N] [maxplies N]
+                              [open K] [seed S] [gauntlet]
+                              round-robin (or gauntlet) tournament + standings
   setoption depth <N>         engine depth (default 3)
   setoption movetime <MS>     time budget per move (0 = no limit)
   setoption threads <N>       Lazy SMP threads (1..=64, default 1)

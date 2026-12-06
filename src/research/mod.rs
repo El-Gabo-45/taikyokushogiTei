@@ -413,6 +413,20 @@ pub(crate) mod testdb {
                 opening_plies: 2,
                 seed: 7,
                 net: None,
+                node_limit: 0,
+                adjudicate: false,
+                adjudicate_margin: 15_000,
+                adjudicate_plies: 8,
+                adjudicate_draw_margin: 0,
+                adjudicate_draw_plies: 0,
+                adjudicate_score_margin: 0,
+                adjudicate_score_plies: 0,
+                top_k: 1,
+                temperature: 1.0,
+                diversity_plies: 0,
+                dedup: true,
+                filter_tactical: false,
+                max_abs_score: 100_000,
             };
             let mut coord = crate::selfplay::SelfPlayCoordinator::new(config);
             coord.start();

@@ -800,6 +800,42 @@ async fn search_reports_clamped_depth() {
     assert_eq!(body["depth"], 12);
 }
 
+#[tokio::test]
+async fn search_accepts_a_node_budget() {
+    let (_, app) = game();
+    // A tiny hard budget with a generous clock: the search must stop because
+    // of the node cap, not because it ran out of time.
+    let (status, body) = post(
+        &app,
+        "/api/search",
+        json!({"depth": 8, "time_limit": 30000, "nodes": 500}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    let nodes = body["nodes"].as_u64().unwrap();
+    assert!(
+        (1..=2_000).contains(&nodes),
+        "node budget must bound the search, got {nodes}"
+    );
+}
+
+#[tokio::test]
+async fn search_accepts_a_skill_preset() {
+    let (_, app) = game();
+    let (status, body) = post(
+        &app,
+        "/api/search",
+        json!({"time_limit": 30000, "skill": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    // Level 0 caps the search at depth 1 / 200 nodes: it must still answer.
+    assert_eq!(body["depth"], 1);
+    assert!(body["nodes"].as_u64().unwrap() >= 1);
+}
+
 // ============================================================
 // CORS
 // ============================================================

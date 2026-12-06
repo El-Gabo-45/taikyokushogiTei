@@ -18,8 +18,11 @@ use std::path::Path;
 /// Backend used for training: autodiff over `burn::backend::Wgpu`.
 pub type TrainBackend = burn::backend::Autodiff<burn::backend::Wgpu>;
 
-const HEADER: &[u8] = b"TKD1\x01\x00\x00\x00";
-const REC_SIZE: usize = 1 + 1 + 4 + 4 + 2 + 4 + 2;
+const MAGIC: &[u8] = b"TKD1";
+/// v1 fixed prefix up to and including `npc`.
+const REC_V1: usize = 1 + 1 + 4 + 4 + 2 + 4 + 2;
+/// v2 fixed prefix: v1 + best move + capture flag + position hash + `npc`.
+const REC_V2: usize = REC_V1 + 2 + 2 + 1 + 1 + 8;
 
 /// One self-play sample with its piece list.
 /// One (square, piece type, color) entry of a TKD1 sample.
@@ -59,16 +62,27 @@ fn read_samples(dir: &Path) -> Result<SampleList, String> {
     let mut out = Vec::new();
     for path in files {
         let buf = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if buf.len() < 8 || &buf[..8] != HEADER {
-            return Err(format!("{}: not TKD1 v1", path.display()));
+        if buf.len() < 8 || &buf[..4] != MAGIC {
+            return Err(format!("{}: not a TKD1 file", path.display()));
         }
+        let version = read_u16(&buf, 4);
+        let (rec_size, n_offset) = match version {
+            1 => (REC_V1, 16),
+            2 => (REC_V2, 30),
+            other => {
+                return Err(format!(
+                    "{}: unsupported TKD1 version {other}",
+                    path.display()
+                ));
+            }
+        };
         let mut p = 8;
-        while p + REC_SIZE <= buf.len() {
+        while p + rec_size <= buf.len() {
             let stm = buf[p];
             let result = buf[p + 1] as i8;
             let score = read_u32(&buf, p + 2) as i32;
-            let n = read_u16(&buf, p + 16) as usize;
-            p += REC_SIZE;
+            let n = read_u16(&buf, p + n_offset) as usize;
+            p += rec_size;
             if p + 4 * n > buf.len() {
                 return Err(format!("{}: truncated record", path.display()));
             }
@@ -321,10 +335,15 @@ pub fn run(
     }
     let dims = arch.classes * 2 * 1296;
     let sc = 20_000.0f32;
-    // Bound the subset so a quick GPU run does not allocate tens of GB of
-    // dense features (~286 MB per 512-sample batch at 69,984 dims).
-    let max_samples = samples.len().min(max_samples.max(32));
-    let samples = &samples[..max_samples];
+    // `max_samples == 0` uses the whole dataset; a non-zero value bounds the
+    // subset so a quick GPU run does not allocate tens of GB of dense
+    // features (~286 MB per 512-sample batch at 69,984 dims).
+    let used = if max_samples == 0 {
+        samples.len()
+    } else {
+        samples.len().min(max_samples.max(32))
+    };
+    let samples = &samples[..used];
     println!(
         "training on {} samples ({} batches/epoch, batch={})",
         samples.len(),
