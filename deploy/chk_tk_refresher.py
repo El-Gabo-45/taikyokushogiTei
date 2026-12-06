@@ -2,13 +2,17 @@
 """deploy/chk_tk_refresher.py — test teacher refresh."""
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 
 def main():
-    result = subprocess.run(
-        ["python3", "deploy/tk_refresher.py", "--games", "/tmp", "--iterations", "1"],
-        capture_output=True, text=True,
-    )
+    tool = Path(__file__).resolve().with_name("tk_refresher.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(
+            [sys.executable, str(tool), "--games", tmp, "--iterations", "1"],
+            cwd=tmp, capture_output=True, text=True,
+        )
     if result.returncode != 0:
         print("✗ teacher_refresh failed")
         print(result.stderr)

@@ -122,17 +122,45 @@ def read_file(path):
 
 
 def load(paths):
-    """Load files or directories (samples_*.bin) into one `Data`."""
-    files = []
+    """Load files or directories (samples_*.bin) into one `Data`.
+
+    `game_id` is only unique inside one self-play output directory (each run
+    reserves its own range there). When several generation directories are
+    loaded together, their ids are remapped to disjoint ranges so the
+    trainer's by-game split still separates whole games instead of mixing
+    games from different generations that happen to share an id.
+    """
+    # Group by source directory so files sharded from the same self-play run
+    # keep sharing one id range, while different runs get different ranges.
+    groups = {}
     for p in paths:
-        files += sorted(glob.glob(os.path.join(p, "samples_*.bin"))) if os.path.isdir(p) else [p]
-    if not files:
+        if os.path.isdir(p):
+            key = os.path.abspath(p)
+            files = sorted(glob.glob(os.path.join(p, "samples_*.bin")))
+        else:
+            key = os.path.dirname(os.path.abspath(p))
+            files = [p]
+        if files:
+            groups.setdefault(key, []).extend(files)
+    if not groups:
         raise FileNotFoundError("no samples_*.bin files found")
+
     recs, pieces = [], []
-    for f in files:
-        r, p = read_file(f)
-        recs += r
-        pieces += p
+    next_base = 0
+    for files in groups.values():
+        group_recs, group_pieces = [], []
+        max_id = -1
+        for f in files:
+            r, p = read_file(f)
+            group_recs += r
+            group_pieces += p
+            if r:
+                max_id = max(max_id, max(rec[5] for rec in r))
+        base = next_base
+        next_base = base + max_id + 1
+        # game_id is field 5 of the fixed record prefix.
+        recs += [rec[:5] + (base + rec[5],) + rec[6:] for rec in group_recs]
+        pieces += group_pieces
     if not recs:
         raise ValueError("the files contain no samples")
     # The Zobrist hash is an unsigned 64-bit value and does not fit in the
