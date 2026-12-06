@@ -24,6 +24,8 @@ nets/*.tkn
 nets/*.tkn.zst
 nets/*.sha256
 training_data/
+# Iterative-loop work directories (self-play data, checkpoints, candidates).
+gens/
 data/
 # Exception: the WASM backend ships the generated piece database (see
 # examples/dump_pieces.rs) so a plain clone can build without a Rust toolchain.

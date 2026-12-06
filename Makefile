@@ -61,11 +61,41 @@ nnue-train:
 LOOP_WORK  ?= gens
 LOOP_GENS  ?= 3
 LOOP_KEEP  ?= 3
-LOOP_GAMES ?= 200
+LOOP_GAMES ?= 400
 LOOP_DEPTH ?= 3
+LOOP_EPOCHS ?= 10
+LOOP_WORKERS ?= 4
+LOOP_NODES ?= 100000
+LOOP_TEMP  ?= 150
+LOOP_ADJ_MARGIN ?= 200000
+LOOP_TRAIN_WINDOW ?= 3
+LOOP_WARM_LR ?= 5e-4
+LOOP_SPRT_GAMES ?= 400
+LOOP_SPRT_ELO1 ?= 50
+# Empty = self-play node budget; 0 = wall clock; N = explicit node budget.
+LOOP_SPRT_NODES ?=
+# Use the published baseline automatically when it has been downloaded.
+# Pass LOOP_BASELINE= to force a from-scratch run.
+LOOP_BASELINE ?= $(if $(wildcard $(NNUE_BASELINE)),$(NNUE_BASELINE),)
+# LOOP_CALIBRATE=1 recalibrates output buckets from generation 0 data; it
+# changes the architecture hash, so combine it with LOOP_BASELINE=.
+LOOP_CALIBRATE ?=
+LOOP_NO_REGISTER ?=
 LOOP_BALANCE ?=
 nnue-loop:
-	$(PY) training/nnue_loop.py --generations $(LOOP_GENS) --work-dir $(LOOP_WORK) --keep $(LOOP_KEEP) --games $(LOOP_GAMES) --depth $(LOOP_DEPTH) --out-net $(NET) --device $(DEVICE) $(if $(LOOP_BALANCE),--bucket-balance)
+	$(PY) training/nnue_loop.py \
+		--generations $(LOOP_GENS) --work-dir $(LOOP_WORK) --keep $(LOOP_KEEP) \
+		--games $(LOOP_GAMES) --depth $(LOOP_DEPTH) --epochs $(LOOP_EPOCHS) \
+		--workers $(LOOP_WORKERS) --nodes $(LOOP_NODES) --temperature $(LOOP_TEMP) \
+		--adjudicate-margin $(LOOP_ADJ_MARGIN) \
+		--train-window $(LOOP_TRAIN_WINDOW) --warm-lr $(LOOP_WARM_LR) \
+		--sprt-games $(LOOP_SPRT_GAMES) --sprt-elo1 $(LOOP_SPRT_ELO1) \
+		$(if $(LOOP_SPRT_NODES),--sprt-nodes $(LOOP_SPRT_NODES)) \
+		--out-net $(NET) --device $(DEVICE) \
+		$(if $(LOOP_BASELINE),--baseline $(LOOP_BASELINE)) \
+		$(if $(LOOP_CALIBRATE),--calibrate-first-gen) \
+		$(if $(LOOP_NO_REGISTER),--no-register) \
+		$(if $(LOOP_BALANCE),--bucket-balance)
 
 # Re-export a saved float state_dict checkpoint as a validated TKN1 network.
 nnue-export-checkpoint:
