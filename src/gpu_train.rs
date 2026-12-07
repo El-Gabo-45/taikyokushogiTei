@@ -387,7 +387,9 @@ fn warm_start(
 /// Train a network on TKD1 data using the GPU, then save raw TKN1.
 ///
 /// `init` warm-starts from a TKN1 network (dequantised to float) instead of
-/// random weights; it must use the same architecture hash.
+/// random weights; it must use the same architecture hash. `verbose` prints
+/// the loss of every batch so training runs can be debugged without touching
+/// the code.
 ///
 /// # Panics
 ///
@@ -395,7 +397,11 @@ fn warm_start(
 /// # Errors
 ///
 /// Returns a message for unreadable data, bad architecture or a failed save.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::cognitive_complexity
+)]
 // One argument over the default: the six training knobs are passed verbatim
 // from the CLI and bundling them in a struct would add indirection.
 #[allow(clippy::type_complexity)]
@@ -409,6 +415,7 @@ pub fn run(
     max_samples: usize,
     lr: f32,
     init: Option<&Path>,
+    verbose: bool,
 ) -> Result<(), String> {
     let arch = read_arch()?;
     let samples = read_samples(data)?;
@@ -441,10 +448,12 @@ pub fn run(
         println!("warm start: initialized weights from {}", path.display());
     }
     let mut optim = AdamConfig::new().init::<TrainBackend, NnueModel<TrainBackend>>();
+    let mut prev_epoch_mse: Option<f64> = None;
 
     for epoch in 0..epochs {
         let mut loss_sum = 0.0;
         let mut batch_count = 0usize;
+        let mut non_finite = 0usize;
         for chunk in samples.chunks(batch_size) {
             let batch = make_batch(chunk, &arch, 0.7, sc);
             let b = batch.x0.len() / dims;
@@ -463,18 +472,37 @@ pub fn run(
             let pred = model.forward(x0, x1, stm, bucket);
             let loss = pred.sub(target).powf_scalar(2.0).sum();
             let ld = loss.clone().into_data().convert::<f64>();
-            loss_sum += ld.as_slice().unwrap_or(&[]).first().copied().unwrap_or(0.0);
+            let batch_loss: f64 = ld.as_slice().unwrap_or(&[]).first().copied().unwrap_or(0.0);
+            if !batch_loss.is_finite() {
+                non_finite += 1;
+            }
+            loss_sum += batch_loss;
+            if verbose {
+                println!(
+                    "  epoch {}/{epochs} batch {batch_count}: loss {batch_loss:.6}",
+                    epoch + 1
+                );
+            }
             let grads = loss.backward();
             let params = GradientsParams::from_grads(grads, &model);
             model = optim.step(lr as f64, model, params);
             batch_count += 1;
         }
-        println!(
-            "epoch {}/{}: mse={:.5}",
-            epoch + 1,
-            epochs,
-            loss_sum / batch_count.max(1) as f64
-        );
+        let mse = loss_sum / batch_count.max(1) as f64;
+        println!("epoch {}/{}: mse={mse:.5}", epoch + 1, epochs);
+        if non_finite > 0 {
+            eprintln!(
+                "warning: {non_finite}/{batch_count} batches produced non-finite loss; training is unstable (try a lower lr)"
+            );
+        }
+        if let Some(prev) = prev_epoch_mse
+            && (mse - prev).abs() < f64::EPSILON
+        {
+            eprintln!(
+                "warning: epoch loss did not change ({mse:.5}); training may have stalled (try --debug, a different lr, or --init)"
+            );
+        }
+        prev_epoch_mse = Some(mse);
     }
 
     // Quantise the trained float weights and write a standard TKN1 v2 file.

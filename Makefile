@@ -110,8 +110,10 @@ GPU_BATCH  ?= 512
 GPU_SAMPLES ?= 2048
 # Optional TKN1 network to warm-start from (same architecture hash).
 GPU_INIT ?=
+# Pass --debug to print the loss of every batch while training.
+GPU_DEBUG ?=
 nnue-gpu-train:
-	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES) $(GPU_INIT)
+	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES) $(GPU_INIT) $(if $(GPU_DEBUG),--debug)
 
 # GPU setup / detection for the PyTorch pipeline (CUDA/MPS only).
 nnue-gpu-setup:

@@ -367,7 +367,9 @@ optional sixth positional argument is a TKN1 network to warm-start from
 it as `GPU_INIT=nets/old.tkn`. The quick smoke run keeps `GPU_SAMPLES=2048`
 only so it finishes in seconds. The PyTorch pipeline above
 (`--device cuda|mps`) remains the production path where CUDA/MPS is available
-and offers the label gates and checkpoint resume.
+and offers the label gates and checkpoint resume. Pass `--debug` to print
+the loss of every batch while training (handy while debugging a run; it does
+not change the training itself).
 
 Measured on the reference machine for this pipeline — **AMD Radeon RX 570
 (RADV POLARIS10)** through Vulkan, **8 GB VRAM**, 8-core CPU — training on
