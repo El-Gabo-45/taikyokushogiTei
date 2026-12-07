@@ -258,13 +258,13 @@ make nnue-smoke     # full pipeline on 20 tiny games: data -> gate -> GPU train 
 promotion in a loop, keeping the newest `--keep` generation directories:
 
 ```bash
-# Moderate first run (~100k samples): recalibrate buckets from generation 0
+# Moderate first run (~130k samples): recalibrate buckets from generation 0
 # data, train from scratch, promote without a gate (no incumbent).
 make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
     LOOP_GAMES=400 LOOP_WORKERS=6 LOOP_CALIBRATE=1 LOOP_BASELINE= \
     LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
 
-# Second iteration (~1M samples): warm start from the first network.
+# Second iteration (~1.3M samples): warm start from the first network.
 make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
     LOOP_GAMES=4000 LOOP_WORKERS=6 LOOP_TRAIN_WINDOW=0 LOOP_EPOCHS=6 \
     LOOP_BASELINE=nets/tk-test.tkn \
@@ -295,9 +295,12 @@ thresholds to `rules/nnue_arch.json` and re-freezes
 that architecture. `make nnue-loop` uses `NNUE_BASELINE` automatically when
 that file exists; pass `LOOP_BASELINE=` to force a from-scratch run.
 
-Sizing: roughly 250 samples per game with the loop flags, so 400 games ≈ 100k
-samples and 4000 games ≈ 1M (about 34 minutes and ~5.5–6 hours respectively on
-a 6-worker machine, depending on CPU).
+Sizing: roughly 330 samples per game with the loop flags (a measured 4,000-game
+run produced 1,315,366 samples at 336.9 plies/game), so 400 games ≈ 130k
+samples and 4000 games ≈ 1.3M. On a 6-worker machine phase 1 (400 games) took
+about 34 minutes end to end, but phase 2 (4,000 games) needed about 11 hours of
+self-play — budget for roughly double the naive linear estimate, since machine
+load and time budgets vary.
 
 ### Training on a GPU
 
@@ -357,12 +360,28 @@ cargo build --release --features gpu-wgpu --bin nnue
 It reads TKD1 samples, trains the full TKN1 "S" architecture (feature
 transformer, PSQT and the three dense layers) in f32 on the GPU, quantises the
 weights and writes a standard TKN1 v2 file that `Network::load` can use. The
-fifth positional argument is a sample cap (`0` = every sample); the quick
-smoke run keeps `GPU_SAMPLES=2048` so memory stays bounded, and a real run can
-pass `0`. The PyTorch pipeline above (`--device cuda|mps`) remains the
-production path for large runs.
+fifth positional argument is a sample cap (`0` = every sample); batches are
+built one at a time, so a real run can pass `0` over millions of samples. The
+optional sixth positional argument is a TKN1 network to warm-start from
+(required to have the same architecture hash); `make nnue-gpu-train` exposes
+it as `GPU_INIT=nets/old.tkn`. The quick smoke run keeps `GPU_SAMPLES=2048`
+only so it finishes in seconds. The PyTorch pipeline above
+(`--device cuda|mps`) remains the production path where CUDA/MPS is available
+and offers the label gates and checkpoint resume. Pass `--debug` to print
+the loss of every batch while training (handy while debugging a run; it does
+not change the training itself).
 
-(or run the commands in the `Makefile` by hand). Details:
+Measured on the reference machine for this pipeline — **AMD Radeon RX 570
+(RADV POLARIS10)** through Vulkan, **8 GB VRAM**, 8-core CPU — training on
+1,315,366 samples with batch 512 keeps the whole TKD1 corpus in **system RAM
+(~4.6 GB)** plus one dense batch (~0.3 GB), and uses **~1.4 GB of VRAM**.
+Budget at least 8 GB of system RAM for a million-sample corpus (16 GB is
+comfortable); the next batch is built on one CPU core while the GPU trains, so
+a free core matters more than CPU clock. A larger `--batch` grows both the
+transient host buffer (286 MB at 512 × 69,984 f32) and VRAM use.
+
+The steps below apply to both trainers (or run the `Makefile` commands by
+hand). Details:
 
 1. **Data.** `selfplay N depth max_moves workers time_ms --out DIR --opening-plies 8 --seed S [--net F]`.
    The engine is deterministic, so without `--opening-plies` every game is

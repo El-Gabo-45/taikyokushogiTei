@@ -298,7 +298,7 @@ The crate is also a Python extension module (build with maturin, see
 | `taikyokushogi-server` | HTTP server + web GUI (REST API in `src/server/`; build with `--features server`; `--sessions` gives each visitor an isolated game) |
 | `taikyokushogi-cli` | Full user-facing CLI: REPL + argv flags |
 | `taikyokushogi-usi` | USI protocol engine for shogi GUIs / test harnesses |
-| `nnue` | NNUE tool: classes, verify, random-net, dump-positions, `explain` (forward-pass breakdown), bench |
+| `nnue` | NNUE tool: classes, gen-classes, info, verify, random-net, export, gpu, gpu-train, dump-positions, `explain` (forward-pass breakdown), bench, multipv, tree, stability, critical, pieces, ablate (full set printed by the binary with no args) |
 | `debug-cli` | Minimal CLI search harness: best move, score, nodes, time |
 | `selfplay` | Self-play training-data generator for the NNUE pipeline |
 

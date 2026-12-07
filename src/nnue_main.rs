@@ -96,6 +96,11 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(std::string::String::as_str)
 }
 
+#[cfg(feature = "gpu-wgpu")]
+fn has_flag(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name)
+}
+
 fn load(path: &str) -> Network {
     Network::load(path).unwrap_or_else(|e| die(format!("cannot load `{path}`: {e}")))
 }
@@ -549,15 +554,20 @@ fn main() {
         #[cfg(feature = "gpu-wgpu")]
         Some("gpu-train") => {
             let data = rest.first().unwrap_or_else(|| {
-                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all]")
+                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--debug]")
             });
-            let out = rest
-                .get(1)
-                .unwrap_or_else(|| die("usage: nnue gpu-train <data-dir> <out.tkn>"));
+            let out = rest.get(1).unwrap_or_else(|| {
+                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--debug]")
+            });
             let epochs = rest.get(2).and_then(|v| v.parse().ok()).unwrap_or(2usize);
             let batch = rest.get(3).and_then(|v| v.parse().ok()).unwrap_or(512usize);
             // 0 = train on every sample in the directory.
             let max_samples = rest.get(4).and_then(|v| v.parse().ok()).unwrap_or(0usize);
+            let init = rest
+                .get(5)
+                .filter(|s| !s.starts_with("--"))
+                .map(std::path::Path::new);
+            let verbose = has_flag(rest, "--debug");
             taikyokushogi::gpu_train::run(
                 std::path::Path::new(data),
                 std::path::Path::new(out),
@@ -565,6 +575,8 @@ fn main() {
                 batch,
                 max_samples,
                 2e-3,
+                init,
+                verbose,
             )
             .unwrap_or_else(|e| die(e));
         }

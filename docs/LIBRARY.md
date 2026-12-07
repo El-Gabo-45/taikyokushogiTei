@@ -136,7 +136,7 @@ crate-internal.
 | `src/wasm.rs` | WebAssembly bindings (feature `wasm`) |
 | `src/debugging/` | Search/eval introspection utilities (`eval_debug/`, `search_debug/`) |
 | `src/research/` | Research toolkit (audit-2 kit): `ablate`, `critical`, `multipv`, `pieces`, `stability`, `tree` |
-| `src/nnue_main.rs` | NNUE tool: classes, verify, random-net, dump-positions, explain, bench (bin `nnue`) |
+| `src/nnue_main.rs` | NNUE tool dispatch (bin `nnue`): classes, gen-classes, info, verify, random-net, export, gpu, gpu-train, dump-positions, explain, bench, multipv, tree, stability, critical, pieces, ablate (full set printed by the binary with no args) |
 | `src/python.rs` | PyO3 Python bindings (feature-gated) |
 | `src/server/` | axum router, REST handlers, JSON types (`src/main.rs` is the thin launcher) |
 | `src/cli.rs` | Interactive CLI REPL + one-shot commands |
