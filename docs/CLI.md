@@ -279,5 +279,5 @@ The NNUE tool is `cargo run --release --bin nnue --
 subcommand)
 (`export <in.tkn[.zst]> <out.tkn>` re-saves a network as raw TKN1, also handy
 for unpacking a shipped `.tkn.zst`) — see [NNUE.md](NNUE.md). GPU training is
-`nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn]`
+`nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--lr L] [--debug]`
 — see [NNUE.md](NNUE.md#training-on-any-gpu-with-burnwgpu).

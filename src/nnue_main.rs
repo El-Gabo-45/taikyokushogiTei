@@ -554,10 +554,10 @@ fn main() {
         #[cfg(feature = "gpu-wgpu")]
         Some("gpu-train") => {
             let data = rest.first().unwrap_or_else(|| {
-                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--debug]")
+                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--lr L] [--debug]")
             });
             let out = rest.get(1).unwrap_or_else(|| {
-                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--debug]")
+                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--lr L] [--debug]")
             });
             let epochs = rest.get(2).and_then(|v| v.parse().ok()).unwrap_or(2usize);
             let batch = rest.get(3).and_then(|v| v.parse().ok()).unwrap_or(512usize);
@@ -568,13 +568,16 @@ fn main() {
                 .filter(|s| !s.starts_with("--"))
                 .map(std::path::Path::new);
             let verbose = has_flag(rest, "--debug");
+            let lr = flag(rest, "--lr")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2e-3);
             taikyokushogi::gpu_train::run(
                 std::path::Path::new(data),
                 std::path::Path::new(out),
                 epochs,
                 batch,
                 max_samples,
-                2e-3,
+                lr,
                 init,
                 verbose,
             )

@@ -7,7 +7,7 @@
 //! TKN1 v2 network that the engine can load.
 
 use crate::eval::nnue::Network;
-use burn::module::{Module, Param, ParamId};
+use burn::module::{Module, Param};
 use burn::optim::{AdamConfig, GradientsParams, Optimizer};
 use burn::prelude::*;
 use burn::tensor::Distribution;
@@ -222,22 +222,22 @@ struct NnueModel<B: Backend> {
 impl<B: Backend> NnueModel<B> {
     fn init(device: &B::Device, dims: usize, _classes: usize) -> Self {
         let normal = Distribution::Normal(0.0, 0.05);
-        let t = |shape: [usize; 2], d| {
-            Param::initialized(ParamId::new(), Tensor::<B, 2>::random(shape, d, device))
-        };
-        let t3 = |shape: [usize; 3], d| {
-            Param::initialized(ParamId::new(), Tensor::<B, 3>::random(shape, d, device))
-        };
+        // `Param::from_tensor` marks the tensor require_grad. `Param::initialized`
+        // does not: with an autodiff backend that silently produces zero gradients,
+        // so the optimizer never changes any weight.
+        let t = |shape: [usize; 2], d| Param::from_tensor(Tensor::<B, 2>::random(shape, d, device));
+        let t3 =
+            |shape: [usize; 3], d| Param::from_tensor(Tensor::<B, 3>::random(shape, d, device));
         Self {
             ft: t([dims, 256], normal),
-            ft_bias: Param::initialized(ParamId::new(), Tensor::<B, 1>::full([256], 8.0, device)),
-            psqt: Param::initialized(ParamId::new(), Tensor::<B, 2>::zeros([dims, 8], device)),
+            ft_bias: Param::from_tensor(Tensor::<B, 1>::full([256], 8.0, device)),
+            psqt: Param::from_tensor(Tensor::<B, 2>::zeros([dims, 8], device)),
             fc0_w: t3([8, 256, 16], normal),
-            fc0_b: Param::initialized(ParamId::new(), Tensor::<B, 2>::zeros([8, 16], device)),
+            fc0_b: Param::from_tensor(Tensor::<B, 2>::zeros([8, 16], device)),
             fc1_w: t3([8, 16, 32], normal),
-            fc1_b: Param::initialized(ParamId::new(), Tensor::<B, 2>::zeros([8, 32], device)),
+            fc1_b: Param::from_tensor(Tensor::<B, 2>::zeros([8, 32], device)),
             fc2_w: t([8, 32], normal),
-            fc2_b: Param::initialized(ParamId::new(), Tensor::<B, 1>::zeros([8], device)),
+            fc2_b: Param::from_tensor(Tensor::<B, 1>::zeros([8], device)),
         }
     }
 
@@ -308,25 +308,27 @@ impl<B: Backend> NnueModel<B> {
 /// Device of the Wgpu autodiff backend.
 type Dev = <TrainBackend as burn::tensor::backend::BackendTypes>::Device;
 
+// Warm-started params must be require_grad too, or the optimizer receives no
+// gradients (see `NnueModel::init`).
 fn param1(data: Vec<f32>, shape: [usize; 1], device: &Dev) -> Param<Tensor<TrainBackend, 1>> {
-    Param::initialized(
-        ParamId::new(),
-        Tensor::<TrainBackend, 1>::from_data(TensorData::new(data, shape), device),
-    )
+    Param::from_tensor(Tensor::<TrainBackend, 1>::from_data(
+        TensorData::new(data, shape),
+        device,
+    ))
 }
 
 fn param2(data: Vec<f32>, shape: [usize; 2], device: &Dev) -> Param<Tensor<TrainBackend, 2>> {
-    Param::initialized(
-        ParamId::new(),
-        Tensor::<TrainBackend, 2>::from_data(TensorData::new(data, shape), device),
-    )
+    Param::from_tensor(Tensor::<TrainBackend, 2>::from_data(
+        TensorData::new(data, shape),
+        device,
+    ))
 }
 
 fn param3(data: Vec<f32>, shape: [usize; 3], device: &Dev) -> Param<Tensor<TrainBackend, 3>> {
-    Param::initialized(
-        ParamId::new(),
-        Tensor::<TrainBackend, 3>::from_data(TensorData::new(data, shape), device),
-    )
+    Param::from_tensor(Tensor::<TrainBackend, 3>::from_data(
+        TensorData::new(data, shape),
+        device,
+    ))
 }
 
 fn deq_i16(v: &[i16], scale: f32) -> Vec<f32> {
@@ -449,6 +451,7 @@ pub fn run(
     }
     let mut optim = AdamConfig::new().init::<TrainBackend, NnueModel<TrainBackend>>();
     let mut prev_epoch_mse: Option<f64> = None;
+    let mut checked_grads = false;
 
     for epoch in 0..epochs {
         let mut loss_sum = 0.0;
@@ -470,21 +473,49 @@ pub fn run(
             let target =
                 Tensor::<TrainBackend, 1>::from_data(TensorData::new(batch.target, [b]), &device);
             let pred = model.forward(x0, x1, stm, bucket);
-            let loss = pred.sub(target).powf_scalar(2.0).sum();
+            let loss = pred.clone().sub(target).powf_scalar(2.0).sum();
             let ld = loss.clone().into_data().convert::<f64>();
             let batch_loss: f64 = ld.as_slice().unwrap_or(&[]).first().copied().unwrap_or(0.0);
             if !batch_loss.is_finite() {
                 non_finite += 1;
             }
             loss_sum += batch_loss;
-            if verbose {
-                println!(
-                    "  epoch {}/{epochs} batch {batch_count}: loss {batch_loss:.6}",
-                    epoch + 1
-                );
-            }
             let grads = loss.backward();
             let params = GradientsParams::from_grads(grads, &model);
+            // Silent no-op training is worse than a clear failure: with
+            // `Param::initialized` (no require_grad) the optimizer used to get
+            // an empty gradient set on every batch and export a random net.
+            if !checked_grads && params.is_empty() {
+                return Err(
+                    "no gradients reached the optimizer (model parameters are not require_grad)"
+                        .to_string(),
+                );
+            }
+            checked_grads = true;
+            if verbose {
+                // Extra stats (only when debugging): a collapsed or untrained
+                // network shows `grads=0` and a flat, input-independent `pred`.
+                let pd = pred.clone().into_data().convert::<f64>();
+                let pv = pd.as_slice().unwrap_or(&[]);
+                let mut pmin = f64::INFINITY;
+                let mut pmax = f64::NEG_INFINITY;
+                let mut psum = 0.0;
+                for &v in pv {
+                    pmin = pmin.min(v);
+                    pmax = pmax.max(v);
+                    psum += v;
+                }
+                let pmean = if pv.is_empty() {
+                    0.0
+                } else {
+                    psum / pv.len() as f64
+                };
+                println!(
+                    "  epoch {}/{epochs} batch {batch_count}: loss {batch_loss:.6} grads={} pred[{pmin:.4},{pmax:.4}] mean {pmean:.4}",
+                    epoch + 1,
+                    params.len()
+                );
+            }
             model = optim.step(lr as f64, model, params);
             batch_count += 1;
         }

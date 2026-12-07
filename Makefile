@@ -112,8 +112,10 @@ GPU_SAMPLES ?= 2048
 GPU_INIT ?=
 # Pass --debug to print the loss of every batch while training.
 GPU_DEBUG ?=
+# Optional learning rate (default 2e-3), e.g. GPU_LR=1e-4.
+GPU_LR ?=
 nnue-gpu-train:
-	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES) $(GPU_INIT) $(if $(GPU_DEBUG),--debug)
+	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES) $(GPU_INIT) $(if $(GPU_DEBUG),--debug) $(if $(GPU_LR),--lr $(GPU_LR))
 
 # GPU setup / detection for the PyTorch pipeline (CUDA/MPS only).
 nnue-gpu-setup:

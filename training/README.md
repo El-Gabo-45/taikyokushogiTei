@@ -108,7 +108,8 @@ so memory stays constant even for millions of samples. `GPU_INIT=nets/old.tkn`
 warm-starts from an existing network (same architecture hash). It writes the
 same TKN1 v2 format — verify any network with `nnue verify <file>`. See
 [`docs/NNUE.md`](../docs/NNUE.md#training-on-any-gpu-with-burnwgpu). Pass
-`--debug` to print the loss of every batch while training.
+`--debug` to print the loss of every batch while training (including how many
+gradients reached the optimizer); `--lr L` overrides the default 2e-3.
 
 Measured reference run: AMD Radeon RX 570 (RADV POLARIS10, 8 GB VRAM) via
 Vulkan, 1,315,366 samples, batch 512 → ~4.6 GB system RAM for the corpus

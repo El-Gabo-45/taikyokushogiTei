@@ -369,7 +369,11 @@ only so it finishes in seconds. The PyTorch pipeline above
 (`--device cuda|mps`) remains the production path where CUDA/MPS is available
 and offers the label gates and checkpoint resume. Pass `--debug` to print
 the loss of every batch while training (handy while debugging a run; it does
-not change the training itself).
+not change the training itself): the line includes the number of gradients
+that reached the optimizer (`grads=9` is healthy, `grads=0` means no weights
+can change), so a stalled run is obvious. `--lr L` overrides the default
+learning rate of 2e-3 (`make nnue-gpu-train` exposes it as `GPU_LR`). The
+trainer refuses to export a network if the first batch produces no gradients.
 
 Measured on the reference machine for this pipeline — **AMD Radeon RX 570
 (RADV POLARIS10)** through Vulkan, **8 GB VRAM**, 8-core CPU — training on
