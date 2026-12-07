@@ -549,7 +549,7 @@ fn main() {
         #[cfg(feature = "gpu-wgpu")]
         Some("gpu-train") => {
             let data = rest.first().unwrap_or_else(|| {
-                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all]")
+                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn]")
             });
             let out = rest
                 .get(1)
@@ -558,6 +558,7 @@ fn main() {
             let batch = rest.get(3).and_then(|v| v.parse().ok()).unwrap_or(512usize);
             // 0 = train on every sample in the directory.
             let max_samples = rest.get(4).and_then(|v| v.parse().ok()).unwrap_or(0usize);
+            let init = rest.get(5).map(std::path::Path::new);
             taikyokushogi::gpu_train::run(
                 std::path::Path::new(data),
                 std::path::Path::new(out),
@@ -565,6 +566,7 @@ fn main() {
                 batch,
                 max_samples,
                 2e-3,
+                init,
             )
             .unwrap_or_else(|e| die(e));
         }

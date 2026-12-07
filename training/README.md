@@ -102,9 +102,17 @@ network trains in about 6 minutes on one CPU core.
 
 For a GPU that PyTorch cannot use (AMD on RADV/Vulkan, Intel, Metal), the
 Rust trainer runs autodiff on `burn`/Wgpu:
-`make nnue-gpu-train NET=nets/gpu_nnue.tkn GPU_SAMPLES=2048`. It writes the
+`make nnue-gpu-train NET=nets/gpu_nnue.tkn GPU_SAMPLES=2048`. Pass
+`GPU_SAMPLES=0` to train on the whole directory: batches are built on demand,
+so memory stays constant even for millions of samples. `GPU_INIT=nets/old.tkn`
+warm-starts from an existing network (same architecture hash). It writes the
 same TKN1 v2 format — verify any network with `nnue verify <file>`. See
 [`docs/NNUE.md`](../docs/NNUE.md#training-on-any-gpu-with-burnwgpu).
+
+Measured reference run: AMD Radeon RX 570 (RADV POLARIS10, 8 GB VRAM) via
+Vulkan, 1,315,366 samples, batch 512 → ~4.6 GB system RAM for the corpus
+plus ~0.3 GB for the current batch, and ~1.4 GB VRAM. Budget 8 GB+ of RAM for
+a million-sample corpus.
 
 ## Workflow
 
@@ -333,13 +341,13 @@ for each generation:
 ```
 
 ```bash
-# Moderate pipeline test (~100k samples): calibrate from generation 0,
+# Moderate pipeline test (~130k samples): calibrate from generation 0,
 # train from scratch, promote without a gate (there is no incumbent yet).
 make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
     LOOP_GAMES=400 LOOP_WORKERS=6 LOOP_CALIBRATE=1 LOOP_BASELINE= \
     LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
 
-# Second iteration (~1M samples): warm start from the first network and gate.
+# Second iteration (~1.3M samples): warm start from the first network and gate.
 make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
     LOOP_GAMES=4000 LOOP_WORKERS=6 LOOP_TRAIN_WINDOW=0 LOOP_EPOCHS=6 \
     LOOP_BASELINE=nets/tk-test.tkn \
@@ -369,10 +377,12 @@ about 1000; use `--sprt-elo1 30` only with a larger `--sprt-games` (or accept
 that the gate will often be inconclusive). Inconclusive (exit code 3) keeps
 the incumbent and does not promote the challenger.
 
-With the defaults above, self-play produces roughly 250 samples per game, so
-400 games ≈ 100k samples and 4000 games ≈ 1M (about 34 minutes and ~5.5–6 hours
-respectively on a 6-worker machine; phase 1 for 400 games took about 34 min end
-to end, phase 2 for 4,000 games ≈ 5.5–6 h of self-play).
+With the defaults above, self-play produces roughly 330 samples per game (a
+measured 4,000-game run produced 1,315,366 samples at 336.9 plies/game), so
+400 games ≈ 130k samples and 4000 games ≈ 1.3M. On a 6-worker machine phase 1
+for 400 games took about 34 min end to end, while phase 2 for 4,000 games took
+about 11 h of self-play — budget roughly double the naive linear estimate,
+since machine load and time budgets vary.
 
 The loop keeps its position in `gens/loop_state.json`, so re-running continues
 where it stopped. Generation 0 has no incumbent and is promoted directly;

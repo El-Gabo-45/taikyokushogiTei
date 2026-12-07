@@ -108,8 +108,10 @@ GPU_EPOCHS ?= 2
 GPU_BATCH  ?= 512
 # 0 trains on every sample; the default bounds the subset for a quick run.
 GPU_SAMPLES ?= 2048
+# Optional TKN1 network to warm-start from (same architecture hash).
+GPU_INIT ?=
 nnue-gpu-train:
-	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES)
+	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES) $(GPU_INIT)
 
 # GPU setup / detection for the PyTorch pipeline (CUDA/MPS only).
 nnue-gpu-setup:
