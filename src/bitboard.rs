@@ -211,10 +211,10 @@ impl Bitboard1296 {
             // SAFETY: `i + 4 <= words <= U64_COUNT`, so both reads and the
             // write stay inside the arrays.
             unsafe {
-                let a = _mm256_loadu_ps(std::ptr::from_ref(self).cast::<f32>().add((i) / 2));
-                let b = _mm256_loadu_ps(std::ptr::from_ref(other).cast::<f32>().add((i) / 2));
+                let a = _mm256_loadu_ps(std::ptr::from_ref(self).cast::<f32>().add((i) * 2));
+                let b = _mm256_loadu_ps(std::ptr::from_ref(other).cast::<f32>().add((i) * 2));
                 _mm256_storeu_ps(
-                    std::ptr::from_mut(self).cast::<f32>().add((i) / 2),
+                    std::ptr::from_mut(self).cast::<f32>().add((i) * 2),
                     _mm256_and_ps(a, b),
                 );
             }
@@ -523,10 +523,10 @@ impl Bitboard1296 {
             // SAFETY: `i + 4 <= words <= U64_COUNT`; the `f32` reinterpret is
             // deliberate, as `vandps` is the AVX1 way to do a 256-bit AND.
             unsafe {
-                let va = _mm256_loadu_ps(std::ptr::from_ref(a).cast::<f32>().add((i) / 2));
-                let vb = _mm256_loadu_ps(std::ptr::from_ref(b).cast::<f32>().add((i) / 2));
+                let va = _mm256_loadu_ps(std::ptr::from_ref(a).cast::<f32>().add((i) * 2));
+                let vb = _mm256_loadu_ps(std::ptr::from_ref(b).cast::<f32>().add((i) * 2));
                 _mm256_storeu_ps(
-                    std::ptr::from_mut(&mut result).cast::<f32>().add((i) / 2),
+                    std::ptr::from_mut(&mut result).cast::<f32>().add((i) * 2),
                     _mm256_and_ps(va, vb),
                 );
             }

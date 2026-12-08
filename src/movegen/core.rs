@@ -244,6 +244,17 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
                 },
                 moves,
             );
+            let mut write = start;
+            for read in start..moves.len() {
+                let m = moves[read];
+                if m.captured_piece == 0 && m.mid_piece == 0 && m.caps_value == 0 {
+                    if write != read {
+                        moves[write] = m;
+                    }
+                    write += 1;
+                }
+            }
+            moves.truncate(write);
         }
         dedup_piece_range(moves, start);
     }
@@ -290,9 +301,17 @@ pub fn generate_pseudo_legal_captures_into(moves: &mut Vec<Move>, board: &Board)
                 },
                 moves,
             );
-            let first =
-                moves[start..].partition_point(|m| m.caps_value != 0 || m.captured_piece != 0);
-            moves.truncate(start + first);
+            let mut write = start;
+            for read in start..moves.len() {
+                let m = moves[read];
+                if m.captured_piece != 0 || m.mid_piece != 0 || m.caps_value != 0 {
+                    if write != read {
+                        moves[write] = m;
+                    }
+                    write += 1;
+                }
+            }
+            moves.truncate(write);
         } else {
             let mv = pieces::movement(pt);
             gen_special_captures(
@@ -528,6 +547,9 @@ fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
             },
             moves,
         );
+    }
+    if !mv.range_capture.is_empty() {
+        gen_range_capture(s, moves);
     }
     if mv.igui {
         gen_igui(
@@ -914,9 +936,9 @@ fn hook_turn_dirs(mv: &Movement, d: usize) -> &'static [usize] {
     match mv.hook {
         Some(HookType::Orthogonal) => {
             if d == N || d == S {
-                &HOOK_ORTHO_NS
-            } else {
                 &HOOK_ORTHO_EW
+            } else {
+                &HOOK_ORTHO_NS
             }
         }
         Some(HookType::Diagonal) => match d {
