@@ -555,7 +555,11 @@ pub async fn get_engine_info(SessionGame(game): SessionGame) -> Json<EngineInfoR
         "quiescence",
     ];
     let list = piece_list();
-    let royal = list.pieces.iter().filter(|p| p.is_royal).count();
+    let royal = list
+        .pieces
+        .iter()
+        .filter(|p| p.status_flags.is_royal)
+        .count();
     let state = game
         .lock()
         .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
@@ -592,11 +596,15 @@ fn piece_response(p: &crate::PieceInfo) -> PieceInfoResponse {
         promotes_to: p.promotes_to.map(std::string::ToString::to_string),
         slide_directions: p.slide_directions,
         jump_destinations: p.jump_destinations,
-        has_hook: p.flags.has_hook(),
+        movement_flags: crate::server::types::PieceInfoMovementFlags {
+            has_hook: p.flags.has_hook(),
+            has_range_capture: p.flags.has_range_capture(),
+        },
         area_steps: p.area_steps,
-        has_range_capture: p.flags.has_range_capture(),
-        has_igui: p.flags.has_igui(),
-        is_royal: p.flags.is_royal(),
+        status_flags: crate::server::types::PieceInfoStatusFlags {
+            has_igui: p.flags.has_igui(),
+            is_royal: p.flags.is_royal(),
+        },
         betza: p.betza.map(std::string::ToString::to_string),
         slides: p.slides.clone(),
         jumps: p.jumps.clone(),

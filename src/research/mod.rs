@@ -132,7 +132,6 @@ pub(crate) fn load_position(args: &[String]) -> Result<PositionNet, String> {
 /// move — once a move is applied, `evaluate()` speaks for the opponent, so it
 /// is negated. Ties are broken by move string so the ordering (and every
 /// downstream tool) is deterministic.
-#[allow(dead_code)]
 pub(crate) fn static_move_scores(board: &mut crate::Board) -> Vec<ScoredMove> {
     let mut out: Vec<ScoredMove> = board
         .legal_moves()
@@ -436,14 +435,6 @@ pub(crate) mod testdb {
 }
 
 #[cfg(all(test, feature = "research-db"))]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
 

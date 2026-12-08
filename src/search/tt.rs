@@ -352,14 +352,6 @@ impl Default for Tt {
 }
 
 #[cfg(test)]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
 
@@ -432,9 +424,9 @@ mod tests {
                 in_check: false,
             },
         );
-        let hit = tt
-            .probe(0xDEAD_BEEF)
-            .expect("entry must be found after resize");
+        let Some(hit) = tt.probe(0xDEAD_BEEF) else {
+            panic!("entry must be found after resize");
+        };
         assert_eq!(hit.score, 42);
         assert_eq!(hit.best_move, 7);
         tt.resize_mb(before);
