@@ -2146,14 +2146,6 @@ default network, exactly as in the server and USI front-end."
     );
 }
 
-#[allow(dead_code)]
-fn main() {
-    run_with_args(
-        &std::env::args().skip(1).collect::<Vec<_>>(),
-        "taikyokushogi-cli",
-    );
-}
-
 pub fn run_with_args(raw_args: &[String], program_name: &str) {
     let args = match parse_args(raw_args) {
         Ok(a) => a,

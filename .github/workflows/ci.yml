@@ -284,6 +284,14 @@ jobs:
         run: ./gradlew assembleDebug
         working-directory: android-legacy
 
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('android-legacy/app/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
       - name: Test legacy update notice UI
         run: ./gradlew testAndroid50Arm64DebugUnitTest
         working-directory: android-legacy

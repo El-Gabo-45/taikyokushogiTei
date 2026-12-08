@@ -1,4 +1,3 @@
-#![allow(clippy::all)]
 //! Move scoring and packing for move ordering.
 //!
 //! Priority ladder: 1) TT/hash move, 2) root hint, 3) tactical MVV-LVA,
@@ -39,24 +38,23 @@ pub(crate) fn is_tactical(m: &Move) -> bool {
         || (m.range_cap && m.caps_value != 0)
 }
 
+/// Context for move ordering. Bundles search config/heuristics so
+/// `score_move` doesn't need a long argument list.
+#[derive(Clone, Copy)]
+pub(crate) struct MoveOrderCtx<'a> {
+    pub cfg: SearchConfig,
+    pub heur: &'a Heuristics,
+    pub tt_move: u32,
+    pub depth: u32,
+    pub values: &'static [i32; 512],
+}
+
 /// Priority: 1) Hash move (TT)  2) MVV-LVA captures  3) Killers
 /// 4) History  5) Counter
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub(crate) fn score_move(
-    cfg: SearchConfig,
-    heur: &Heuristics,
-    m: &Move,
-    tt_move: u32,
-    hist: i32,
-    cntr: i32,
-    depth: u32,
-    values: &'static [i32; 512],
-) -> i32 {
+pub(crate) fn score_move(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32, cntr: i32) -> i32 {
     let packed = m_pack(m);
     // 1) Hash move (from TT)
-    if packed == tt_move {
+    if packed == ctx.tt_move {
         return params::TT_MOVE_SCORE;
     }
     // 2) Captures: MVV-LVA
@@ -65,11 +63,11 @@ pub(crate) fn score_move(
         let mut captures_royal = false;
         if m.captured_piece != 0 {
             captures_royal |= pieces::is_royal(m.captured_piece);
-            score += values[m.captured_piece as usize] * 100;
+            score += ctx.values[m.captured_piece as usize] * 100;
         }
         if m.mid_piece != 0 {
             captures_royal |= pieces::is_royal(m.mid_piece);
-            score += values[m.mid_piece as usize] * 100;
+            score += ctx.values[m.mid_piece as usize] * 100;
         }
         if m.range_cap && m.caps_value != 0 {
             score += m.caps_value * 100;
@@ -86,22 +84,22 @@ pub(crate) fn score_move(
         }
         // Capture history: tactical moves accumulate butterfly-history weight
         // too, so repeated successful captures steer later ordering decisions.
-        if cfg.history_heuristic {
+        if ctx.cfg.history_heuristic {
             score += hist;
         }
         return score;
     }
     // 3) Killer moves
-    if cfg.killer_moves {
-        let kscore = heur.killer_score(depth, packed);
+    if ctx.cfg.killer_moves {
+        let kscore = ctx.heur.killer_score(ctx.depth, packed);
         if kscore > 0 {
             return kscore;
         }
     }
     // 4) History heuristic
     // 5) Counter move heuristic
-    let history = if cfg.history_heuristic { hist } else { 0 };
-    let counter = if cfg.counter_moves { cntr } else { 0 };
+    let history = if ctx.cfg.history_heuristic { hist } else { 0 };
+    let counter = if ctx.cfg.counter_moves { cntr } else { 0 };
     history + counter
 }
 
@@ -148,21 +146,46 @@ mod tests {
         cfg.killer_moves = false;
         cfg.history_heuristic = false;
         cfg.counter_moves = false;
-        assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 0);
+        let ctx = MoveOrderCtx {
+            cfg,
+            heur: &heur,
+            tt_move: 0,
+            depth: 5,
+            values,
+        };
+        assert_eq!(score_move(ctx, &m, 1000, 2000), 0);
 
         cfg.killer_moves = true;
-        assert_eq!(
-            score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values),
-            params::KILLER1_SCORE
-        );
+        let ctx = MoveOrderCtx {
+            cfg,
+            heur: &heur,
+            tt_move: 0,
+            depth: 5,
+            values,
+        };
+        assert_eq!(score_move(ctx, &m, 1000, 2000), params::KILLER1_SCORE);
 
         cfg.killer_moves = false;
         cfg.history_heuristic = true;
-        assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 1000);
+        let ctx = MoveOrderCtx {
+            cfg,
+            heur: &heur,
+            tt_move: 0,
+            depth: 5,
+            values,
+        };
+        assert_eq!(score_move(ctx, &m, 1000, 2000), 1000);
 
         cfg.history_heuristic = false;
         cfg.counter_moves = true;
-        assert_eq!(score_move(cfg, &heur, &m, 0, 1000, 2000, 5, values), 2000);
+        let ctx = MoveOrderCtx {
+            cfg,
+            heur: &heur,
+            tt_move: 0,
+            depth: 5,
+            values,
+        };
+        assert_eq!(score_move(ctx, &m, 1000, 2000), 2000);
     }
 
     #[test]
@@ -170,6 +193,13 @@ mod tests {
         let values = piece_vals();
         let heur = Heuristics::new();
         let cfg = SearchConfig::minimal();
+        let ctx = MoveOrderCtx {
+            cfg,
+            heur: &heur,
+            tt_move: 0,
+            depth: 5,
+            values,
+        };
 
         // A range capture that sweeps a lot of material: `caps_value * 100`
         // dominates the old 2M TT/3M root bands on a 36x36 board.
@@ -177,12 +207,12 @@ mod tests {
         sweep.range_cap = true;
         sweep.caps_value = 3_000_000;
         sweep.captured_piece = 1;
-        let sweep_score = score_move(cfg, &heur, &sweep, 0, 0, 0, 5, values);
+        let sweep_score = score_move(ctx, &sweep, 0, 0);
 
         // A royal capture (CP = piece type 29, value 50000).
         let mut royal = Move::simple(2, 3);
         royal.captured_piece = 29;
-        let royal_score = score_move(cfg, &heur, &royal, 0, 0, 0, 5, values);
+        let royal_score = score_move(ctx, &royal, 0, 0);
 
         assert!(
             royal_score > sweep_score,
@@ -192,13 +222,17 @@ mod tests {
             params::ROOT_HINT_SCORE > royal_score,
             "root hint must stay above royal captures"
         );
-        assert!(
-            params::TT_MOVE_SCORE > params::ROOT_HINT_SCORE,
-            "TT move must stay the highest band"
-        );
+        const { assert!(params::TT_MOVE_SCORE > params::ROOT_HINT_SCORE) };
 
         // The hash move is always first, even over a royal capture.
-        let tt_score = score_move(cfg, &heur, &royal, m_pack(&royal), 0, 0, 5, values);
+        let tt_ctx = MoveOrderCtx {
+            cfg,
+            heur: &heur,
+            tt_move: m_pack(&royal),
+            depth: 5,
+            values,
+        };
+        let tt_score = score_move(tt_ctx, &royal, 0, 0);
         assert!(tt_score > royal_score);
     }
 }

@@ -314,12 +314,6 @@ impl Board {
         self.hash ^= zobrist_piece_key(pt, sq, color);
     }
 
-    #[inline]
-    #[allow(dead_code)]
-    pub fn at(&self, sq: usize) -> Cell {
-        self.cells[sq]
-    }
-
     /// Apply a move to the board, updating all incremental state.
     ///
     /// # Safety / Panics
