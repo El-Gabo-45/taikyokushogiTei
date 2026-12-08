@@ -20,14 +20,13 @@ build, single-threaded search. These numbers are self-referential — they
 describe how much stronger one depth is than another *under these exact
 conditions*; they are not comparable to external rating lists.
 
-The report below is historical: it was measured with engine version `1.0.2`
-on 2026-11-14. It does not characterize the current engine; `5.1.5` was the
-source version when this note was added. Refresh it with `make strength`
-before using it as an estimate of the current checkout; the full default run
-is intentionally more expensive than a smoke test.
+The report below is historical: it was measured with engine version `6.1.6`
+on 2026-12-08. It does not characterize the current engine; refresh it with
+`make strength` before using it as an estimate of the current checkout; the
+full default run is intentionally more expensive than a smoke test.
 
 <!-- elo-report:begin -->
-Ladder measured 2026-11-14 (1.0.2) — 40 games per rung, movetime 300 ms, 8 opening plies, 1 thread(s), ply cap 250. Evaluator: hand-crafted. Depth 1 is the 0-Elo anchor.
+Ladder measured 2026-12-08 (6.1.6) — 40 games per rung, movetime 300 ms, 8 opening plies, 1 thread(s), ply cap 250. Evaluator: hand-crafted. Depth 1 is the 0-Elo anchor.
 
 | Depth | W-D-L vs previous | Pair Elo | Cumulative Elo (95% CI) |
 | --- | --- | --- | --- |

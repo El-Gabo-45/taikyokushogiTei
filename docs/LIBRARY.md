@@ -4,7 +4,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-taikyokushogi = "3.4"
+taikyokushogi = "6.1"
 ```
 
 ```rust
