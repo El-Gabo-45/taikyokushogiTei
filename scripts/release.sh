@@ -176,6 +176,22 @@ else
     bash scripts/ci-check.sh
 fi
 
+# ── Ruff (Python lint) ─────────────────────────────────────────────────────
+step "python: ruff check ."
+if command -v ruff >/dev/null 2>&1; then
+    ruff check .
+else
+    echo "    ruff SKIPPED (run 'make python-setup' to install Ruff)"
+fi
+
+# ── Biome (JS/JSON format + lint) ──────────────────────────────────────────
+step "javascript/json: Biome"
+if [ -x node_modules/.bin/biome ]; then
+    npx --no-install biome ci .
+else
+    echo "    biome SKIPPED (run npm ci in the repository root)"
+fi
+
 # ── 2) bump version files ──────────────────────────────────────────────────
 # ── 2) bump version files and every tracked text reference ─────────────────
 step "bump: $CUR -> $VERSION (Cargo + web + tracked text references)"
