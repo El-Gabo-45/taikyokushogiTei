@@ -1030,14 +1030,6 @@ pub fn run_selfplay(config: Option<SelfPlayConfig>) {
 }
 
 #[cfg(all(test, feature = "research-db"))]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
 
@@ -1075,8 +1067,11 @@ mod tests {
             crate::search::clear_default_searcher();
             crate::search::set_node_limit(cfg.node_limit);
             let mut rng = SplitMix(seed);
-            let (played, label, _, _) =
-                SelfPlayWorker::pick_move(&mut board, &cfg, &mut rng, 0).expect("legal position");
+            let Some((played, label, _, _)) =
+                SelfPlayWorker::pick_move(&mut board, &cfg, &mut rng, 0)
+            else {
+                panic!("legal position");
+            };
             crate::search::set_node_limit(0);
 
             // Repeat the identical search from a clean state: `label` must be
@@ -1165,7 +1160,9 @@ mod tests {
             0,
             "missing state file means ids start at 0"
         );
-        write_next_game_id(&dir, 42).expect("game id file must be writable");
+        if let Err(e) = write_next_game_id(&dir, 42) {
+            panic!("game id file must be writable: {e}");
+        }
         assert_eq!(read_next_game_id(&dir), 42);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1180,18 +1177,21 @@ mod tests {
         for _ in 0..2 {
             let mut coord = SelfPlayCoordinator::new(tiny_config(&dir));
             coord.start();
-            coord.wait().expect("both runs must succeed");
+            if let Err(e) = coord.wait() {
+                panic!("both runs must succeed: {e}");
+            }
         }
-        let conn = rusqlite::Connection::open(format!("{dir}/games.db")).unwrap();
+        let conn = rusqlite::Connection::open(format!("{dir}/games.db"))
+            .unwrap_or_else(|e| panic!("open db: {e}"));
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))
-            .unwrap();
+            .unwrap_or_else(|e| panic!("query count: {e}"));
         assert_eq!(count, 4, "both runs' games must be persisted");
         let (min, max): (i64, i64) = conn
             .query_row("SELECT MIN(id), MAX(id) FROM games", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
-            .unwrap();
+            .unwrap_or_else(|e| panic!("query minmax: {e}"));
         assert_eq!(
             (min, max),
             (0, 3),
@@ -1199,7 +1199,7 @@ mod tests {
         );
         // And the sample writer must not have overwritten run 1's files.
         let samples: usize = std::fs::read_dir(&dir)
-            .unwrap()
+            .unwrap_or_else(|e| panic!("read_dir: {e}"))
             .filter_map(std::result::Result::ok)
             .filter(|e| e.file_name().to_string_lossy().starts_with("samples_"))
             .count();
@@ -1213,14 +1213,16 @@ mod tests {
     #[test]
     fn writer_failure_is_reported_not_silenced() {
         let dir = scratch("writerfail");
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
         let blocker = format!("{dir}/not_a_dir");
-        std::fs::write(&blocker, b"x").unwrap();
+        std::fs::write(&blocker, b"x").unwrap_or_else(|e| panic!("write blocker: {e}"));
         let mut cfg = tiny_config(&blocker);
         cfg.sqlite_path = None;
         let mut coord = SelfPlayCoordinator::new(cfg);
         coord.start();
-        let err = coord.wait().expect_err("writer failure must surface");
+        let Err(err) = coord.wait() else {
+            panic!("writer failure must surface")
+        };
         assert!(
             err.contains("cannot create output dir"),
             "the write error must reach the coordinator: {err}"
