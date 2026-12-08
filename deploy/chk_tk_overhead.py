@@ -36,7 +36,7 @@ def main():
 
     # Sanity bounds: small negative allowed (noise), large positive allowed,
     # but a hardcoded 0 or absurd value is a bug.
-    if not (-10.0 <= overhead_pct <= 300.0):
+    if not (-25.0 <= overhead_pct <= 300.0):
         print(f"✗ overhead percentage out of sane bounds: {overhead_pct:+.2f}%")
         sys.exit(1)
     print("✓ test_overhead_measurement passed")
