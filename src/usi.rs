@@ -111,6 +111,41 @@ struct MultiPvInfo<'a> {
     mv: &'a crate::types::Move,
 }
 
+#[derive(Clone, Copy)]
+struct SearchReport<'a> {
+    sink: &'a Arc<dyn UsiSink>,
+    searcher: &'a Searcher,
+    result: &'a crate::search::SearchResult,
+    depth: u32,
+    nodes: u64,
+    time_ms: u64,
+    multipv: usize,
+}
+
+fn emit_search_report(r: SearchReport<'_>) {
+    if r.multipv > 1 {
+        for (rank, (mv, score)) in r
+            .searcher
+            .root_candidates(r.multipv)
+            .into_iter()
+            .enumerate()
+        {
+            r.sink.send(&format_multipv(MultiPvInfo {
+                depth: r.depth,
+                nodes: r.nodes,
+                time_ms: r.time_ms,
+                rank: rank + 1,
+                score,
+                mv: &mv,
+            }));
+        }
+    }
+    match &r.result.best_move {
+        Some(m) => r.sink.send(&format!("bestmove {}", usi_move_str(m))),
+        None => r.sink.send("bestmove resign"),
+    }
+}
+
 /// Render one `info ... multipv K` line for analysis output.
 fn format_multipv(info: MultiPvInfo<'_>) -> String {
     let MultiPvInfo {
@@ -602,7 +637,6 @@ impl UsiEngine {
         self.send("usiok");
     }
 
-    #[allow(clippy::too_many_lines)]
     fn cmd_setoption(&mut self, rest: &[&str]) {
         // `setoption name <id> [value <x>]` — the value may contain spaces
         // (network file paths).
@@ -619,85 +653,91 @@ impl UsiEngine {
         } else {
             Some(after.join(" ")) // tolerate a missing `value` keyword
         };
-        let val = value.unwrap_or_default();
-        match name.to_ascii_lowercase().as_str() {
-            "threads" => match val.trim().parse::<usize>() {
+        self.apply_setoption(&name.to_ascii_lowercase(), value.unwrap_or_default().trim());
+    }
+
+    fn apply_setoption(&mut self, name: &str, val: &str) {
+        match name {
+            "threads" => match val.parse::<usize>() {
                 Ok(n) if n >= 1 => self.threads = n.min(crate::search::MAX_THREADS),
                 _ => self.send("info string setoption Threads: expected a number >= 1"),
             },
-            "hash" => match val.trim().parse::<usize>() {
-                Ok(mb) => {
-                    let mb = mb.max(16);
-                    if self.job.is_some() {
-                        self.send("info string setoption Hash ignored while searching");
-                    } else {
-                        let actual = self
-                            .searcher
-                            .get_or_insert_with(Searcher::new)
-                            .set_hash_mb(mb);
-                        self.send(&format!("info string hash = {actual} MiB"));
-                    }
-                }
-                Err(_) => self.send("info string setoption Hash: expected a MiB number"),
-            },
-            "depthlimit" => match val.trim().parse::<u32>() {
+            "hash" => self.setopt_hash(val),
+            "depthlimit" => match val.parse::<u32>() {
                 Ok(d) => self.depth_limit = d.min(32),
                 Err(_) => self.send("info string setoption DepthLimit: expected a number >= 0"),
             },
-            "multipv" => match val.trim().parse::<usize>() {
+            "multipv" => match val.parse::<usize>() {
                 Ok(n) => self.multipv = n.clamp(1, 10),
                 Err(_) => self.send("info string setoption MultiPV: expected a number 1..=10"),
             },
-            "skilllevel" | "skill" => match val.trim().parse::<u32>() {
-                Ok(n) => {
-                    self.skill_level = n.min(20);
-                    self.send(&format!(
-                        "info string SkillLevel = {} ({})",
-                        self.skill_level,
-                        if self.skill_level >= 20 {
-                            "full strength".to_string()
-                        } else {
-                            format!(
-                                "max depth {}, node budget {}",
-                                skill_depth_limit(self.skill_level),
-                                skill_node_limit(self.skill_level)
-                            )
-                        }
-                    ));
-                }
-                Err(_) => self.send("info string setoption SkillLevel: expected a number 0..=20"),
-            },
-            "networkfile" => {
-                let path = val.trim();
-                if path.is_empty() || path.eq_ignore_ascii_case("none") {
-                    self.net = None;
-                    self.board.set_network(None);
-                } else {
-                    match Network::load(path) {
-                        Ok(n) => {
-                            let net = Arc::new(n);
-                            self.net = Some(net.clone());
-                            self.board.set_network(Some(net));
-                        }
-                        Err(e) => {
-                            self.send(&format!(
-                                "info string cannot load network `{path}`: {e} (keeping the previous evaluator)"
-                            ));
-                        }
-                    }
-                }
-            }
+            "skilllevel" | "skill" => self.setopt_skill(val),
+            "networkfile" => self.setopt_network(val),
             "ponder" => {
-                self.ponder = val.trim().eq_ignore_ascii_case("true");
+                self.ponder = val.eq_ignore_ascii_case("true");
                 if self.ponder {
-                    self.send(
-                        "info string Ponder on: this engine never announces a ponder move, but `go ponder`/`ponderhit` are honored",
-                    );
+                    self.send("info string Ponder on: this engine never announces a ponder move, but `go ponder`/`ponderhit` are honored");
                 }
             }
-            other => {
-                self.send(&format!("info string unknown option `{other}`"));
+            other => self.send(&format!("info string unknown option `{other}`")),
+        }
+    }
+
+    fn setopt_hash(&mut self, val: &str) {
+        match val.parse::<usize>() {
+            Ok(mb) => {
+                let mb = mb.max(16);
+                if self.job.is_some() {
+                    self.send("info string setoption Hash ignored while searching");
+                } else {
+                    let actual = self
+                        .searcher
+                        .get_or_insert_with(Searcher::new)
+                        .set_hash_mb(mb);
+                    self.send(&format!("info string hash = {actual} MiB"));
+                }
             }
+            Err(_) => self.send("info string setoption Hash: expected a MiB number"),
+        }
+    }
+
+    fn setopt_skill(&mut self, val: &str) {
+        match val.parse::<u32>() {
+            Ok(n) => {
+                self.skill_level = n.min(20);
+                let detail = if self.skill_level >= 20 {
+                    "full strength".to_string()
+                } else {
+                    format!(
+                        "max depth {}, node budget {}",
+                        skill_depth_limit(self.skill_level),
+                        skill_node_limit(self.skill_level)
+                    )
+                };
+                self.send(&format!(
+                    "info string SkillLevel = {} ({detail})",
+                    self.skill_level
+                ));
+            }
+            Err(_) => self.send("info string setoption SkillLevel: expected a number 0..=20"),
+        }
+    }
+
+    fn setopt_network(&mut self, val: &str) {
+        if val.is_empty() || val.eq_ignore_ascii_case("none") {
+            self.net = None;
+            self.board.set_network(None);
+            return;
+        }
+        match Network::load(val) {
+            Ok(n) => {
+                let net = Arc::new(n);
+                self.net = Some(net.clone());
+                self.board.set_network(Some(net));
+            }
+            Err(e) => self.send(&format!(
+                "info string cannot load network `{val}`: {e} (keeping the previous evaluator)"
+            )),
         }
     }
 
@@ -827,13 +867,10 @@ impl UsiEngine {
     /// Spawn a background search. The thread owns the searcher (and a clone
     /// of the position) until it finishes; [`UsiEngine::join_search`] waits
     /// for it and parks the searcher back on the engine.
-    #[allow(clippy::too_many_lines)]
     fn start_search(&mut self, depth: u32, budget_ms: u64, ponder: bool, params: GoParams) {
         let mut searcher = self.searcher.take().unwrap_or_default();
         searcher.set_node_limit(params.nodes.unwrap_or(0));
         let multipv = self.multipv;
-        // Stockfish-style `go searchmoves`: restrict the root list. Tokens that
-        // do not parse in this position are simply ignored.
         if !params.searchmoves.is_empty() {
             let allowed: Vec<_> = params
                 .searchmoves
@@ -846,21 +883,13 @@ impl UsiEngine {
         }
         let mut board = self.board.clone();
         board.set_network(self.net.clone());
-        let threads = self.threads;
-        let sink_main = self.sink.clone();
-        let sink_iter = self.sink.clone();
+        let (threads, sink_main, sink_iter) = (self.threads, self.sink.clone(), self.sink.clone());
         let stop = Arc::new(AtomicBool::new(false));
-        // A ponder search never reports a move: it is either discarded on
-        // `stop` or superseded by the `ponderhit` restart (which runs its own
-        // reportable search).
         let silent = Arc::new(AtomicBool::new(ponder));
         let (stop_thread, silent_thread) = (stop.clone(), silent.clone());
         let handle = std::thread::Builder::new()
             .name("usi-search".into())
             .spawn(move || {
-                // Final-completed-iteration telemetry, reused for the MultiPV
-                // report after the search (the per-iteration callback already
-                // streamed the single-PV lines while it ran).
                 let last_depth = Arc::new(std::sync::atomic::AtomicU32::new(0));
                 let last_nodes = Arc::new(std::sync::atomic::AtomicU64::new(0));
                 let last_time = Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -881,27 +910,18 @@ impl UsiEngine {
                     },
                 );
                 if !silent_thread.load(Ordering::Relaxed) {
-                    if multipv > 1 {
-                        let final_depth = last_depth.load(Ordering::Relaxed).max(1);
-                        let final_nodes = last_nodes.load(Ordering::Relaxed).max(result.nodes);
-                        let final_time = last_time.load(Ordering::Relaxed).max(result.time_ms);
-                        for (rank, (mv, score)) in
-                            searcher.root_candidates(multipv).into_iter().enumerate()
-                        {
-                            sink_main.send(&format_multipv(MultiPvInfo {
-                                depth: final_depth,
-                                nodes: final_nodes,
-                                time_ms: final_time,
-                                rank: rank + 1,
-                                score,
-                                mv: &mv,
-                            }));
-                        }
-                    }
-                    match &result.best_move {
-                        Some(m) => sink_main.send(&format!("bestmove {}", usi_move_str(m))),
-                        None => sink_main.send("bestmove resign"),
-                    }
+                    let final_depth = last_depth.load(Ordering::Relaxed).max(1);
+                    let final_nodes = last_nodes.load(Ordering::Relaxed).max(result.nodes);
+                    let final_time = last_time.load(Ordering::Relaxed).max(result.time_ms);
+                    emit_search_report(SearchReport {
+                        sink: &sink_main,
+                        searcher: &searcher,
+                        result: &result,
+                        depth: final_depth,
+                        nodes: final_nodes,
+                        time_ms: final_time,
+                        multipv,
+                    });
                 }
                 searcher
             })
