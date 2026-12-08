@@ -12,7 +12,10 @@ import { describeSearch, telemetrySeries } from "./telemetry";
 
 type Dollar = <T extends HTMLElement = HTMLElement>(id: string) => T;
 
-export function setupDiagnostics(state: GameState, $: Dollar): { toggleDevTools: () => void } {
+export function setupDiagnostics(
+	state: GameState,
+	$: Dollar,
+): { toggleDevTools: () => void } {
 	const devPanel = document.querySelector(".dev-tools") as HTMLElement | null;
 	let devVisible = false;
 

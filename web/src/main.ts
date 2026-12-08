@@ -24,13 +24,13 @@ import { type ControllerKind, GameState, type Mode } from "./game/state";
 import { type Theme, themeTemplate } from "./game/themes";
 import { fitZoom, MAX_ZOOM, MIN_ZOOM } from "./game/view";
 import { Controller } from "./ui/controller";
+import { setupDiagnostics } from "./ui/diagnostics";
 import { bindScoreChartScrub, updatePanels } from "./ui/panel";
 import {
 	pieceByAbbrev,
 	renderPieceDetail,
 	renderPieceIndex,
 } from "./ui/pieces";
-import { setupDiagnostics } from "./ui/diagnostics";
 import { initializeUpdateNotice } from "./ui/updateNotice";
 
 // ── Bootstrap ──────────────────────────────────────────────────────

@@ -6046,6 +6046,26 @@ function gameFileName(when, moveNumber, format = "json") {
 	const pad = (value, width = 2) => String(value).padStart(width, "0");
 	return `taikyoku-game-${`${when.getFullYear()}${pad(when.getMonth() + 1)}${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}${pad(when.getSeconds())}`}-move-${moveNumber}.${format}`;
 }
+// src/game/state_types.ts
+var PREFS_KEY = "taikyokushogi.prefs.v1";
+var GAMES_KEY = "taikyokushogi.games.v1";
+var THEMES_KEY = "taikyokushogi.themes.v1";
+var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Remove duplicate moves (same endpoints/promotion/mid-square) from a list. */
+function dedupeMoves(moves) {
+	const seen = /* @__PURE__ */ new Set();
+	return moves.filter((m) => {
+		const from = m.from ?? [0, 0];
+		const key = `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}:${m.promotion}:${m.mid_sq ?? ""}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+function errorText(err) {
+	if (err instanceof Error) return err.message;
+	return String(err);
+}
 // src/game/themes.ts
 /**
 * Theme definitions and validation.
@@ -6378,11 +6398,6 @@ function chartPoints(values, width, height, padding = 3) {
 * converted into a `message` shown by the panels instead of throwing into
 * the void.
 */
-var PREFS_KEY = "taikyokushogi.prefs.v1";
-var GAMES_KEY = "taikyokushogi.games.v1";
-var THEMES_KEY = "taikyokushogi.themes.v1";
-var AI_DELAY_MS = 120;
-var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var GameState = class {
 	board = null;
 	selectedSq = null;
@@ -7214,7 +7229,7 @@ var GameState = class {
 		this.autoLoopActive = true;
 		try {
 			while (this.shouldAutoPlay()) {
-				await sleep(AI_DELAY_MS);
+				await sleep(120);
 				const side = this.board?.side_to_move ?? 0;
 				if (!((this.settings.useControllers ? this.settings.controllers[side] : "ai") === "random" ? await this.playRandomOnce() : await this.aiMoveOnce())) break;
 			}
@@ -7223,21 +7238,6 @@ var GameState = class {
 		}
 	}
 };
-/** Remove duplicate moves (same endpoints/promotion/mid-square) from a list. */
-function dedupeMoves(moves) {
-	const seen = /* @__PURE__ */ new Set();
-	return moves.filter((m) => {
-		const from = m.from ?? [0, 0];
-		const key = `${from[0]},${from[1]}→${m.to[0]},${m.to[1]}:${m.promotion}:${m.mid_sq ?? ""}`;
-		if (seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
-}
-function errorText(err) {
-	if (err instanceof Error) return err.message;
-	return String(err);
-}
 // src/data/kanji.ts
 /**
 * Kanji symbols for all Taikyoku Shogi piece types.
@@ -8303,6 +8303,329 @@ function describeMove(m, index) {
 	const dest = `(${m.to[0]}, ${m.to[1]})`;
 	const suffix = m.promotion ? " +" : "";
 	return `${index + 1}. Move to ${dest}${suffix}`;
+}
+// src/ui/telemetry.ts
+/** Human-readable one-line summary of the most recent search. */
+function describeSearch(s) {
+	const nps = Math.round(s.nodes / Math.max(1, s.time_ms) * 1e3).toLocaleString();
+	return `d${s.depth} score ${s.score} · ${s.nodes.toLocaleString()} nodes / ${s.time_ms} ms · ${nps} nps · TT ${(s.hashfull / 10).toFixed(1)}%`;
+}
+/** Normalised series in [-1, 1] for drawing: score, nps and TT occupancy. */
+function telemetrySeries(history) {
+	if (history.length === 0) return [
+		[],
+		[],
+		[]
+	];
+	const maxScore = Math.max(1, ...history.map((s) => Math.abs(s.score)));
+	const maxNps = Math.max(1, ...history.map((s) => s.nodes / Math.max(1, s.time_ms)));
+	return [
+		history.map((s) => s.score / maxScore),
+		history.map((s) => s.nodes / Math.max(1, s.time_ms) / maxNps),
+		history.map((s) => s.hashfull / 1e3)
+	];
+}
+// \0vite/preload-helper.js
+var scriptRel = "modulepreload";
+var assetsURL = function(dep, importerUrl) {
+	return new URL(dep, importerUrl).href;
+};
+var seen = {};
+var isCssPreloadUrl = function isCssPreloadUrl(url) {
+	return url.pathname.endsWith(".css");
+};
+var preloadOnce = function preloadOnce(seen, href, preload) {
+	if (href in seen) return seen[href];
+	const promise = preload();
+	if (!promise) {
+		seen[href] = void 0;
+		return;
+	}
+	const preloadPromise = promise.then(() => {
+		seen[href] = void 0;
+	}, (err) => {
+		seen[href] = void 0;
+		throw err;
+	});
+	seen[href] = preloadPromise;
+	return preloadPromise;
+};
+var __vitePreload = function preload(baseModule, deps, importerUrl) {
+	let promise = Promise.resolve();
+	if (deps && deps.length > 0) {
+		let preloadedHrefs;
+		const cspNonceMeta = document.querySelector("meta[property=csp-nonce]");
+		const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute("nonce");
+		function allSettled(promises) {
+			return Promise.all(promises.map((p) => Promise.resolve(p).then((value) => ({
+				status: "fulfilled",
+				value
+			}), (reason) => ({
+				status: "rejected",
+				reason
+			}))));
+		}
+		function importMetaResolve(specifier) {
+			if (import.meta.resolve) return new URL(import.meta.resolve(specifier));
+			return new URL(
+				specifier,
+				/** #__KEEP__ */
+				import.meta.url
+			);
+		}
+		promise = allSettled(deps.map((depString) => {
+			depString = assetsURL(depString, importerUrl);
+			const dep = importMetaResolve(depString);
+			const isCss = isCssPreloadUrl(dep);
+			return preloadOnce(seen, dep.href, () => {
+				if (preloadedHrefs === void 0) {
+					preloadedHrefs = {
+						all: /* @__PURE__ */ new Set(),
+						styles: /* @__PURE__ */ new Set()
+					};
+					const links = document.getElementsByTagName("link");
+					for (let i = links.length - 1; i >= 0; i--) {
+						const link = links[i];
+						preloadedHrefs.all.add(link.href);
+						if (link.rel === "stylesheet") preloadedHrefs.styles.add(link.href);
+					}
+				}
+				if ((isCss ? preloadedHrefs.styles : preloadedHrefs.all).has(dep.href)) return;
+				const link = document.createElement("link");
+				link.rel = isCss ? "stylesheet" : scriptRel;
+				if (!isCss) link.as = "script";
+				link.crossOrigin = "";
+				link.href = dep.href;
+				if (cspNonce) link.setAttribute("nonce", cspNonce);
+				document.head.appendChild(link);
+				if (isCss) return new Promise((res, rej) => {
+					const handleSettle = (e) => {
+						link.removeEventListener("load", handleSettle);
+						link.removeEventListener("error", handleSettle);
+						if (e.type === "error") rej(/* @__PURE__ */ new Error(`Unable to preload CSS for ${dep}`));
+						else res(e);
+					};
+					link.addEventListener("load", handleSettle);
+					link.addEventListener("error", handleSettle);
+				});
+			});
+		}).filter((p) => p !== void 0));
+	}
+	function handlePreloadError(err) {
+		const e = new Event("vite:preloadError", { cancelable: true });
+		e.payload = err;
+		window.dispatchEvent(e);
+		if (!e.defaultPrevented) throw err;
+	}
+	return promise.then((res) => {
+		for (const item of res || []) {
+			if (item.status !== "rejected") continue;
+			handlePreloadError(item.reason);
+		}
+		return baseModule().catch(handlePreloadError);
+	});
+};
+// src/ui/diagnostics.ts
+function setupDiagnostics(state, $) {
+	const devPanel = document.querySelector(".dev-tools");
+	let devVisible = false;
+	function toggleDevTools() {
+		if (!devPanel) return;
+		devVisible = !devVisible;
+		devPanel.hidden = !devVisible;
+		state.announce(devVisible ? "Developer tools shown" : "Developer tools hidden", "info");
+		if (devVisible) refreshDiagnostics();
+	}
+	let logFilter = "info";
+	let autoRefresh = false;
+	let autoTimer = null;
+	let lastLogs = null;
+	/** Draw nps / score / hashfull over the last searches on a canvas. */
+	function drawSearchChart() {
+		const canvas = document.getElementById("dev-search-chart");
+		const out = document.getElementById("dev-search-stats");
+		if (!canvas) return;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		const { width: w, height: h } = canvas;
+		ctx.clearRect(0, 0, w, h);
+		const history = state.searchHistory;
+		const last = history.at(-1);
+		if (out) out.textContent = last ? `${history.length} searches · last ${describeSearch(last)}` : "No searches yet";
+		if (history.length < 2) return;
+		const colors = [
+			"#38bdf8",
+			"#4ade80",
+			"#fbbf24"
+		];
+		const series = telemetrySeries(history);
+		ctx.lineWidth = 1.5;
+		series.forEach((values, s) => {
+			ctx.strokeStyle = colors[s] ?? "#38bdf8";
+			ctx.beginPath();
+			values.forEach((v, i) => {
+				const x = i / Math.max(1, values.length - 1) * (w - 4) + 2;
+				const y = h - 3 - (v + 1) / 2 * (h - 6);
+				if (i === 0) ctx.moveTo(x, y);
+				else ctx.lineTo(x, y);
+			});
+			ctx.stroke();
+		});
+		ctx.fillStyle = "#64748b";
+		ctx.font = "8px sans-serif";
+		ctx.fillText("score", 4, 10);
+		ctx.fillText("nps", 40, 10);
+		ctx.fillText("TT", 68, 10);
+	}
+	/** Render the cached logs with the active level filter. */
+	function renderLogs() {
+		const el = document.getElementById("dev-logs");
+		if (!el || !lastLogs) return;
+		const rank = {
+			error: 3,
+			warn: 2,
+			info: 1,
+			debug: 0
+		};
+		const shown = lastLogs.entries.filter((e) => rank[e.level] >= rank[logFilter]);
+		el.textContent = shown.length ? shown.map((e) => `${new Date(e.ts_ms).toLocaleTimeString()} ${e.level.toUpperCase().padEnd(5)} [${e.request_id}] ${e.target}: ${e.message}`).join("\n") : `No ${logFilter}+ entries (${lastLogs.total} buffered)`;
+	}
+	state.subscribe(() => {
+		if (devVisible) drawSearchChart();
+	});
+	/** Load the server's public config and the most recent structured logs. */
+	async function refreshDiagnostics() {
+		const configEl = document.getElementById("dev-config");
+		try {
+			const [config, logs, gpu] = await Promise.all([
+				fetchConfig(),
+				fetchLogs(50),
+				fetchGpu()
+			]);
+			const gpuEl = document.getElementById("dev-gpu");
+			if (gpuEl) {
+				gpuEl.textContent = gpu.detect_enabled ? `GPU: ${gpu.adapters.length} adapter(s) · ${gpu.adapters.map((a) => `${a.name} (${a.backend})`).join(", ") || "none"}` : "GPU: detection off — rebuild with --features gpu-detect";
+				gpuEl.title = gpu.report;
+			}
+			if (configEl) configEl.textContent = `v${config.version} · ${config.sessions ? "sessions" : "shared"} (${config.anon_policy}) · body ≤ ${(config.max_body_bytes / 1024).toFixed(0)} KiB · search ≤ ${config.max_concurrent_searches} · log ring ${config.log_capacity}${config.log_file_enabled ? " + file" : ""}`;
+			lastLogs = logs;
+			renderLogs();
+			drawSearchChart();
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			const el = document.getElementById("dev-logs");
+			if (el) el.textContent = `Diagnostics unavailable: ${message}`;
+		}
+	}
+	function toolOutput(text) {
+		const el = document.getElementById("engine-tool-output");
+		if (el) el.textContent = text;
+	}
+	$("btn-perft").addEventListener("click", async () => {
+		const depth = Number($("perft-depth").value) || 2;
+		toolOutput("Running perft…");
+		try {
+			const result = await fetchPerft(depth);
+			toolOutput(`perft(${result.depth}) = ${result.nodes.toLocaleString()} nodes in ${result.time_ms} ms`);
+		} catch (err) {
+			toolOutput(`Perft failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	});
+	$("btn-analyze-depth").addEventListener("click", async () => {
+		const depth = Math.min(12, Number($("analyze-depth").value) || 2);
+		toolOutput("Analyzing…");
+		try {
+			const result = await analyze(depth);
+			toolOutput(`d${result.depth}: score ${result.score} · ${result.nodes.toLocaleString()} nodes · ${result.time_ms} ms`);
+			state.init();
+		} catch (err) {
+			toolOutput(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	});
+	$("wasm-net").addEventListener("change", async (event) => {
+		const file = event.target.files?.[0];
+		if (!file) return;
+		try {
+			const { wasmLoadNetwork } = await __vitePreload(async () => {
+				const { wasmLoadNetwork } = await import("./wasm-CzP-98lf.js");
+				return { wasmLoadNetwork };
+			}, [], import.meta.url);
+			await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
+			state.announce(`NNUE loaded in WASM: ${file.name}`, "success");
+			state.init();
+		} catch (err) {
+			state.announce(`NNUE load failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+		}
+	});
+	$("btn-refresh-eval").addEventListener("click", async () => {
+		try {
+			const info = await fetchEval();
+			toolOutput(`Eval ${info.eval_score} · material ${info.material_score} · ${info.black_pieces}/${info.white_pieces} pieces`);
+		} catch (err) {
+			toolOutput(`Eval failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	});
+	$("btn-refresh-diag").addEventListener("click", () => {
+		toolOutput("Refreshing config, GPU and logs…");
+		refreshDiagnostics().then(() => toolOutput("Diagnostics refreshed."));
+	});
+	/** Map each dev button to the make/Cargo target it runs. */
+	const devTargets = {
+		"dev-nnue-pack": "make nnue-pack   (zstd-compress nets/tk.tkn + sha256)",
+		"dev-nnue-parity": "make nnue-parity   (dump positions + parity_gate.py)",
+		"dev-version-race": "make version-race   (play current vs older commit)",
+		"dev-strength": "make strength   (Elo ladder vs depth d-1)",
+		"dev-coverage": "make coverage   (dataset coverage analyzer)",
+		"dev-calibration": "make calibration   (bucket calibration analyzer)"
+	};
+	document.getElementById("dev-refresh-logs")?.addEventListener("click", () => void refreshDiagnostics());
+	document.getElementById("dev-export-logs")?.addEventListener("click", () => {
+		const blob = new Blob([JSON.stringify(lastLogs, null, 2)], { type: "application/json" });
+		const a = document.createElement("a");
+		a.href = URL.createObjectURL(blob);
+		a.download = `taikyoku-logs-${Date.now()}.json`;
+		a.click();
+		URL.revokeObjectURL(a.href);
+		state.announce("Logs exported", "success");
+	});
+	document.getElementById("dev-toggle-auto")?.addEventListener("click", (event) => {
+		autoRefresh = !autoRefresh;
+		const btn = event.currentTarget;
+		btn.textContent = `Auto: ${autoRefresh ? "on" : "off"}`;
+		btn.setAttribute("aria-pressed", String(autoRefresh));
+		if (autoRefresh) autoTimer = window.setInterval(() => void refreshDiagnostics(), 5e3);
+		else if (autoTimer !== null) {
+			window.clearInterval(autoTimer);
+			autoTimer = null;
+		}
+	});
+	document.querySelectorAll(".dev-filter button").forEach((btn) => {
+		btn.addEventListener("click", () => {
+			logFilter = btn.dataset["level"];
+			document.querySelectorAll(".dev-filter button").forEach((b) => {
+				b.setAttribute("aria-pressed", "false");
+			});
+			btn.setAttribute("aria-pressed", "true");
+			renderLogs();
+		});
+	});
+	document.getElementById("dev-copy-config")?.addEventListener("click", () => {
+		fetchConfig().then((cfg) => {
+			navigator.clipboard.writeText(JSON.stringify(cfg, null, 2)).then(() => {
+				state.announce("Server config copied", "success");
+			});
+		});
+	});
+	Object.entries(devTargets).forEach(([id, cmd]) => {
+		const btn = document.getElementById(id);
+		if (!btn) return;
+		btn.addEventListener("click", () => {
+			navigator.clipboard.writeText(cmd).then(() => {
+				state.announce(`Copied: ${cmd}`, "success");
+			});
+		});
+	});
+	return { toggleDevTools };
 }
 // src/ui/movementDiagram.ts
 /** Engine direction constants → screen deltas (x right, y down). */
@@ -16848,27 +17171,6 @@ function drawScoreChart(history) {
 	ctx.arc(last.x, last.y, 2.5, 0, Math.PI * 2);
 	ctx.fill();
 }
-// src/ui/telemetry.ts
-/** Human-readable one-line summary of the most recent search. */
-function describeSearch(s) {
-	const nps = Math.round(s.nodes / Math.max(1, s.time_ms) * 1e3).toLocaleString();
-	return `d${s.depth} score ${s.score} · ${s.nodes.toLocaleString()} nodes / ${s.time_ms} ms · ${nps} nps · TT ${(s.hashfull / 10).toFixed(1)}%`;
-}
-/** Normalised series in [-1, 1] for drawing: score, nps and TT occupancy. */
-function telemetrySeries(history) {
-	if (history.length === 0) return [
-		[],
-		[],
-		[]
-	];
-	const maxScore = Math.max(1, ...history.map((s) => Math.abs(s.score)));
-	const maxNps = Math.max(1, ...history.map((s) => s.nodes / Math.max(1, s.time_ms)));
-	return [
-		history.map((s) => s.score / maxScore),
-		history.map((s) => s.nodes / Math.max(1, s.time_ms) / maxNps),
-		history.map((s) => s.hashfull / 1e3)
-	];
-}
 // package.json
 var version = "6.1.6";
 // src/ui/updateNotice.ts
@@ -16954,106 +17256,6 @@ async function initializeUpdateNotice(doc = document, fetcher = fetch) {
 		console.debug("Update check could not complete:", error);
 	}
 }
-// \0vite/preload-helper.js
-var scriptRel = "modulepreload";
-var assetsURL = function(dep, importerUrl) {
-	return new URL(dep, importerUrl).href;
-};
-var seen = {};
-var isCssPreloadUrl = function isCssPreloadUrl(url) {
-	return url.pathname.endsWith(".css");
-};
-var preloadOnce = function preloadOnce(seen, href, preload) {
-	if (href in seen) return seen[href];
-	const promise = preload();
-	if (!promise) {
-		seen[href] = void 0;
-		return;
-	}
-	const preloadPromise = promise.then(() => {
-		seen[href] = void 0;
-	}, (err) => {
-		seen[href] = void 0;
-		throw err;
-	});
-	seen[href] = preloadPromise;
-	return preloadPromise;
-};
-var __vitePreload = function preload(baseModule, deps, importerUrl) {
-	let promise = Promise.resolve();
-	if (deps && deps.length > 0) {
-		let preloadedHrefs;
-		const cspNonceMeta = document.querySelector("meta[property=csp-nonce]");
-		const cspNonce = cspNonceMeta?.nonce || cspNonceMeta?.getAttribute("nonce");
-		function allSettled(promises) {
-			return Promise.all(promises.map((p) => Promise.resolve(p).then((value) => ({
-				status: "fulfilled",
-				value
-			}), (reason) => ({
-				status: "rejected",
-				reason
-			}))));
-		}
-		function importMetaResolve(specifier) {
-			if (import.meta.resolve) return new URL(import.meta.resolve(specifier));
-			return new URL(
-				specifier,
-				/** #__KEEP__ */
-				import.meta.url
-			);
-		}
-		promise = allSettled(deps.map((depString) => {
-			depString = assetsURL(depString, importerUrl);
-			const dep = importMetaResolve(depString);
-			const isCss = isCssPreloadUrl(dep);
-			return preloadOnce(seen, dep.href, () => {
-				if (preloadedHrefs === void 0) {
-					preloadedHrefs = {
-						all: /* @__PURE__ */ new Set(),
-						styles: /* @__PURE__ */ new Set()
-					};
-					const links = document.getElementsByTagName("link");
-					for (let i = links.length - 1; i >= 0; i--) {
-						const link = links[i];
-						preloadedHrefs.all.add(link.href);
-						if (link.rel === "stylesheet") preloadedHrefs.styles.add(link.href);
-					}
-				}
-				if ((isCss ? preloadedHrefs.styles : preloadedHrefs.all).has(dep.href)) return;
-				const link = document.createElement("link");
-				link.rel = isCss ? "stylesheet" : scriptRel;
-				if (!isCss) link.as = "script";
-				link.crossOrigin = "";
-				link.href = dep.href;
-				if (cspNonce) link.setAttribute("nonce", cspNonce);
-				document.head.appendChild(link);
-				if (isCss) return new Promise((res, rej) => {
-					const handleSettle = (e) => {
-						link.removeEventListener("load", handleSettle);
-						link.removeEventListener("error", handleSettle);
-						if (e.type === "error") rej(/* @__PURE__ */ new Error(`Unable to preload CSS for ${dep}`));
-						else res(e);
-					};
-					link.addEventListener("load", handleSettle);
-					link.addEventListener("error", handleSettle);
-				});
-			});
-		}).filter((p) => p !== void 0));
-	}
-	function handlePreloadError(err) {
-		const e = new Event("vite:preloadError", { cancelable: true });
-		e.payload = err;
-		window.dispatchEvent(e);
-		if (!e.defaultPrevented) throw err;
-	}
-	return promise.then((res) => {
-		for (const item of res || []) {
-			if (item.status !== "rejected") continue;
-			handlePreloadError(item.reason);
-		}
-		return baseModule().catch(handlePreloadError);
-	});
-};
 // src/main.ts
 var canvas = document.getElementById("board-canvas");
 var ctx = canvas.getContext("2d");
@@ -17489,204 +17691,7 @@ piecesList.addEventListener("click", (event) => {
 	if (piece) renderPieceDetail(piecesList, piece, () => renderPieces());
 });
 /** Toggle the developer-tools panel (keyboard: D). */
-var devPanel = document.querySelector(".dev-tools");
-var devVisible = false;
-function toggleDevTools() {
-	if (!devPanel) return;
-	devVisible = !devVisible;
-	devPanel.hidden = !devVisible;
-	state.announce(devVisible ? "Developer tools shown" : "Developer tools hidden", "info");
-	if (devVisible) refreshDiagnostics();
-}
-var logFilter = "info";
-var autoRefresh = false;
-var autoTimer = null;
-var lastLogs = null;
-/** Draw nps / score / hashfull over the last searches on a canvas. */
-function drawSearchChart() {
-	const canvas = document.getElementById("dev-search-chart");
-	const out = document.getElementById("dev-search-stats");
-	if (!canvas) return;
-	const ctx = canvas.getContext("2d");
-	if (!ctx) return;
-	const { width: w, height: h } = canvas;
-	ctx.clearRect(0, 0, w, h);
-	const history = state.searchHistory;
-	const last = history.at(-1);
-	if (out) out.textContent = last ? `${history.length} searches · last ${describeSearch(last)}` : "No searches yet";
-	if (history.length < 2) return;
-	const colors = [
-		"#38bdf8",
-		"#4ade80",
-		"#fbbf24"
-	];
-	const series = telemetrySeries(history);
-	ctx.lineWidth = 1.5;
-	series.forEach((values, s) => {
-		ctx.strokeStyle = colors[s] ?? "#38bdf8";
-		ctx.beginPath();
-		values.forEach((v, i) => {
-			const x = i / Math.max(1, values.length - 1) * (w - 4) + 2;
-			const y = h - 3 - (v + 1) / 2 * (h - 6);
-			if (i === 0) ctx.moveTo(x, y);
-			else ctx.lineTo(x, y);
-		});
-		ctx.stroke();
-	});
-	ctx.fillStyle = "#64748b";
-	ctx.font = "8px sans-serif";
-	ctx.fillText("score", 4, 10);
-	ctx.fillText("nps", 40, 10);
-	ctx.fillText("TT", 68, 10);
-}
-/** Render the cached logs with the active level filter. */
-function renderLogs() {
-	const el = document.getElementById("dev-logs");
-	if (!el || !lastLogs) return;
-	const rank = {
-		error: 3,
-		warn: 2,
-		info: 1,
-		debug: 0
-	};
-	const shown = lastLogs.entries.filter((e) => rank[e.level] >= rank[logFilter]);
-	el.textContent = shown.length ? shown.map((e) => `${new Date(e.ts_ms).toLocaleTimeString()} ${e.level.toUpperCase().padEnd(5)} [${e.request_id}] ${e.target}: ${e.message}`).join("\n") : `No ${logFilter}+ entries (${lastLogs.total} buffered)`;
-}
-state.subscribe(() => {
-	if (devVisible) drawSearchChart();
-});
-/** Load the server's public config and the most recent structured logs. */
-async function refreshDiagnostics() {
-	const configEl = document.getElementById("dev-config");
-	try {
-		const [config, logs, gpu] = await Promise.all([
-			fetchConfig(),
-			fetchLogs(50),
-			fetchGpu()
-		]);
-		const gpuEl = document.getElementById("dev-gpu");
-		if (gpuEl) {
-			gpuEl.textContent = gpu.detect_enabled ? `GPU: ${gpu.adapters.length} adapter(s) · ${gpu.adapters.map((a) => `${a.name} (${a.backend})`).join(", ") || "none"}` : "GPU: detection off — rebuild with --features gpu-detect";
-			gpuEl.title = gpu.report;
-		}
-		if (configEl) configEl.textContent = `v${config.version} · ${config.sessions ? "sessions" : "shared"} (${config.anon_policy}) · body ≤ ${(config.max_body_bytes / 1024).toFixed(0)} KiB · search ≤ ${config.max_concurrent_searches} · log ring ${config.log_capacity}${config.log_file_enabled ? " + file" : ""}`;
-		lastLogs = logs;
-		renderLogs();
-		drawSearchChart();
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		const el = document.getElementById("dev-logs");
-		if (el) el.textContent = `Diagnostics unavailable: ${message}`;
-	}
-}
-function toolOutput(text) {
-	const el = document.getElementById("engine-tool-output");
-	if (el) el.textContent = text;
-}
-$("btn-perft").addEventListener("click", async () => {
-	const depth = Number($("perft-depth").value) || 2;
-	toolOutput("Running perft…");
-	try {
-		const result = await fetchPerft(depth);
-		toolOutput(`perft(${result.depth}) = ${result.nodes.toLocaleString()} nodes in ${result.time_ms} ms`);
-	} catch (err) {
-		toolOutput(`Perft failed: ${err instanceof Error ? err.message : String(err)}`);
-	}
-});
-$("btn-analyze-depth").addEventListener("click", async () => {
-	const depth = Math.min(12, Number($("analyze-depth").value) || 2);
-	toolOutput("Analyzing…");
-	try {
-		const result = await analyze(depth);
-		toolOutput(`d${result.depth}: score ${result.score} · ${result.nodes.toLocaleString()} nodes · ${result.time_ms} ms`);
-		state.init();
-	} catch (err) {
-		toolOutput(`Analysis failed: ${err instanceof Error ? err.message : String(err)}`);
-	}
-});
-$("wasm-net").addEventListener("change", async (event) => {
-	const file = event.target.files?.[0];
-	if (!file) return;
-	try {
-		const { wasmLoadNetwork } = await __vitePreload(async () => {
-			const { wasmLoadNetwork } = await import("./wasm-DUrcJAoj.js");
-			return { wasmLoadNetwork };
-		}, [], import.meta.url);
-		await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
-		state.announce(`NNUE loaded in WASM: ${file.name}`, "success");
-		state.init();
-	} catch (err) {
-		state.announce(`NNUE load failed: ${err instanceof Error ? err.message : String(err)}`, "error");
-	}
-});
-$("btn-refresh-eval").addEventListener("click", async () => {
-	try {
-		const info = await fetchEval();
-		toolOutput(`Eval ${info.eval_score} · material ${info.material_score} · ${info.black_pieces}/${info.white_pieces} pieces`);
-	} catch (err) {
-		toolOutput(`Eval failed: ${err instanceof Error ? err.message : String(err)}`);
-	}
-});
-$("btn-refresh-diag").addEventListener("click", () => {
-	toolOutput("Refreshing config, GPU and logs…");
-	refreshDiagnostics().then(() => toolOutput("Diagnostics refreshed."));
-});
-/** Map each dev button to the make/Cargo target it runs. */
-var devTargets = {
-	"dev-nnue-pack": "make nnue-pack   (zstd-compress nets/tk.tkn + sha256)",
-	"dev-nnue-parity": "make nnue-parity   (dump positions + parity_gate.py)",
-	"dev-version-race": "make version-race   (play current vs older commit)",
-	"dev-strength": "make strength   (Elo ladder vs depth d-1)",
-	"dev-coverage": "make coverage   (dataset coverage analyzer)",
-	"dev-calibration": "make calibration   (bucket calibration analyzer)"
-};
-document.getElementById("dev-refresh-logs")?.addEventListener("click", () => void refreshDiagnostics());
-document.getElementById("dev-export-logs")?.addEventListener("click", () => {
-	const blob = new Blob([JSON.stringify(lastLogs, null, 2)], { type: "application/json" });
-	const a = document.createElement("a");
-	a.href = URL.createObjectURL(blob);
-	a.download = `taikyoku-logs-${Date.now()}.json`;
-	a.click();
-	URL.revokeObjectURL(a.href);
-	state.announce("Logs exported", "success");
-});
-document.getElementById("dev-toggle-auto")?.addEventListener("click", (event) => {
-	autoRefresh = !autoRefresh;
-	const btn = event.currentTarget;
-	btn.textContent = `Auto: ${autoRefresh ? "on" : "off"}`;
-	btn.setAttribute("aria-pressed", String(autoRefresh));
-	if (autoRefresh) autoTimer = window.setInterval(() => void refreshDiagnostics(), 5e3);
-	else if (autoTimer !== null) {
-		window.clearInterval(autoTimer);
-		autoTimer = null;
-	}
-});
-document.querySelectorAll(".dev-filter button").forEach((btn) => {
-	btn.addEventListener("click", () => {
-		logFilter = btn.dataset["level"];
-		document.querySelectorAll(".dev-filter button").forEach((b) => {
-			b.setAttribute("aria-pressed", "false");
-		});
-		btn.setAttribute("aria-pressed", "true");
-		renderLogs();
-	});
-});
-document.getElementById("dev-copy-config")?.addEventListener("click", () => {
-	fetchConfig().then((cfg) => {
-		navigator.clipboard.writeText(JSON.stringify(cfg, null, 2)).then(() => {
-			state.announce("Server config copied", "success");
-		});
-	});
-});
-Object.entries(devTargets).forEach(([id, cmd]) => {
-	const btn = document.getElementById(id);
-	if (!btn) return;
-	btn.addEventListener("click", () => {
-		navigator.clipboard.writeText(cmd).then(() => {
-			state.announce(`Copied: ${cmd}`, "success");
-		});
-	});
-});
+var { toggleDevTools } = setupDiagnostics(state, $);
 document.addEventListener("keydown", (event) => {
 	const target = event.target;
 	if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
@@ -17736,7 +17741,7 @@ async function bootstrap() {
 	let useWasm = requested === "wasm";
 	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-8IgI_qK0.js");
+			const { createTauriBackend } = await import("./tauri-B_-Hg1WU.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -17760,7 +17765,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-DUrcJAoj.js");
+			const { createWasmBackend } = await import("./wasm-CzP-98lf.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());

@@ -10,7 +10,6 @@
 import * as api from "../api/client";
 import type {
 	BoardState,
-	CellData,
 	EngineInfo,
 	EvalInfo,
 	HistoryInfo,
@@ -22,6 +21,26 @@ import type {
 	SearchStats,
 	Square,
 } from "../types/board";
+import type {
+	ControllerKind,
+	GameMessage,
+	Inspection,
+	Listener,
+	Mode,
+	Prefs,
+	PromotionChoice,
+	SavedGame,
+	Settings,
+} from "./state_types";
+import {
+	AI_DELAY_MS,
+	dedupeMoves,
+	errorText,
+	GAMES_KEY,
+	PREFS_KEY,
+	sleep,
+	THEMES_KEY,
+} from "./state_types";
 import {
 	BUILTIN_THEMES,
 	isThemeId,
@@ -48,16 +67,7 @@ export type {
 	PromotionChoice,
 	SavedGame,
 	Settings,
-} from "./state_types";
-import {
-	AI_DELAY_MS,
-	GAMES_KEY,
-	PREFS_KEY,
-	THEMES_KEY,
-	dedupeMoves,
-	errorText,
-	sleep,
-} from "./state_types";
+};
 
 export class GameState {
 	board: BoardState | null = null;
