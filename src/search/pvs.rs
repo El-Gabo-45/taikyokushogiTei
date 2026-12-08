@@ -655,6 +655,7 @@ impl Ctx<'_> {
         (alpha, pb)
     }
 
+    #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     fn search_captures(
         &mut self,
         st: &mut NodeSt,
@@ -795,6 +796,7 @@ impl Ctx<'_> {
         st.quiet_idx = quiet_idx;
     }
 
+    #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     fn search_quiets(
         &mut self,
         st: &mut NodeSt,
