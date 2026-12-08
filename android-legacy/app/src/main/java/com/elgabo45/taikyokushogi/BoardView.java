@@ -60,6 +60,7 @@ public final class BoardView extends View {
     private Bitmap boardBitmap;
     private Canvas boardCanvas;
     private boolean boardDirty = true;
+    private Runnable recycleRunnable;
     private float cacheMargin = 20f;
     private float cacheScale = 1f;
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -491,6 +492,8 @@ public final class BoardView extends View {
         return true;
     }
 
+    private final int[] squareScratch = new int[2];
+
     /** Convert a view pixel to engine (row, col); `null` outside the board. */
     private int[] squareAt(float x, float y) {
         int viewCol = (int) Math.floor((x - originX()) / cell);
@@ -498,9 +501,9 @@ public final class BoardView extends View {
         if (viewRow < 0 || viewRow >= BOARD || viewCol < 0 || viewCol >= BOARD) {
             return null;
         }
-        int row = flipped ? BOARD - 1 - viewRow : viewRow;
-        int col = flipped ? BOARD - 1 - viewCol : viewCol;
-        return new int[] { row, col };
+        squareScratch[0] = flipped ? BOARD - 1 - viewRow : viewRow;
+        squareScratch[1] = flipped ? BOARD - 1 - viewCol : viewCol;
+        return squareScratch;
     }
 
     // ── Drawing ──────────────────────────────────────────────────────
@@ -568,11 +571,15 @@ public final class BoardView extends View {
             // The previous frame's display list may still reference the old
             // bitmap on the render thread, so recycle it only after it has
             // certainly been swapped out.
-            postDelayed(new Runnable() {
+            final Bitmap toRecycle = previous;
+            recycleRunnable = new Runnable() {
                 @Override public void run() {
-                    previous.recycle();
+                    if (boardBitmap != toRecycle && !toRecycle.isRecycled()) {
+                        toRecycle.recycle();
+                    }
                 }
-            }, 250);
+            };
+            postDelayed(recycleRunnable, 250);
         }
     }
 
@@ -590,27 +597,27 @@ public final class BoardView extends View {
 
         // Cells.
         cellPaint.setStyle(Paint.Style.FILL);
+        if (plain) {
+            cellPaint.setColor(boardLight);
+            canvas.drawRect(left, top, left + board, top + board, cellPaint);
+        }
+        final int lastFromVr = lastFromRow >= 0 ? viewRow(lastFromRow) : -1;
+        final int lastFromVc = lastFromCol >= 0 ? viewCol(lastFromCol) : -1;
+        final int lastToVr = lastToRow >= 0 ? viewRow(lastToRow) : -1;
+        final int lastToVc = lastToCol >= 0 ? viewCol(lastToCol) : -1;
         for (int vr = 0; vr < BOARD; vr++) {
+            final float topY = top + vr * cell;
+            final float botY = topY + cell;
             for (int vc = 0; vc < BOARD; vc++) {
-                cellPaint.setColor(plain || (vr + vc) % 2 == 0 ? boardLight : boardDark);
-                canvas.drawRect(
-                    left + vc * cell,
-                    top + vr * cell,
-                    left + (vc + 1) * cell,
-                    top + (vr + 1) * cell,
-                    cellPaint
-                );
-
-                if ((lastFromRow >= 0 && viewRow(lastFromRow) == vr && viewCol(lastFromCol) == vc) ||
-                    (lastToRow >= 0 && viewRow(lastToRow) == vr && viewCol(lastToCol) == vc)) {
+                final float leftX = left + vc * cell;
+                final float rightX = leftX + cell;
+                if (!plain) {
+                    cellPaint.setColor((vr + vc) % 2 == 0 ? boardLight : boardDark);
+                    canvas.drawRect(leftX, topY, rightX, botY, cellPaint);
+                }
+                if ((vr == lastFromVr && vc == lastFromVc) || (vr == lastToVr && vc == lastToVc)) {
                     fillPaint.setColor(theme.color("lastMove"));
-                    canvas.drawRect(
-                        left + vc * cell,
-                        top + vr * cell,
-                        left + (vc + 1) * cell,
-                        top + (vr + 1) * cell,
-                        fillPaint
-                    );
+                    canvas.drawRect(leftX, topY, rightX, botY, fillPaint);
                 }
             }
         }
