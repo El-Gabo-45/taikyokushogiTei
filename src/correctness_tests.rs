@@ -171,18 +171,21 @@ fn tsfen_rejects_wrong_rank_count() {
 }
 
 // ── Perft golden values (current tree, dedup ON) ────────────────
+// perft(2) gained 233 moves when range captures that sweep from outside the
+// promotion zone to an empty square inside it became promotable, as RULES.md
+// requires ("may promote when it moves into the promotion zone from outside").
 #[test]
 fn perft_golden_initial() {
     let mut board = Board::initial();
     assert_eq!(perft(&mut board, 1), 512);
-    assert_eq!(perft(&mut board, 2), 260_917);
+    assert_eq!(perft(&mut board, 2), 261_150);
 }
 
 #[test]
 fn public_perft_matches_golden_values() {
     let mut board = Board::initial();
     assert_eq!(board.perft(1), 512);
-    assert_eq!(board.perft(2), 260_917);
+    assert_eq!(board.perft(2), 261_150);
     // The board must be unchanged after the walk.
     assert_eq!(board.to_tsfen(), Board::initial().to_tsfen());
 }
@@ -1042,7 +1045,7 @@ fn perft_two_via_manual_expansion() {
         sum += board.legal_moves().len() as u64;
         board.undo();
     }
-    assert_eq!(sum, 260_917, "perft(2) via manual expansion");
+    assert_eq!(sum, 261_150, "perft(2) via manual expansion");
 }
 
 #[test]
@@ -1186,4 +1189,73 @@ fn selfplay_one_game_terminates_and_counts_plies() {
         o.plies >= 1,
         "at least one ply must be played before any terminal check"
     );
+}
+
+// ── Search move-generation partition ───────────────────────────
+// The search generates tactical moves with `attack::generate_captures_bb_into`
+// and quiets with `movegen::generate_pseudo_legal_quiets_into`. Their union must
+// equal the full legal move list: a gap silently removes legal moves from every
+// interior node. Range-capturers were the big hole — capture-to-empty sweeps
+// (fly over pieces and land on an empty square) and promoted landings were
+// missing, which is 183 of the 512 opening moves.
+#[test]
+fn search_capture_and_quiet_stages_cover_full_legal_moves() {
+    use std::collections::HashSet;
+
+    type Key = (u16, u16, bool, u16, u16, bool, i32);
+    fn key(m: &crate::types::Move) -> Key {
+        (
+            m.from_sq,
+            m.to_sq,
+            m.promotion,
+            m.captured_piece,
+            m.mid_sq,
+            m.range_cap,
+            m.caps_value,
+        )
+    }
+
+    fn assert_covered(b: &crate::board::Board, ply: usize) {
+        let full: HashSet<Key> = crate::movegen::generate_pseudo_legal_moves(b)
+            .iter()
+            .map(key)
+            .collect();
+        let mut caps = Vec::new();
+        crate::attack::generate_captures_bb_into(&mut caps, b);
+        let mut quiets = Vec::new();
+        crate::movegen::generate_pseudo_legal_quiets_into(&mut quiets, b);
+        let mut union: HashSet<Key> = caps.iter().map(key).collect();
+        union.extend(quiets.iter().map(key));
+
+        let missing: Vec<_> = full.difference(&union).collect();
+        let extra: Vec<_> = union.difference(&full).collect();
+        assert!(
+            missing.is_empty(),
+            "ply {ply}: {} legal moves missing from search stages (first: {:?})",
+            missing.len(),
+            missing.first()
+        );
+        assert!(
+            extra.is_empty(),
+            "ply {ply}: {} search moves are not in the legal move list (first: {:?})",
+            extra.len(),
+            extra.first()
+        );
+    }
+
+    let mut b = crate::board::Board::new();
+    b.setup_initial();
+    let mut rng = Lcg(0x5EED_1234);
+    for ply in 0..10 {
+        assert_covered(&b, ply);
+        if b.game_result().is_some() {
+            break;
+        }
+        let moves = crate::movegen::generate_pseudo_legal_moves(&b);
+        if moves.is_empty() {
+            break;
+        }
+        let pick = rng.pick(moves.len());
+        b.apply_move(&moves[pick]);
+    }
 }

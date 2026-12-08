@@ -20,11 +20,11 @@ use crate::search::params::SearchConfig;
 pub const GOLDEN_DEPTH: u32 = 2;
 
 /// Expected [`BenchReport::hash`] at [`GOLDEN_DEPTH`].
-pub const GOLDEN_HASH: u64 = 0x219b_6c3b_bde7_6006;
+pub const GOLDEN_HASH: u64 = 0x24b5_8e14_e217_469b;
 
 /// Expected hash at depth 4, the default of `bench search` (slower; useful
 /// when a change only shows up in deeper search).
-pub const GOLDEN_HASH_DEPTH4: u64 = 0xbce4_e377_8f0f_2644;
+pub const GOLDEN_HASH_DEPTH4: u64 = 0x677a_f356_3ee5_02b3;
 
 /// Result of one deterministic bench run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
