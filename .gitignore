@@ -52,5 +52,5 @@ android-legacy/build/
 android-legacy/app/build/
 
 node_modules/
-node_modules
+data/
 web/dist/
