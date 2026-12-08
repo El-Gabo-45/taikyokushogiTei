@@ -169,6 +169,17 @@ mod tests {
         }
     }
 
+    /// The hand-crafted eval must be exactly zero on the mirror-symmetric
+    /// start position. Before the zone/royal-center fixes it returned -4 for
+    /// Black, because the royal-center term used an off-centre (17,17) point
+    /// and the zone mapping was inverted.
+    #[test]
+    fn initial_position_is_exactly_symmetric() {
+        let mut board = Board::new();
+        board.setup_initial();
+        assert_eq!(evaluate(&board), 0);
+    }
+
     /// Without a king on the board there is no mobility to score.
     #[test]
     fn king_mobility_is_zero_without_a_king() {

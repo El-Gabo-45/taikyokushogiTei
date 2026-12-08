@@ -39,9 +39,15 @@ pub enum Zone {
 }
 
 impl Zone {
-    /// Convert a rank (0 = Black's back rank) to a zone for the given color.
+    /// Convert an absolute board rank to a zone for the given color.
+    ///
+    /// Black starts on rows 24–35 and advances toward row 0, while White
+    /// starts on rows 0–11 and advances toward row 35 (see
+    /// `Board::setup_initial` and `get_deltas`). `r` is therefore the rank
+    /// measured from that color's own back rank — the opposite mapping was
+    /// used here before, which rewarded both sides for retreating.
     pub fn from_rank(rank: u8, color: u8) -> Zone {
-        let r = if color == BLACK { rank } else { 35 - rank };
+        let r = if color == BLACK { 35 - rank } else { rank };
         match r {
             0..=8 => Zone::OwnCamp,
             9..=17 => Zone::InnerField,
@@ -100,4 +106,60 @@ pub fn zone_score(board: &Board, color: u8) -> i32 {
         score += zone_family_bonus(zone, fam);
     }
     score
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::WHITE;
+
+    /// Each side's back rank is in its own camp. Black's back rank is row 35
+    /// and White's is row 0 — the two halves of the board must never be
+    /// swapped (that inversion rewarded retreating and punished advancing).
+    #[test]
+    fn back_ranks_are_the_own_camp() {
+        assert_eq!(Zone::from_rank(35, BLACK), Zone::OwnCamp);
+        assert_eq!(Zone::from_rank(0, WHITE), Zone::OwnCamp);
+    }
+
+    /// The far ranks are the enemy camp for the side advancing into them.
+    #[test]
+    fn far_ranks_are_the_enemy_camp() {
+        assert_eq!(Zone::from_rank(0, BLACK), Zone::EnemyCamp);
+        assert_eq!(Zone::from_rank(35, WHITE), Zone::EnemyCamp);
+    }
+
+    /// Advancing (toward the opponent) must move a piece through the zones in
+    /// the same order for both colors, and the bonus must increase.
+    #[test]
+    fn advancing_increases_the_zone_bonus_for_both_colors() {
+        let black_ranks = [35u8, 26, 17, 8, 0];
+        let white_ranks = [0u8, 9, 18, 27, 35];
+        let black: Vec<i32> = black_ranks
+            .iter()
+            .map(|&rank| Zone::from_rank(rank, BLACK).bonus())
+            .collect();
+        let white: Vec<i32> = white_ranks
+            .iter()
+            .map(|&rank| Zone::from_rank(rank, WHITE).bonus())
+            .collect();
+
+        assert_eq!(black, vec![-10, 0, 15, 30, 30]);
+        assert_eq!(white, vec![-10, 0, 15, 30, 30]);
+        assert!(black.windows(2).all(|w| w[0] <= w[1]));
+        assert!(white.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    /// The zone mapping must be color-symmetric: a square and its 180-degree
+    /// rotation belong to the same zone from their own side's perspective.
+    #[test]
+    fn zones_are_rotationally_symmetric() {
+        for rank in 0..36u8 {
+            assert_eq!(
+                Zone::from_rank(rank, BLACK),
+                Zone::from_rank(35 - rank, WHITE),
+                "rank {rank} is not symmetric under the 180-degree rotation"
+            );
+        }
+    }
 }

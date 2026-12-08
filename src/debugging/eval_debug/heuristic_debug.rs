@@ -70,8 +70,8 @@ pub fn debug_heuristic(board: &crate::Board) -> HeuristicDebugReport {
             if pieces::is_royal(pt) {
                 let r = (sq / crate::types::BOARD_SIZE) as i32;
                 let c = (sq % crate::types::BOARD_SIZE) as i32;
-                let dist = (r - 17).abs() + (c - 17).abs();
-                royal_center -= sign * dist * crate::search::params::ROYAL_CENTER_PENALTY;
+                let dist2 = (2 * r - 35).abs() + (2 * c - 35).abs();
+                royal_center += sign * dist2 * crate::search::params::ROYAL_CENTER_PENALTY / 2;
             }
 
             if crate::eval::positional::enabled() {

@@ -54,3 +54,7 @@ android-legacy/app/build/
 node_modules/
 data/
 web/dist/
+
+# Generated self-play / training artifacts (very large binaries).
+gens/
+

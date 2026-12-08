@@ -198,8 +198,9 @@ pub const KING_SAFETY_DEFENDER_WEIGHT: i32 = 5;
 pub const KING_MOBILITY_WEIGHT: i32 = 2;
 /// Material↔family eval interpolation as a percentage (50 = even blend).
 pub const FAMILY_INTERP_WEIGHT: i32 = 50;
-/// Royal center-exposure penalty: scale factor per square from the royal's
-/// home rank/file center.
+/// Royal center-exposure penalty: scale factor per doubled square of
+/// Manhattan distance from the board centre. Royals are safer away from the
+/// centre, so being close to it costs eval.
 pub const ROYAL_CENTER_PENALTY: i32 = 2;
 
 // ── Internal Iterative Deepening ────────────────────────────────
