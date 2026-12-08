@@ -93,8 +93,8 @@ impl SearchPool {
 
     /// Total allocated capacity of the pool, in elements (diagnostics). This
     /// is constant after warmup, which is the whole point of the pool.
-    #[allow(dead_code)] // used by tests / diagnostics
-    pub fn capacity_items(&self) -> usize {
+    #[cfg(test)]
+    fn capacity_items(&self) -> usize {
         self.plies
             .iter()
             .map(|p| {
@@ -105,18 +105,6 @@ impl SearchPool {
                     + p.cap_order.capacity()
             })
             .sum()
-    }
-
-    /// Reset every buffer without releasing its allocation (new game).
-    #[allow(dead_code)] // natural hook for a future game loop
-    pub fn clear(&mut self) {
-        for p in &mut self.plies {
-            p.moves.clear();
-            p.caps.clear();
-            p.cap_scores.clear();
-            p.cap_order.clear();
-            p.scored.clear();
-        }
     }
 }
 

@@ -149,7 +149,6 @@ pub(crate) fn static_move_scores(board: &mut crate::Board) -> Vec<ScoredMove> {
 }
 
 /// Piece type (1..=301) at a square index, 0 when the square is empty.
-#[allow(dead_code)]
 fn piece_type_at_sq(board: &crate::Board, index: usize) -> u16 {
     let size = crate::types::BOARD_SIZE;
     board

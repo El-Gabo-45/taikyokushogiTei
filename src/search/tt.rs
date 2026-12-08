@@ -249,12 +249,6 @@ impl Tt {
         self.read_table().mb
     }
 
-    /// Raw slot count (diagnostics / tests).
-    #[allow(dead_code)]
-    pub fn num_slots(&self) -> usize {
-        self.read_table().slots.len()
-    }
-
     /// Approximate occupancy in per mille (Stockfish's `hashfull`).
     /// Samples at most 4096 hash slots, so it is cheap enough to call on every
     /// completed iteration without scanning the whole 256 MiB table.

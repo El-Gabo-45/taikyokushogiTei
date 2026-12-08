@@ -91,12 +91,6 @@ impl RootState {
         self.filter = filter;
     }
 
-    /// Number of cached root moves (diagnostics / tests).
-    #[allow(dead_code)]
-    pub fn len(&self) -> usize {
-        self.moves.len()
-    }
-
     /// Best `n` root moves with their last-known scores, for analysis UI.
     pub(crate) fn best_n(&self, n: usize) -> Vec<ScoredMove> {
         let mut indices: Vec<usize> = (0..self.moves.len()).collect();
