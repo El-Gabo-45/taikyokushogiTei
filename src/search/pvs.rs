@@ -530,9 +530,15 @@ impl Ctx<'_> {
             } else {
                 0
             };
-            pb.cap_scores.push(ordering::score_move(
-                self.cfg, self.heur, m, iid_move, hist, cntr, d, values,
-            ));
+            let order_ctx = ordering::MoveOrderCtx {
+                cfg: self.cfg,
+                heur: self.heur,
+                tt_move: iid_move,
+                depth: d,
+                values,
+            };
+            pb.cap_scores
+                .push(ordering::score_move(order_ctx, m, hist, cntr));
         }
         beam
     }
@@ -728,8 +734,14 @@ impl Ctx<'_> {
                 } else {
                     0
                 };
-                let s =
-                    ordering::score_move(self.cfg, self.heur, m, iid_move, hist, cntr, d, values);
+                let order_ctx = ordering::MoveOrderCtx {
+                    cfg: self.cfg,
+                    heur: self.heur,
+                    tt_move: iid_move,
+                    depth: d,
+                    values,
+                };
+                let s = ordering::score_move(order_ctx, m, hist, cntr);
                 pb.scored.push((s, i as u32, packed));
             }
             let n_quiets = pb.scored.len();

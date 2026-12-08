@@ -140,7 +140,14 @@ impl RootState {
                 } else {
                     0
                 };
-                let mut s = ordering::score_move(cfg, heur, m, tt_move, hist, 0, depth, values);
+                let order_ctx = ordering::MoveOrderCtx {
+                    cfg,
+                    heur,
+                    tt_move,
+                    depth,
+                    values,
+                };
+                let mut s = ordering::score_move(order_ctx, m, hist, 0);
                 if root_hint == Some(packed) {
                     s += params::ROOT_HINT_SCORE;
                 }
