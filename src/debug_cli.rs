@@ -1,4 +1,3 @@
-#[path = "cli.rs"]
 mod cli;
 
 fn main() {
