@@ -194,20 +194,77 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
         // Fallback: special pieces need the original movement logic.
         let mv = pieces::movement(pt);
 
-        gen_slides(board, sq, pt, color, mv, rt, moves);
-        gen_jumps_fast(board, sq, pt, color, mv, jt, moves);
+        gen_slides(
+            SlideCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+                rt,
+            },
+            moves,
+        );
+        gen_jumps_fast(
+            JumpCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+                jt,
+            },
+            moves,
+        );
 
         if mv.hook.is_some() {
-            gen_hooks(board, sq, pt, color, mv, rt, moves);
+            gen_hooks(
+                SlideCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                moves,
+            );
         }
         if mv.area > 0 {
-            gen_area(board, sq, pt, color, mv, moves);
+            gen_area(
+                AreaCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                },
+                moves,
+            );
         }
         if !mv.range_capture.is_empty() {
-            gen_range_capture(board, sq, pt, color, mv, rt, moves);
+            gen_range_capture(
+                SlideCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                moves,
+            );
         }
         if mv.igui {
-            gen_igui(board, sq, pt, color, moves);
+            gen_igui(
+                PieceCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                },
+                moves,
+            );
         }
         dedup_piece_range(moves, start);
     }
@@ -260,19 +317,76 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
 
         // Fallback: special pieces — generate all moves, then compact quiets.
         let mv = pieces::movement(pt);
-        gen_slides(board, sq, pt, color, mv, rt, moves);
-        gen_jumps_fast(board, sq, pt, color, mv, jt, moves);
+        gen_slides(
+            SlideCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+                rt,
+            },
+            moves,
+        );
+        gen_jumps_fast(
+            JumpCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+                jt,
+            },
+            moves,
+        );
         if mv.hook.is_some() {
-            gen_hooks(board, sq, pt, color, mv, rt, moves);
+            gen_hooks(
+                SlideCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                moves,
+            );
         }
         if mv.area > 0 {
-            gen_area(board, sq, pt, color, mv, moves);
+            gen_area(
+                AreaCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                },
+                moves,
+            );
         }
         if !mv.range_capture.is_empty() {
-            gen_range_capture(board, sq, pt, color, mv, rt, moves);
+            gen_range_capture(
+                SlideCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                moves,
+            );
         }
         if mv.igui {
-            gen_igui(board, sq, pt, color, moves);
+            gen_igui(
+                PieceCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                },
+                moves,
+            );
         }
         // Compact: keep only quiets (no landing/mid capture and no
         // intermediate range captures). A range-capture move that lands on an
@@ -330,38 +444,127 @@ pub fn generate_pseudo_legal_captures_into(moves: &mut Vec<Move>, board: &Board)
         let start = moves.len();
         let mv = pieces::movement(pt);
 
-        gen_slides_captures(board, sq, pt, color, mv, rt, moves);
-        gen_jumps_captures(board, sq, pt, color, mv, jt, moves);
+        gen_slides_captures(
+            SlideCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+                rt,
+            },
+            moves,
+        );
+        gen_jumps_captures(
+            JumpCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+                jt,
+            },
+            moves,
+        );
 
         if mv.hook.is_some() {
-            gen_hooks_captures(board, sq, pt, color, mv, rt, moves);
+            gen_hooks_captures(
+                SlideCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                moves,
+            );
         }
         if mv.area > 0 {
-            gen_area_captures(board, sq, pt, color, mv, moves);
+            gen_area_captures(
+                AreaCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                },
+                moves,
+            );
         }
         if !mv.range_capture.is_empty() {
-            gen_range_capture(board, sq, pt, color, mv, rt, moves);
+            gen_range_capture(
+                SlideCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                moves,
+            );
         }
         if mv.igui {
-            gen_igui(board, sq, pt, color, moves);
+            gen_igui(
+                PieceCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                },
+                moves,
+            );
         }
         dedup_piece_range(moves, start);
     }
 }
 
 // capture generators
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_slides_captures(
-    board: &Board,
+
+#[derive(Clone, Copy)]
+pub(crate) struct SlideCtx<'a> {
+    pub board: &'a Board,
+    pub sq: usize,
+    pub pt: u16,
+    pub color: u8,
+    pub mv: &'a Movement,
+    pub rt: &'a RayTable,
+}
+
+#[derive(Clone, Copy)]
+struct JumpCtx<'a> {
+    board: &'a Board,
     sq: usize,
     pt: u16,
     color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<Move>,
-) {
+    mv: &'a Movement,
+    jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
+}
+
+#[derive(Clone, Copy)]
+struct AreaCtx<'a> {
+    board: &'a Board,
+    sq: usize,
+    pt: u16,
+    color: u8,
+    mv: &'a Movement,
+}
+
+#[derive(Clone, Copy)]
+struct PieceCtx<'a> {
+    board: &'a Board,
+    sq: usize,
+    pt: u16,
+    color: u8,
+}
+fn gen_slides_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     for &(dir, max_range) in &mv.slides {
         let ray = rt.ray_for_color(sq, dir as usize, color);
         let limit = if max_range == 0 {
@@ -376,10 +579,28 @@ fn gen_slides_captures(
             if target == EMPTY_CELL {
                 // Non-capturing promotion: only include if entering promo zone.
                 if in_promo_zone(target_sq, color) && can_promote(pt) {
-                    add_move(moves, sq as u16, target_sq as u16, pt, color, EMPTY_CELL);
+                    add_move(
+                        moves,
+                        AddMoveCtx {
+                            from: sq as u16,
+                            to: target_sq as u16,
+                            pt,
+                            color,
+                            target: EMPTY_CELL,
+                        },
+                    );
                 }
             } else if cell_color(target) != color {
-                add_move(moves, sq as u16, target_sq as u16, pt, color, target);
+                add_move(
+                    moves,
+                    AddMoveCtx {
+                        from: sq as u16,
+                        to: target_sq as u16,
+                        pt,
+                        color,
+                        target,
+                    },
+                );
                 break;
             } else {
                 break;
@@ -388,18 +609,13 @@ fn gen_slides_captures(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_jumps_captures(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    jt: &[[[[u16; 8]; 2]; NUM_SQUARES]],
-    moves: &mut Vec<Move>,
-) {
+fn gen_jumps_captures(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let jt = ctx.jt;
     if mv.jumps.is_empty() {
         return;
     }
@@ -411,23 +627,27 @@ fn gen_jumps_captures(
         let nsq_u = nsq as usize;
         let target = board.cells[nsq_u];
         if target != EMPTY_CELL && cell_color(target) != color {
-            add_move(moves, sq as u16, nsq, pt, color, target);
+            add_move(
+                moves,
+                AddMoveCtx {
+                    from: sq as u16,
+                    to: nsq,
+                    pt: pt,
+                    color: color,
+                    target: target,
+                },
+            );
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_hooks_captures(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<Move>,
-) {
+fn gen_hooks_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     let dirs: &[usize] = match mv.hook {
         Some(HookType::Orthogonal) => &[N, E, S, W],
         Some(HookType::Diagonal) => &[NE, SE, SW, NW],
@@ -441,7 +661,16 @@ fn gen_hooks_captures(
             let target = board.cells[mid];
             if target != EMPTY_CELL {
                 if cell_color(target) != color {
-                    add_move(moves, sq as u16, mid_sq, pt, color, target);
+                    add_move(
+                        moves,
+                        AddMoveCtx {
+                            from: sq as u16,
+                            to: mid_sq,
+                            pt: pt,
+                            color: color,
+                            target: target,
+                        },
+                    );
                 }
                 break;
             }
@@ -470,7 +699,16 @@ fn gen_hooks_captures(
                         continue;
                     }
                     if cell_color(t) != color {
-                        add_move(moves, sq as u16, tsq, pt, color, t);
+                        add_move(
+                            moves,
+                            AddMoveCtx {
+                                from: sq as u16,
+                                to: tsq,
+                                pt: pt,
+                                color: color,
+                                target: t,
+                            },
+                        );
                     }
                     break;
                 }
@@ -479,17 +717,12 @@ fn gen_hooks_captures(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_area_captures(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    moves: &mut Vec<Move>,
-) {
+fn gen_area_captures(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
     let r = sq_row(sq) as i32;
     let c = sq_col(sq) as i32;
 
@@ -507,7 +740,16 @@ fn gen_area_captures(
         }
 
         if t1 != EMPTY_CELL && cell_color(t1) != color {
-            add_move(moves, sq as u16, sq1 as u16, pt, color, t1);
+            add_move(
+                moves,
+                AddMoveCtx {
+                    from: sq as u16,
+                    to: sq1 as u16,
+                    pt: pt,
+                    color: color,
+                    target: t1,
+                },
+            );
         }
 
         if mv.area >= 2 {
@@ -538,7 +780,16 @@ fn gen_area_captures(
                     }
                     moves.push(m);
                 } else if t2 != EMPTY_CELL && cell_color(t2) != color {
-                    add_move(moves, sq as u16, sq2 as u16, pt, color, t2);
+                    add_move(
+                        moves,
+                        AddMoveCtx {
+                            from: sq as u16,
+                            to: sq2 as u16,
+                            pt,
+                            color,
+                            target: t2,
+                        },
+                    );
                 }
             }
         }
@@ -550,12 +801,18 @@ fn can_promote(pt: u16) -> bool {
     pieces::promotes_to(pt).is_some()
 }
 
+#[derive(Clone, Copy)]
+pub struct AddMoveCtx {
+    pub from: u16,
+    pub to: u16,
+    pub pt: u16,
+    pub color: u8,
+    pub target: Cell,
+}
+
 /// Add a move with promotion-variant handling (public: the fast template
 /// path in attack.rs delegates here so promotion rules are identical in
 /// both generators).
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
 /// Build a plain (non-igui, non-range) move to `to`, optionally promoting.
 fn simple_move(from: u16, to: u16, promotion: bool, captured: u16, cap_color: u8) -> Move {
     Move {
@@ -573,7 +830,12 @@ fn simple_move(from: u16, to: u16, promotion: bool, captured: u16, cap_color: u8
     }
 }
 
-pub fn add_move(moves: &mut Vec<Move>, from: u16, to: u16, pt: u16, color: u8, target: Cell) {
+pub fn add_move(moves: &mut Vec<Move>, ctx: AddMoveCtx) {
+    let from = ctx.from;
+    let to = ctx.to;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let target = ctx.target;
     let (captured, cap_color) = if target == EMPTY_CELL {
         (0, 0)
     } else {
@@ -602,18 +864,13 @@ pub fn add_move(moves: &mut Vec<Move>, from: u16, to: u16, pt: u16, color: u8, t
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_slides(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<Move>,
-) {
+fn gen_slides(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     for &(dir, max_range) in &mv.slides {
         let ray = rt.ray_for_color(sq, dir as usize, color);
         let limit = if max_range == 0 {
@@ -626,9 +883,27 @@ fn gen_slides(
             let target_sq = rsq as usize;
             let target = board.cells[target_sq];
             if target == EMPTY_CELL {
-                add_move(moves, sq as u16, target_sq as u16, pt, color, EMPTY_CELL);
+                add_move(
+                    moves,
+                    AddMoveCtx {
+                        from: sq as u16,
+                        to: target_sq as u16,
+                        pt,
+                        color,
+                        target: EMPTY_CELL,
+                    },
+                );
             } else if cell_color(target) != color {
-                add_move(moves, sq as u16, target_sq as u16, pt, color, target);
+                add_move(
+                    moves,
+                    AddMoveCtx {
+                        from: sq as u16,
+                        to: target_sq as u16,
+                        pt,
+                        color,
+                        target,
+                    },
+                );
                 break;
             } else {
                 break;
@@ -638,18 +913,13 @@ fn gen_slides(
 }
 
 /// Fast jump generation using precomputed destination table.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_jumps_fast(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    jt: &[[[[u16; 8]; 2]; NUM_SQUARES]],
-    moves: &mut Vec<Move>,
-) {
+fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let jt = ctx.jt;
     if mv.jumps.is_empty() {
         return;
     }
@@ -661,25 +931,38 @@ fn gen_jumps_fast(
         let nsq_u = nsq as usize;
         let target = board.cells[nsq_u];
         if target == EMPTY_CELL {
-            add_move(moves, sq as u16, nsq, pt, color, EMPTY_CELL);
+            add_move(
+                moves,
+                AddMoveCtx {
+                    from: sq as u16,
+                    to: nsq,
+                    pt: pt,
+                    color: color,
+                    target: EMPTY_CELL,
+                },
+            );
         } else if cell_color(target) != color {
-            add_move(moves, sq as u16, nsq, pt, color, target);
+            add_move(
+                moves,
+                AddMoveCtx {
+                    from: sq as u16,
+                    to: nsq,
+                    pt: pt,
+                    color: color,
+                    target: target,
+                },
+            );
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_hooks(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<Move>,
-) {
+fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     let dirs: &[usize] = match mv.hook {
         Some(HookType::Orthogonal) => &[N, E, S, W],
         Some(HookType::Diagonal) => &[NE, SE, SW, NW],
@@ -693,7 +976,16 @@ fn gen_hooks(
             let target = board.cells[mid];
             if target != EMPTY_CELL {
                 if cell_color(target) != color {
-                    add_move(moves, sq as u16, mid_sq, pt, color, target);
+                    add_move(
+                        moves,
+                        AddMoveCtx {
+                            from: sq as u16,
+                            to: mid_sq,
+                            pt: pt,
+                            color: color,
+                            target: target,
+                        },
+                    );
                 }
                 break;
             }
@@ -719,9 +1011,27 @@ fn gen_hooks(
                 for &tsq in turn_ray {
                     let t = board.cells[tsq as usize];
                     if t == EMPTY_CELL {
-                        add_move(moves, sq as u16, tsq, pt, color, EMPTY_CELL);
+                        add_move(
+                            moves,
+                            AddMoveCtx {
+                                from: sq as u16,
+                                to: tsq,
+                                pt: pt,
+                                color: color,
+                                target: EMPTY_CELL,
+                            },
+                        );
                     } else if cell_color(t) != color {
-                        add_move(moves, sq as u16, tsq, pt, color, t);
+                        add_move(
+                            moves,
+                            AddMoveCtx {
+                                from: sq as u16,
+                                to: tsq,
+                                pt: pt,
+                                color: color,
+                                target: t,
+                            },
+                        );
                         break;
                     } else {
                         break;
@@ -732,10 +1042,12 @@ fn gen_hooks(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_area(board: &Board, sq: usize, pt: u16, color: u8, mv: &Movement, moves: &mut Vec<Move>) {
+fn gen_area(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
     let r = sq_row(sq) as i32;
     let c = sq_col(sq) as i32;
 
@@ -752,7 +1064,16 @@ fn gen_area(board: &Board, sq: usize, pt: u16, color: u8, mv: &Movement, moves: 
             continue;
         }
 
-        add_move(moves, sq as u16, sq1 as u16, pt, color, t1);
+        add_move(
+            moves,
+            AddMoveCtx {
+                from: sq as u16,
+                to: sq1 as u16,
+                pt: pt,
+                color: color,
+                target: t1,
+            },
+        );
 
         if mv.area >= 2 {
             for d2 in 0..NUM_DIRS {
@@ -782,30 +1103,40 @@ fn gen_area(board: &Board, sq: usize, pt: u16, color: u8, mv: &Movement, moves: 
                     }
                     push_move_raw(moves, m);
                 } else {
-                    add_move(moves, sq as u16, sq2 as u16, pt, color, t2);
+                    add_move(
+                        moves,
+                        AddMoveCtx {
+                            from: sq as u16,
+                            to: sq2 as u16,
+                            pt,
+                            color,
+                            target: t2,
+                        },
+                    );
                 }
             }
         }
     }
 }
 
-/// Append one range-capture move variant with the given promotion flag.
-#[allow(clippy::too_many_arguments)]
-fn push_range_variant(
-    moves: &mut Vec<Move>,
+#[derive(Clone, Copy)]
+struct RangeVariant {
     from: u16,
     to: u16,
     captured: u16,
     cap_color: u8,
     caps_value: i32,
     promotion: bool,
-) {
-    let mut m = Move::simple(from, to);
-    m.promotion = promotion;
-    m.captured_piece = captured;
-    m.captured_color = cap_color;
+}
+
+/// Append one range-capture move variant with the given promotion flag.
+fn push_range_variant(moves: &mut Vec<Move>, v: RangeVariant) {
+    let mut m = Move::simple(v.from, v.to);
+    m.promotion = v.promotion;
+    m.captured_piece = v.captured;
+    m.captured_color = v.cap_color;
     m.range_cap = true;
-    m.caps_value = caps_value;
+    m.caps_value = v.caps_value;
     moves.push(m);
 }
 
@@ -818,9 +1149,8 @@ fn push_range_variant(
 /// over one's own pieces while inside the zone does not qualify. The old code
 /// only considered promotion when the landing square held a piece, silently
 /// dropping the promoted variants of empty-square sweeps.
-#[allow(clippy::too_many_arguments)]
-fn push_range_capture_move(
-    moves: &mut Vec<Move>,
+#[derive(Clone, Copy)]
+struct RangeMoveCtx {
     from: usize,
     to: usize,
     pt: u16,
@@ -829,7 +1159,17 @@ fn push_range_capture_move(
     caps_value: i32,
     from_in_zone: bool,
     captures_enemy: bool,
-) {
+}
+
+fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
+    let from = ctx.from;
+    let to = ctx.to;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let target = ctx.target;
+    let caps_value = ctx.caps_value;
+    let from_in_zone = ctx.from_in_zone;
+    let captures_enemy = ctx.captures_enemy;
     let (captured, cap_color) = if target == EMPTY_CELL {
         (0, 0)
     } else {
@@ -844,60 +1184,43 @@ fn push_range_capture_move(
     let must_promo =
         to_in_zone && is_farthest_rank(to, color) && pieces::must_promote_at_far_rank(pt);
 
+    let base = RangeVariant {
+        from: from as u16,
+        to: to as u16,
+        captured,
+        cap_color,
+        caps_value,
+        promotion: false,
+    };
     if must_promo {
         push_range_variant(
             moves,
-            from as u16,
-            to as u16,
-            captured,
-            cap_color,
-            caps_value,
-            true,
+            RangeVariant {
+                promotion: true,
+                ..base
+            },
         );
     } else if may_promo {
+        push_range_variant(moves, base);
         push_range_variant(
             moves,
-            from as u16,
-            to as u16,
-            captured,
-            cap_color,
-            caps_value,
-            false,
-        );
-        push_range_variant(
-            moves,
-            from as u16,
-            to as u16,
-            captured,
-            cap_color,
-            caps_value,
-            true,
+            RangeVariant {
+                promotion: true,
+                ..base
+            },
         );
     } else {
-        push_range_variant(
-            moves,
-            from as u16,
-            to as u16,
-            captured,
-            cap_color,
-            caps_value,
-            false,
-        );
+        push_range_variant(moves, base);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub(crate) fn gen_range_capture(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<Move>,
-) {
+pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     let piece_rank = pieces::rank(pt);
     let from_in_zone = in_promo_zone(sq, color);
 
@@ -917,14 +1240,16 @@ pub(crate) fn gen_range_capture(
             if target == EMPTY_CELL {
                 push_range_capture_move(
                     moves,
-                    sq,
-                    rsq as usize,
-                    pt,
-                    color,
-                    EMPTY_CELL,
-                    caps_value,
-                    from_in_zone,
-                    captures_enemy,
+                    RangeMoveCtx {
+                        from: sq,
+                        to: rsq as usize,
+                        pt,
+                        color,
+                        target: EMPTY_CELL,
+                        caps_value,
+                        from_in_zone,
+                        captures_enemy,
+                    },
                 );
             } else {
                 let t_pt = cell_piece(target);
@@ -936,14 +1261,16 @@ pub(crate) fn gen_range_capture(
                     let target_is_enemy = cell_color(target) != color;
                     push_range_capture_move(
                         moves,
-                        sq,
-                        rsq as usize,
-                        pt,
-                        color,
-                        target,
-                        caps_value,
-                        from_in_zone,
-                        captures_enemy || target_is_enemy,
+                        RangeMoveCtx {
+                            from: sq,
+                            to: rsq as usize,
+                            pt,
+                            color,
+                            target,
+                            caps_value,
+                            from_in_zone,
+                            captures_enemy: captures_enemy || target_is_enemy,
+                        },
                     );
                     caps_value += pieces::value(t_pt);
                     captures_enemy |= target_is_enemy;
@@ -955,31 +1282,48 @@ pub(crate) fn gen_range_capture(
     }
 }
 
-fn gen_igui(board: &Board, sq: usize, pt: u16, color: u8, moves: &mut Vec<Move>) {
+fn gen_igui(ctx: PieceCtx<'_>, moves: &mut Vec<Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
     for d in 0..NUM_DIRS {
         if let Some(nsq) = step_sq(sq, d, color) {
             let target = board.cells[nsq];
             if target != EMPTY_CELL && cell_color(target) != color {
-                add_igui_move(moves, sq, nsq, pt, color, target);
+                add_igui_move(
+                    moves,
+                    IguiCtx {
+                        sq,
+                        victim_sq: nsq,
+                        pt,
+                        color,
+                        target,
+                    },
+                );
             }
         }
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct IguiCtx {
+    pub sq: usize,
+    pub victim_sq: usize,
+    pub pt: u16,
+    pub color: u8,
+    pub target: Cell,
+}
+
 /// Build an igui (stationary capture) move. The mover stays on `sq`; the
 /// victim sits on `victim_sq`, which is stored in `mid_sq` so that
 /// `Board::apply_move` / `undo_move` can remove and restore it.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub fn add_igui_move(
-    moves: &mut Vec<Move>,
-    sq: usize,
-    victim_sq: usize,
-    pt: u16,
-    color: u8,
-    target: Cell,
-) {
+pub fn add_igui_move(moves: &mut Vec<Move>, ctx: IguiCtx) {
+    let sq = ctx.sq;
+    let victim_sq = ctx.victim_sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let target = ctx.target;
     let in_zone = in_promo_zone(sq, color);
     let may_promo = can_promote(pt) && in_zone;
     let captured = cell_piece(target);
