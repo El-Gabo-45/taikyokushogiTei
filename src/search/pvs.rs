@@ -40,6 +40,7 @@ use crate::board::Board;
 use crate::eval::{MATE_SCORE, evaluate};
 use crate::types::{BLACK, GameResult, Move, WHITE, cell_piece};
 use std::mem::MaybeUninit;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -106,6 +107,31 @@ struct RunInner {
     hash: u64,
     tt_move: u32,
     in_check: bool,
+}
+#[derive(Clone, Copy)]
+struct NodeSearch {
+    d: u32,
+    alpha: i32,
+    beta: i32,
+    static_eval: i32,
+    in_check: bool,
+    iid_move: u32,
+}
+struct NodeSt {
+    d: u32,
+    alpha: i32,
+    beta: i32,
+    static_eval: i32,
+    in_check: bool,
+    iid_move: u32,
+    stm: u8,
+    best_packed: u32,
+    tt_flag: u8,
+    init_alpha: i32,
+    searched: bool,
+    move_idx: usize,
+    quiet_idx: usize,
+    quiet_tried_n: usize,
 }
 #[derive(Clone, Copy)]
 struct EvalPrune {
@@ -429,8 +455,17 @@ impl Ctx<'_> {
             self.skip_move = iid_move;
             self.tt_cutoff_ok = false;
         }
-        let (score, pb) =
-            self.search_node(pb, sing_depth, alpha, beta, static_eval, in_check, iid_move);
+        let (score, pb) = self.search_node(
+            pb,
+            NodeSearch {
+                d: sing_depth,
+                alpha,
+                beta,
+                static_eval,
+                in_check,
+                iid_move,
+            },
+        );
         self.tt_cutoff_ok = tt_cutoff_ok;
         self.skip_move = 0;
         self.pool.put(ply, pb);
@@ -528,33 +563,14 @@ impl Ctx<'_> {
         beam
     }
 
-    // This is the PVS core. Its branching (futility, PVS re-search, killers,
-    // history, beam breaks, TT store) is inherent to the algorithm: further
-    // extraction would scatter one decision across many helpers and make the
-    // hot path harder to audit. The three largest self-contained blocks
-    // (capture setup, futility checks, iteration reporting) are already
-    // helpers; what remains is one coherent search step.
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        clippy::cognitive_complexity
-    )]
-    fn search_node(
-        &mut self,
-        mut pb: PlyBuffers,
-        d: u32,
-        mut alpha: i32,
-        beta: i32,
-        static_eval: i32,
-        in_check: bool,
-        iid_move: u32,
-    ) -> (i32, PlyBuffers) {
+    // PVS core. Capture/quiet stages are split out so each step stays auditable.
+    fn search_node(&mut self, mut pb: PlyBuffers, n: NodeSearch) -> (i32, PlyBuffers) {
+        let (mut d, mut alpha, beta, static_eval, in_check, iid_move) =
+            (n.d, n.alpha, n.beta, n.static_eval, n.in_check, n.iid_move);
         // Side to move at THIS node, captured before any apply_move flips it:
         // history tables are per-side, and the beta-cutoff blocks below run
         // after board.undo_move() has already restored the parent's side.
         let stm = self.board.side_to_move;
-        let values = ordering::piece_vals();
-
         // ── BEST MOVE AS SCALAR ───────────────────────────────────
         // Track the best move as its packed u32 instead of a cloned Move.
         // The Move struct is a plain POD now (range captures are recomputed in
@@ -571,7 +587,7 @@ impl Ctx<'_> {
         // node. MaybeUninit avoids zero-initialising 128 bytes on every node.
         let mut quiet_tried: [MaybeUninit<MovePair>; params::QUIETS_TRACKED_MAX] =
             [MaybeUninit::uninit(); params::QUIETS_TRACKED_MAX];
-        let mut quiet_tried_n = 0usize;
+        let quiet_tried_n = 0usize;
 
         // ── STAGED MOVE GENERATION ────────────────────────────────
         // Generate captures first (cheap, ~10-50 moves), search them. Only if
@@ -581,8 +597,84 @@ impl Ctx<'_> {
         // search. Reference: docx §3.2 Futility Pruning & §4.4 Quiescence.
         // Both lists live in this node's pooled buffer: filling them costs no
         // allocation.
+        let mut st = NodeSt {
+            d,
+            alpha,
+            beta,
+            static_eval,
+            in_check,
+            iid_move,
+            stm,
+            best_packed,
+            tt_flag,
+            init_alpha,
+            searched,
+            move_idx: 0,
+            quiet_idx: 0,
+            quiet_tried_n,
+        };
+        self.search_captures(&mut st, &mut pb, &quiet_tried);
+        alpha = st.alpha;
+        best_packed = st.best_packed;
+        tt_flag = st.tt_flag;
+        searched = st.searched;
+        d = st.d;
+        st.alpha = alpha;
+        st.best_packed = best_packed;
+        st.tt_flag = tt_flag;
+        st.searched = searched;
+        st.quiet_tried_n = quiet_tried_n;
+        st.d = d;
+        if let ControlFlow::Break(score) = self.search_quiets(&mut st, &mut pb, &mut quiet_tried) {
+            return (score, pb);
+        }
+        let (alpha, mut best_packed, tt_flag, init_alpha, d) =
+            (st.alpha, st.best_packed, st.tt_flag, st.init_alpha, st.d);
+        // A failed-low singular re-search found no better move, so the excluded
+        // (TT) move is still the best candidate: keep it as the stored best move.
+        if self.skip_move != 0 && best_packed == 0 {
+            best_packed = iid_move;
+        }
+        if searched && !self.past_deadline() {
+            self.tt.store(
+                self.board.tt_key(),
+                tt::TTEntry {
+                    score: tt::score_to_tt(alpha, self.ply),
+                    depth: d.min(120) as i8,
+                    flag: if alpha <= init_alpha { 2 } else { tt_flag },
+                    // Coherence: tt_pack overrides this field with the ACTIVE
+                    // generation, so a hardcoded 0 had no packed effect — but an
+                    // inspected struct must not lie. Set the real generation.
+                    generation: self.tt.generation(),
+                    best_move: best_packed,
+                    in_check: false, // no such thing as check in Taikyoku
+                },
+            );
+        }
+
+        (alpha, pb)
+    }
+
+    fn search_captures(
+        &mut self,
+        st: &mut NodeSt,
+        pb: &mut PlyBuffers,
+        quiet_tried: &[MaybeUninit<MovePair>; params::QUIETS_TRACKED_MAX],
+    ) {
+        let mut alpha = st.alpha;
+        let mut best_packed = st.best_packed;
+        let mut tt_flag = st.tt_flag;
+        let mut searched = st.searched;
+        let d = st.d;
+        let beta = st.beta;
+        let static_eval = st.static_eval;
+        let in_check = st.in_check;
+        let stm = st.stm;
+        let iid_move = st.iid_move;
+        let quiet_tried_n = st.quiet_tried_n;
+        let values = ordering::piece_vals();
         let rps_beam = self.prepare_captures(
-            &mut pb,
+            pb,
             CapPrep {
                 stm,
                 depth: d,
@@ -593,7 +685,7 @@ impl Ctx<'_> {
         // Captures and quiets need independent counters: LMP/LMR must see how
         // many QUIETS were searched, not captures + quiets.
         let mut move_idx = 0usize;
-        let mut quiet_idx = 0usize;
+        let quiet_idx = 0usize;
         // ── Stage 1: captures + promotions ────────────────────────────
         // Order capture indices by score once (O(n log n)) instead of
         // linear-scanning for the max on every iteration (O(beam * n)).
@@ -695,6 +787,35 @@ impl Ctx<'_> {
                 break;
             }
         }
+        st.alpha = alpha;
+        st.best_packed = best_packed;
+        st.tt_flag = tt_flag;
+        st.searched = searched;
+        st.move_idx = move_idx;
+        st.quiet_idx = quiet_idx;
+    }
+
+    fn search_quiets(
+        &mut self,
+        st: &mut NodeSt,
+        pb: &mut PlyBuffers,
+        quiet_tried: &mut [MaybeUninit<MovePair>; params::QUIETS_TRACKED_MAX],
+    ) -> ControlFlow<i32> {
+        let mut alpha = st.alpha;
+        let mut best_packed = st.best_packed;
+        let mut tt_flag = st.tt_flag;
+        let mut searched = st.searched;
+        let move_idx = st.move_idx;
+        let mut quiet_idx = st.quiet_idx;
+        let mut quiet_tried_n = st.quiet_tried_n;
+        let d = st.d;
+        let beta = st.beta;
+        let static_eval = st.static_eval;
+        let in_check = st.in_check;
+        let iid_move = st.iid_move;
+        let stm = st.stm;
+        let _ = st.init_alpha;
+        let values = ordering::piece_vals();
         // ── Stage 2: quiet moves (only if no beta cutoff from captures) ──
         // LMP scaled by the REAL branching factor of the node. With ~700 quiets
         // per node on a 36x36 board, a fixed chess-calibrated threshold prunes a
@@ -711,7 +832,7 @@ impl Ctx<'_> {
             // No quiets does NOT mean no legal moves: stage 1 may have searched
             // captures. Only a node with neither captures nor quiets is a loss.
             if pb.moves.is_empty() && pb.caps.is_empty() {
-                return (-(MATE_SCORE - self.ply as i32), pb);
+                return ControlFlow::Break(-(MATE_SCORE - self.ply as i32));
             }
             pb.scored.clear();
             for (i, m) in pb.moves.iter().enumerate() {
@@ -881,29 +1002,14 @@ impl Ctx<'_> {
         // probes on positions the tree reaches repeatedly via transpositions.
         // Never store after a stop/deadline: the score is partial and would
         // poison later probes. Mate scores are made ply-independent first.
-        // A failed-low singular re-search found no better move, so the excluded
-        // (TT) move is still the best candidate: keep it as the stored best move.
-        if self.skip_move != 0 && best_packed == 0 {
-            best_packed = iid_move;
-        }
-        if searched && !self.past_deadline() {
-            self.tt.store(
-                self.board.tt_key(),
-                tt::TTEntry {
-                    score: tt::score_to_tt(alpha, self.ply),
-                    depth: d.min(120) as i8,
-                    flag: if alpha <= init_alpha { 2 } else { tt_flag },
-                    // Coherence: tt_pack overrides this field with the ACTIVE
-                    // generation, so a hardcoded 0 had no packed effect — but an
-                    // inspected struct must not lie. Set the real generation.
-                    generation: self.tt.generation(),
-                    best_move: best_packed,
-                    in_check: false, // no such thing as check in Taikyoku
-                },
-            );
-        }
-
-        (alpha, pb)
+        st.alpha = alpha;
+        st.best_packed = best_packed;
+        st.tt_flag = tt_flag;
+        st.searched = searched;
+        st.move_idx = move_idx;
+        st.quiet_tried_n = quiet_tried_n;
+        st.d = d;
+        ControlFlow::Continue(())
     }
 }
 
