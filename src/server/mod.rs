@@ -36,7 +36,6 @@ use tower_http::services::ServeDir;
 
 use crate::Network;
 
-
 // ============================================================
 // State
 // ============================================================
@@ -467,8 +466,8 @@ fn mint_session_id() -> String {
 
 mod game_state;
 pub use game_state::{
-    board_to_response, broadcast_sse, get_moves_for_square, record_move, sse_event, ApplyMoveArgs,
-    GameState, MoveRecord, UndoSnapshot, apply_move_to_board,
+    ApplyMoveArgs, GameState, MoveRecord, UndoSnapshot, apply_move_to_board, board_to_response,
+    broadcast_sse, get_moves_for_square, record_move, sse_event,
 };
 
 pub fn build_router(state: Arc<AppState>) -> Router {
