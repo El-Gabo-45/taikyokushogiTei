@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
-
-use crate::{Board, Color, GameResult, Network};
-use crate::server::types::{BoardResponse, CellData, MoveData, SseEvent};
 use super::AppState;
+use crate::server::types::{BoardResponse, CellData, MoveData, SseEvent};
+use crate::{Board, Color, GameResult, Network};
 
 /// State captured before an undo so `forward` can restore it exactly.
 #[derive(Clone)]
