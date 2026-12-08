@@ -497,13 +497,15 @@ fn engine_turn(board: &mut Board, opt: &mut Options) -> Option<String> {
 fn run_perft(board: &mut Board, depth: u32) {
     let t = std::time::Instant::now();
     let n = board.perft(depth);
-    let secs = t.elapsed().as_secs_f64().max(1e-9);
+    let ms = t.elapsed().as_millis().max(1);
+    let mnps_x10 = n.saturating_mul(10_000) / u64::try_from(ms).unwrap_or(u64::MAX) / 1_000;
     println!(
-        "perft({}) = {}  ({:.1}ms, {:.1} Mnps)",
+        "perft({}) = {}  ({}ms, {}.{} Mnps)",
         depth,
         n,
-        secs * 1000.0,
-        display_f64(n) / secs / 1e6
+        ms,
+        mnps_x10 / 10,
+        mnps_x10 % 10
     );
 }
 
@@ -531,11 +533,12 @@ fn run_perft_divide(board: &mut Board, depth: u32) {
         total += nodes;
         println!("{name}: {nodes}");
     }
-    let secs = t.elapsed().as_secs_f64().max(1e-9);
+    let ms = t.elapsed().as_millis().max(1);
+    let mnps_x10 = total.saturating_mul(10_000) / u64::try_from(ms).unwrap_or(u64::MAX) / 1_000;
     println!(
-        "---\nperft({depth}) = {total}  ({:.1}ms, {:.1} Mnps, {} roots)",
-        secs * 1000.0,
-        display_f64(total) / secs / 1e6,
+        "---\nperft({depth}) = {total}  ({ms}ms, {}.{} Mnps, {} roots)",
+        mnps_x10 / 10,
+        mnps_x10 % 10,
         moves.len()
     );
 }
@@ -1195,19 +1198,6 @@ fn debug_runtime() {
         std::is_x86_feature_detected!("avx2"),
         std::is_x86_feature_detected!("avx512f")
     );
-}
-
-/// Display-only `u64 -> f64` helper (node counts and microsecond timings are
-/// far below 2^53, so the cast is exact for every value produced here).
-#[allow(clippy::cast_precision_loss)]
-fn display_f64(v: u64) -> f64 {
-    v as f64
-}
-
-/// Same as [`display_f64`] for `u128` microsecond timings.
-#[allow(clippy::cast_precision_loss)]
-fn display_f64_u128(v: u128) -> f64 {
-    v as f64
 }
 
 /// `position <tsfen>` / `position startpos [moves <mv>...]` — mirrors the USI
@@ -2000,14 +1990,12 @@ fn execute_named(
             for _ in 0..ITERS {
                 let _ = board.legal_moves();
             }
-            let mg = display_f64_u128(t.elapsed().as_micros())
-                / f64::from(u32::try_from(ITERS).unwrap_or(u32::MAX));
+            let mg = t.elapsed().as_micros() / u128::try_from(ITERS).unwrap_or(1);
             let t = std::time::Instant::now();
             for _ in 0..ITERS {
                 let _ = board.evaluate();
             }
-            let ev = display_f64_u128(t.elapsed().as_micros())
-                / f64::from(u32::try_from(ITERS).unwrap_or(u32::MAX));
+            let ev = t.elapsed().as_micros() / u128::try_from(ITERS).unwrap_or(1);
             let t = std::time::Instant::now();
             for _ in 0..ITERS {
                 let m = board.legal_moves().into_iter().next();
@@ -2016,11 +2004,8 @@ fn execute_named(
                     board.undo();
                 }
             }
-            let au = display_f64_u128(t.elapsed().as_micros())
-                / f64::from(u32::try_from(ITERS).unwrap_or(u32::MAX));
-            println!(
-                "movegen {mg:.1}us  eval {ev:.1}us  apply+undo {au:.1}us  ({ITERS} iters each)"
-            );
+            let au = t.elapsed().as_micros() / u128::try_from(ITERS).unwrap_or(1);
+            println!("movegen {mg}us  eval {ev}us  apply+undo {au}us  ({ITERS} iters each)");
         }
         "setoption" => {
             if rest.len() < 2 {
@@ -2183,11 +2168,11 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
             std::process::exit(2);
         }
     };
-    if args.help {
+    if args.flags.has(CliFlags::HELP) {
         println!("{}", usage(program_name));
         return;
     }
-    if args.version {
+    if args.flags.has(CliFlags::VERSION) {
         println!("{program_name} version {}", taikyokushogi::VERSION);
         return;
     }
@@ -2320,7 +2305,7 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
         run_perft(&mut board, n);
         return;
     }
-    if args.go {
+    if args.flags.has(CliFlags::GO) {
         let d = opt.depth;
         let t = opt.movetime;
         let th = opt.threads;
@@ -2346,9 +2331,22 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
     let _ = std::io::stdout().flush();
 }
 // ── Command-line arguments (scripting / non-interactive use) ────
+#[derive(Debug, Default, PartialEq, Clone, Copy)]
+struct CliFlags(u8);
+impl CliFlags {
+    const VERSION: u8 = 1 << 0;
+    const GO: u8 = 1 << 1;
+    const HELP: u8 = 1 << 2;
+    fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+    fn set(&mut self, bit: u8) {
+        self.0 |= bit;
+    }
+}
+
 /// Parsed argv. Kept out of `main` so the flag grammar is unit-testable.
 #[derive(Debug, Default, PartialEq)]
-#[allow(clippy::struct_excessive_bools)]
 struct CliArgs {
     depth: Option<u32>,
     movetime: Option<u64>,
@@ -2359,14 +2357,10 @@ struct CliArgs {
     position: Option<String>,
     /// Search presets: `production` (default), `minimal`, `classic`.
     config: Option<String>,
-    /// Print version and exit
-    version: bool,
-    go: bool,
-    profile: bool,
+    flags: CliFlags,
     profile_depth: u32,
     profile_threads: usize,
     perft: Option<u32>,
-    help: bool,
     /// Technique toggles — `--no-<technique>` disables that technique.
     /// All start as `None` meaning "use the default (production) config";
     /// `Some(false)` means explicitly disabled.
@@ -2543,13 +2537,13 @@ fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                     out.position = Some(pos);
                 }
             }
-            "--go" => out.go = true,
+            "--go" => out.flags.set(CliFlags::GO),
             "--perft" => {
                 let v = take_value(&mut i, &tok)?;
                 out.perft = Some(v.parse().map_err(|_| format!("bad perft depth `{v}`"))?);
             }
-            "--help" | "-h" => out.help = true,
-            "--version" | "-V" => out.version = true,
+            "--help" | "-h" => out.flags.set(CliFlags::HELP),
+            "--version" | "-V" => out.flags.set(CliFlags::VERSION),
             "--" => {
                 out.commands.extend_from_slice(&args[i + 1..]);
                 break;
@@ -2922,8 +2916,8 @@ mod tests {
         assert_eq!(a.threads, Some(4));
         assert_eq!(a.hash_mb, Some(128));
         assert_eq!(a.position.as_deref(), Some("startpos"));
-        assert!(a.go);
-        assert!(!a.help);
+        assert!(a.flags.has(CliFlags::GO));
+        assert!(!a.flags.has(CliFlags::HELP));
         assert_eq!(a.commands, [] as [std::string::String; 0]);
     }
 
@@ -2942,7 +2936,12 @@ mod tests {
         assert_eq!(a.movetime, Some(500));
         assert_eq!(a.commands, vec!["perft", "2"]);
         // short help
-        assert!(parse_args(&argv(&["-h"])).expect("-h parses").help);
+        assert!(
+            parse_args(&argv(&["-h"]))
+                .expect("-h parses")
+                .flags
+                .has(CliFlags::HELP)
+        );
     }
 
     #[test]
@@ -2983,7 +2982,7 @@ mod tests {
     #[test]
     fn parse_args_reads_version_and_presets() {
         let a = parse_args(&argv(&["--version"])).expect("version flag parses");
-        assert!(a.version);
+        assert!(a.flags.has(CliFlags::VERSION));
         let a = parse_args(&argv(&["--config", "minimal"])).expect("preset parses");
         assert_eq!(a.config.as_deref(), Some("minimal"));
         let a = parse_args(&argv(&["--classic"])).expect("shortcut parses");
