@@ -243,21 +243,21 @@ fn search_config_all_toggles_work() {
     // Disable each technique one at a time — none may crash.
     type Technique = (fn(&mut SearchConfig), &'static str);
     let techniques: Vec<Technique> = vec![
-        (|c| c.razoring = false, "razoring"),
-        (|c| c.reverse_futility = false, "rfp"),
-        (|c| c.futility = false, "futility"),
-        (|c| c.null_move_pruning = false, "null-move"),
-        (|c| c.static_eval_prune = false, "static-eval-prune"),
-        (|c| c.transposition_table = false, "tt"),
-        (|c| c.killer_moves = false, "killers"),
-        (|c| c.history_heuristic = false, "history"),
-        (|c| c.counter_moves = false, "counter"),
-        (|c| c.internal_iterative_deepening = false, "iid"),
-        (|c| c.late_move_reductions = false, "lmr"),
-        (|c| c.late_move_pruning = false, "lmp"),
-        (|c| c.capture_beam = false, "beam"),
-        (|c| c.hash_move_extension = false, "hash-ext"),
-        (|c| c.quiescence = false, "quiescence"),
+        (|c| c.set_razoring(false), "razoring"),
+        (|c| c.set_reverse_futility(false), "rfp"),
+        (|c| c.set_futility(false), "futility"),
+        (|c| c.set_null_move_pruning(false), "null-move"),
+        (|c| c.set_static_eval_prune(false), "static-eval-prune"),
+        (|c| c.set_transposition_table(false), "tt"),
+        (|c| c.set_killer_moves(false), "killers"),
+        (|c| c.set_history_heuristic(false), "history"),
+        (|c| c.set_counter_moves(false), "counter"),
+        (|c| c.set_internal_iterative_deepening(false), "iid"),
+        (|c| c.set_late_move_reductions(false), "lmr"),
+        (|c| c.set_late_move_pruning(false), "lmp"),
+        (|c| c.set_capture_beam(false), "beam"),
+        (|c| c.set_hash_move_extension(false), "hash-ext"),
+        (|c| c.set_quiescence(false), "quiescence"),
     ];
 
     for (disable, name) in techniques {

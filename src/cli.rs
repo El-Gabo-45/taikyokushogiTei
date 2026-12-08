@@ -2174,49 +2174,49 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
         _ => SearchConfig::production(),
     };
     if args.no_razoring.unwrap_or(false) {
-        cfg.razoring = false;
+        cfg.set_razoring(false);
     }
     if args.no_rfp.unwrap_or(false) {
-        cfg.reverse_futility = false;
+        cfg.set_reverse_futility(false);
     }
     if args.no_futility.unwrap_or(false) {
-        cfg.futility = false;
+        cfg.set_futility(false);
     }
     if args.no_null_move.unwrap_or(false) {
-        cfg.null_move_pruning = false;
+        cfg.set_null_move_pruning(false);
     }
     if args.no_static_eval_prune.unwrap_or(false) {
-        cfg.static_eval_prune = false;
+        cfg.set_static_eval_prune(false);
     }
     if args.no_tt.unwrap_or(false) {
-        cfg.transposition_table = false;
+        cfg.set_transposition_table(false);
     }
     if args.no_killers.unwrap_or(false) {
-        cfg.killer_moves = false;
+        cfg.set_killer_moves(false);
     }
     if args.no_history.unwrap_or(false) {
-        cfg.history_heuristic = false;
+        cfg.set_history_heuristic(false);
     }
     if args.no_counter.unwrap_or(false) {
-        cfg.counter_moves = false;
+        cfg.set_counter_moves(false);
     }
     if args.no_iid.unwrap_or(false) {
-        cfg.internal_iterative_deepening = false;
+        cfg.set_internal_iterative_deepening(false);
     }
     if args.no_lmr.unwrap_or(false) {
-        cfg.late_move_reductions = false;
+        cfg.set_late_move_reductions(false);
     }
     if args.no_lmp.unwrap_or(false) {
-        cfg.late_move_pruning = false;
+        cfg.set_late_move_pruning(false);
     }
     if args.no_beam.unwrap_or(false) {
-        cfg.capture_beam = false;
+        cfg.set_capture_beam(false);
     }
     if args.no_hash_ext.unwrap_or(false) {
-        cfg.hash_move_extension = false;
+        cfg.set_hash_move_extension(false);
     }
     if args.no_quiescence.unwrap_or(false) {
-        cfg.quiescence = false;
+        cfg.set_quiescence(false);
     }
 
     let mut opt = Options::with_config(cfg);

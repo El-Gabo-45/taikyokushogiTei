@@ -84,13 +84,13 @@ pub(crate) fn score_move(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32, cntr: i32) 
         }
         // Capture history: tactical moves accumulate butterfly-history weight
         // too, so repeated successful captures steer later ordering decisions.
-        if ctx.cfg.history_heuristic {
+        if ctx.cfg.history_heuristic() {
             score += hist;
         }
         return score;
     }
     // 3) Killer moves
-    if ctx.cfg.killer_moves {
+    if ctx.cfg.killer_moves() {
         let kscore = ctx.heur.killer_score(ctx.depth, packed);
         if kscore > 0 {
             return kscore;
@@ -98,8 +98,8 @@ pub(crate) fn score_move(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32, cntr: i32) 
     }
     // 4) History heuristic
     // 5) Counter move heuristic
-    let history = if ctx.cfg.history_heuristic { hist } else { 0 };
-    let counter = if ctx.cfg.counter_moves { cntr } else { 0 };
+    let history = if ctx.cfg.history_heuristic() { hist } else { 0 };
+    let counter = if ctx.cfg.counter_moves() { cntr } else { 0 };
     history + counter
 }
 
@@ -143,9 +143,9 @@ mod tests {
         let values = piece_vals();
 
         let mut cfg = SearchConfig::minimal();
-        cfg.killer_moves = false;
-        cfg.history_heuristic = false;
-        cfg.counter_moves = false;
+        cfg.set_killer_moves(false);
+        cfg.set_history_heuristic(false);
+        cfg.set_counter_moves(false);
         let ctx = MoveOrderCtx {
             cfg,
             heur: &heur,
@@ -155,7 +155,7 @@ mod tests {
         };
         assert_eq!(score_move(ctx, &m, 1000, 2000), 0);
 
-        cfg.killer_moves = true;
+        cfg.set_killer_moves(true);
         let ctx = MoveOrderCtx {
             cfg,
             heur: &heur,
@@ -165,8 +165,8 @@ mod tests {
         };
         assert_eq!(score_move(ctx, &m, 1000, 2000), params::KILLER1_SCORE);
 
-        cfg.killer_moves = false;
-        cfg.history_heuristic = true;
+        cfg.set_killer_moves(false);
+        cfg.set_history_heuristic(true);
         let ctx = MoveOrderCtx {
             cfg,
             heur: &heur,
@@ -176,8 +176,8 @@ mod tests {
         };
         assert_eq!(score_move(ctx, &m, 1000, 2000), 1000);
 
-        cfg.history_heuristic = false;
-        cfg.counter_moves = true;
+        cfg.set_history_heuristic(false);
+        cfg.set_counter_moves(true);
         let ctx = MoveOrderCtx {
             cfg,
             heur: &heur,

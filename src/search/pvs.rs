@@ -184,7 +184,7 @@ impl Ctx<'_> {
         in_check: bool,
     ) -> Option<i32> {
         // ── RAZORING (depth ≤ 2) ─────────────────────────────────
-        if self.cfg.razoring
+        if self.cfg.razoring()
             && let Some(margin) = params::razoring_margin(d)
             && !in_check
             && params::mate_gate_ok(alpha)
@@ -193,7 +193,7 @@ impl Ctx<'_> {
             return Some(alpha);
         }
         // ── REVERSE FUTILITY PRUNING (depth ≤ 3) ─────────────────
-        if self.cfg.reverse_futility
+        if self.cfg.reverse_futility()
             && let Some(margin) = params::rfp_margin(d)
             && !in_check
             && params::mate_gate_ok(alpha)
@@ -206,7 +206,7 @@ impl Ctx<'_> {
             }
         }
         // ── FUTILITY PRUNING (depth ≤ 2) ─────────────────────────
-        if self.cfg.futility
+        if self.cfg.futility()
             && let Some(margin) = params::futility_margin(d)
             && !in_check
             && params::mate_gate_ok(alpha)
@@ -230,7 +230,7 @@ impl Ctx<'_> {
         static_eval: i32,
         in_check: bool,
     ) -> Option<i32> {
-        if !self.cfg.null_move_pruning
+        if !self.cfg.null_move_pruning()
             || d < params::NMP_MIN_DEPTH
             || in_check
             || !self.null_move_ok
@@ -266,7 +266,7 @@ impl Ctx<'_> {
         alpha: i32,
         in_check: bool,
     ) -> Option<i32> {
-        if !self.cfg.static_eval_prune {
+        if !self.cfg.static_eval_prune() {
             return None;
         }
         // Real ProbCut: any fail-low horizon can be cut with a static-eval
@@ -290,7 +290,7 @@ impl Ctx<'_> {
     // Hot movegen / search path: a parameters struct would add indirection without
     // improving readability, so the flat signature is kept on purpose.
     fn iid_move(&mut self, d: u32, hash: u64, tt_move: u32, alpha: i32, beta: i32) -> u32 {
-        if !self.cfg.internal_iterative_deepening || tt_move != 0 || d < params::IID_MIN_DEPTH {
+        if !self.cfg.internal_iterative_deepening() || tt_move != 0 || d < params::IID_MIN_DEPTH {
             return tt_move;
         }
         let iid_d = d / 2 - 1;
@@ -335,7 +335,7 @@ impl Ctx<'_> {
 
         // ── TT PROBE ──────────────────────────────────────────────
         let hash = self.board.tt_key();
-        let tt_entry = if self.cfg.transposition_table {
+        let tt_entry = if self.cfg.transposition_table() {
             self.tt.probe(hash)
         } else {
             None
@@ -373,7 +373,7 @@ impl Ctx<'_> {
         // beams keep each node cheap enough to reach depth 6+.
         if d == 0 {
             let total = self.board.piece_list_len[0] + self.board.piece_list_len[1];
-            if self.cfg.quiescence && total < params::QS_LEAF_PIECE_LIMIT {
+            if self.cfg.quiescence() && total < params::QS_LEAF_PIECE_LIMIT {
                 return qsearch::run(self, alpha, beta);
             }
             if let Some(score) = self.royal_capture_leaf() {
@@ -421,7 +421,7 @@ impl Ctx<'_> {
         // to its ordering-band test, never even fired for the TT move — a true
         // singular extension asks "is this really the best move here?" and lets
         // the move under test be challenged by the moves actually searched.
-        let tt_move_ext = self.cfg.hash_move_extension
+        let tt_move_ext = self.cfg.hash_move_extension()
             && d >= params::TT_MOVE_EXT_MIN_DEPTH
             && !in_check
             && iid_move != 0;
@@ -482,7 +482,7 @@ impl Ctx<'_> {
         m: &Move,
         values: &[i32; 512],
     ) -> bool {
-        if !self.cfg.futility
+        if !self.cfg.futility()
             || d > 2
             || in_check
             || cur_move == 0
@@ -510,7 +510,7 @@ impl Ctx<'_> {
         crate::attack::generate_captures_bb_into(&mut pb.caps, self.board);
         // A fixed beam prunes a far larger FRACTION of moves at this branching
         // factor (median 944), so scale it with the actual list length.
-        let beam = if self.cfg.capture_beam {
+        let beam = if self.cfg.capture_beam() {
             let base = params::capture_beam_base(d) as usize;
             (base * (1 + pb.caps.len() / params::BEAM_BRANCH_SCALE)).min(params::CAPTURE_BEAM_MAX)
         } else {
@@ -519,13 +519,13 @@ impl Ctx<'_> {
         pb.cap_scores.clear();
         for m in &pb.caps {
             let packed = ordering::m_pack(m);
-            let hist = if self.cfg.history_heuristic {
+            let hist = if self.cfg.history_heuristic() {
                 self.heur
                     .history_score(m.from_sq as usize, m.to_sq as usize, stm)
             } else {
                 0
             };
-            let cntr = if self.cfg.counter_moves {
+            let cntr = if self.cfg.counter_moves() {
                 self.heur.counter_score(self.prev_move, packed)
             } else {
                 0
@@ -677,23 +677,23 @@ impl Ctx<'_> {
             }
             if alpha >= beta {
                 tt_flag = 1;
-                if order_score < params::TACTICAL_BASE_SCORE && self.cfg.killer_moves {
+                if order_score < params::TACTICAL_BASE_SCORE && self.cfg.killer_moves() {
                     self.heur.killer_store(d, packed);
                 }
                 // Capture history / continuation history: a capture that causes
                 // a beta cutoff is a continuation move on the tactical line, so
                 // it feeds the butterfly history table just like a quiet cutoff.
-                if self.cfg.history_heuristic {
+                if self.cfg.history_heuristic() {
                     self.heur
                         .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
                 }
-                if self.cfg.counter_moves && self.prev_move != 0 {
+                if self.cfg.counter_moves() && self.prev_move != 0 {
                     self.heur.counter_store(self.prev_move, packed);
                 }
                 // History gravity: penalize the quiets that failed to cause a
                 // cutoff, so next time the cutting move (and similar ones) are
                 // tried first. (Standard technique: Stockfish's history malus.)
-                if self.cfg.history_heuristic {
+                if self.cfg.history_heuristic() {
                     for tried in quiet_tried.iter().take(quiet_tried_n) {
                         let (hf, ht) = unsafe { tried.assume_init() };
                         self.heur.history_malus(hf as usize, ht as usize, d, stm);
@@ -723,13 +723,13 @@ impl Ctx<'_> {
             pb.scored.clear();
             for (i, m) in pb.moves.iter().enumerate() {
                 let packed = ordering::m_pack(m);
-                let hist = if self.cfg.history_heuristic {
+                let hist = if self.cfg.history_heuristic() {
                     self.heur
                         .history_score(m.from_sq as usize, m.to_sq as usize, stm)
                 } else {
                     0
                 };
-                let cntr = if self.cfg.counter_moves {
+                let cntr = if self.cfg.counter_moves() {
                     self.heur.counter_score(self.prev_move, packed)
                 } else {
                     0
@@ -746,7 +746,7 @@ impl Ctx<'_> {
             }
             let n_quiets = pb.scored.len();
             let improving = static_eval > alpha;
-            let lmp_n = if self.cfg.late_move_pruning {
+            let lmp_n = if self.cfg.late_move_pruning() {
                 let lmp_base = params::lmp_base(d, improving);
                 (lmp_base * (1 + n_quiets / params::LMP_BRANCH_SCALE))
                     .min(n_quiets)
@@ -783,7 +783,7 @@ impl Ctx<'_> {
                     continue;
                 }
                 // ── QUIET FUTILITY PRUNING (depth ≤ 2) ────────────
-                if self.cfg.futility
+                if self.cfg.futility()
                     && d <= params::QUIET_FUTILITY_MAX_DEPTH
                     && !in_check
                     && cur_move > 0
@@ -809,7 +809,7 @@ impl Ctx<'_> {
                 // True singular extension is handled at node scope (see `run`):
                 // the TT move under verification is excluded before the loop, so
                 // no per-move depth bump is needed here anymore.
-                let reduction = if self.cfg.late_move_reductions
+                let reduction = if self.cfg.late_move_reductions()
                     && cur_move >= params::LMR_MIN_MOVE_INDEX
                     && d >= params::LMR_MIN_DEPTH
                     && order_score < params::TACTICAL_BASE_SCORE
@@ -820,7 +820,7 @@ impl Ctx<'_> {
                     // A quiet with a strong history is statistically good —
                     // soften its reduction so it is not searched too shallowly
                     // (LMR + history interaction, standard in modern engines).
-                    let soften = if self.cfg.history_heuristic {
+                    let soften = if self.cfg.history_heuristic() {
                         params::lmr_history_soften(self.heur.history_score(
                             m.from_sq as usize,
                             m.to_sq as usize,
@@ -866,15 +866,15 @@ impl Ctx<'_> {
                 if alpha >= beta {
                     tt_flag = 1;
                     if order_score < params::TACTICAL_BASE_SCORE {
-                        if self.cfg.killer_moves {
+                        if self.cfg.killer_moves() {
                             self.heur.killer_store(d, packed);
                         }
-                        if self.cfg.history_heuristic {
+                        if self.cfg.history_heuristic() {
                             self.heur
                                 .history_store(m.from_sq as usize, m.to_sq as usize, d, stm);
                         }
                     }
-                    if self.cfg.counter_moves && self.prev_move != 0 {
+                    if self.cfg.counter_moves() && self.prev_move != 0 {
                         self.heur.counter_store(self.prev_move, packed);
                     }
                     break;

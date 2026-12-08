@@ -140,7 +140,15 @@ impl Searcher {
     ) -> super::SearchResult {
         let threads = threads.clamp(1, super::params::MAX_THREADS);
         if threads == 1 {
-            return self.search_with_stop(board, depth, time_limit_ms, stop, on_iter);
+            return self.search_with_stop(
+                board,
+                super::StopSearch {
+                    depth,
+                    time_limit_ms,
+                    stop,
+                    on_iter,
+                },
+            );
         }
         let deadline = deadline_from(time_limit_ms);
         let shared = SharedBest::new();
@@ -162,26 +170,20 @@ impl Searcher {
                     // deadline) stops it, publishing every iteration it
                     // completes. Workers report no per-iteration info.
                     let mut no_info = |_: &super::IterInfo| {};
-                    worker.search_impl(
-                        &mut worker_board,
-                        depth,
-                        time_limit_ms,
+                    let ctrl = super::SearchRun {
                         deadline,
                         stop,
-                        Some(shared),
-                        &mut no_info,
-                    );
+                        publish: Some(shared),
+                    };
+                    worker.search_impl(&mut worker_board, depth, &ctrl, &mut no_info);
                 });
             }
-            let result = self.search_impl(
-                board,
-                depth,
-                time_limit_ms,
+            let ctrl = super::SearchRun {
                 deadline,
                 stop,
-                Some(&shared),
-                on_iter,
-            );
+                publish: Some(&shared),
+            };
+            let result = self.search_impl(board, depth, &ctrl, on_iter);
             // Workers poll this flag on every clock check and unwind promptly.
             stop.store(true, Ordering::Relaxed);
             result
