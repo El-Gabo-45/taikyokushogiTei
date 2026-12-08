@@ -31,7 +31,7 @@ pub struct HeuristicDebugReport {
     /// folded into the PSQT. Tracked so the decomposition stays exact.
     pub positional: i32,
     pub king_safety: i32,
-    /// King mobility (free threat-zone squares around the king), from Black's
+    /// King mobility (free squares in the king's radius-2 box), from Black's
     /// perspective. Tracked so the decomposition stays exact once the mobility
     /// term is folded into the engine's hand-crafted score.
     pub mobility: i32,
@@ -70,8 +70,8 @@ pub fn debug_heuristic(board: &crate::Board) -> HeuristicDebugReport {
             if pieces::is_royal(pt) {
                 let r = (sq / crate::types::BOARD_SIZE) as i32;
                 let c = (sq % crate::types::BOARD_SIZE) as i32;
-                let dist = (r - 17).abs() + (c - 17).abs();
-                royal_center -= sign * dist * crate::search::params::ROYAL_CENTER_PENALTY;
+                let dist2 = (2 * r - 35).abs() + (2 * c - 35).abs();
+                royal_center += sign * dist2 * crate::search::params::ROYAL_CENTER_PENALTY / 2;
             }
 
             if crate::eval::positional::enabled() {
@@ -90,11 +90,11 @@ pub fn debug_heuristic(board: &crate::Board) -> HeuristicDebugReport {
 
     let zones = zone_score(b, BLACK) - zone_score(b, WHITE);
     // Same king-safety term the engine's hand-crafted evaluator uses
-    // (threat-zone bitboard ∩ friendly occupancy) — reusing it keeps this
+    // (radius-3 defender box ∩ friendly occupancy) — reusing it keeps this
     // decomposition exactly equal to the engine's score.
     let king_safety = crate::eval::king_safety(b, BLACK) - crate::eval::king_safety(b, WHITE);
     // Same king-mobility term the engine's hand-crafted evaluator uses
-    // (free threat-zone squares around the king).
+    // (free squares in the radius-2 king box).
     let mobility = crate::eval::king_mobility(b, BLACK) - crate::eval::king_mobility(b, WHITE);
     let total = family_weight + zones + royal_center + positional + king_safety + mobility;
 

@@ -41,12 +41,13 @@
 //!   captures) cannot be disambiguated in text; the engine always resolves
 //!   them to the most valuable capture, consistently for input and output.
 //! * `go` supports the standard time parameters (`wtime`, `btime`, `winc`,
-//!   `binc`, `byoyomi`), `depth <N>`, `ponder`, `infinite`, `movetime <MS>`
-//!   (convenience extension) and bare `go` (= infinite). `go nodes` has no
-//!   node-limited search behind it and is answered with an `info string`
-//!   plus an unlimited search; `go mate` runs a normal search — this variant
-//!   has no checks, so "mating" is the forced capture of the last royal,
-//!   which the normal search already finds (reported as `score mate <n>`).
+//!   `binc`, `byoyomi`), `depth <N>`, `nodes <N>`, `ponder`, `infinite`,
+//!   `movetime <MS>` (convenience extension) and bare `go` (= infinite).
+//!   `nodes <N>` is an exact hard budget, so node-limited games are
+//!   reproducible across machines; `go mate` runs a normal search — this
+//!   variant has no checks, so "mating" is the forced capture of the last
+//!   royal, which the normal search already finds (reported as
+//!   `score mate <n>`).
 //! * Pondering: this engine never announces a `ponder` move (reply
 //!   prediction on a 500+ branching-factor board is a coin toss), so a USI
 //!   GUI will normally not send `go ponder`. If one does, the search runs
@@ -54,8 +55,10 @@
 //!   (which re-bases the remaining time from the original `go` parameters);
 //!   `stop` during pondering suppresses `bestmove` as the USI spec requires.
 //! * Options: `Threads` (Lazy SMP), `Hash` (TT MiB), `DepthLimit` (0 = the
-//!   time budget decides), `NetworkFile` (NNUE `.tkn`/`.tkn.zst`, or `none`;
-//!   the default comes from `TAIKYOKU_NET`) and `Ponder` (accepted for GUI
+//!   time budget decides), `MultiPV` (1..=10 root lines), `SkillLevel`
+//!   (0..=20 difficulty; lower levels cap depth and nodes for weaker
+//!   opponents), `NetworkFile` (NNUE `.tkn`/`.tkn.zst`, or `none`; the
+//!   default comes from `TAIKYOKU_NET`) and `Ponder` (accepted for GUI
 //!   compatibility).
 
 use crate::search::{IterInfo, Searcher, params};
@@ -84,6 +87,45 @@ const UNLIMITED_DEPTH: u32 = u32::MAX;
 const MATE_PLIES_BOUND: i32 = 4_096;
 /// Fallback budget (ms) for `go mate` without any time parameters.
 const MATE_FALLBACK_MS: u64 = 3_000;
+
+/// Node budget for a `SkillLevel` (0..=19; 20 means unlimited).
+///
+/// The curve lives in [`params::skill_node_limit`] so the HTTP API and the
+/// USI front-end share exactly the same difficulty presets.
+fn skill_node_limit(level: u32) -> u64 {
+    params::skill_node_limit(level)
+}
+
+/// Depth cap paired with [`skill_node_limit`].
+fn skill_depth_limit(level: u32) -> u32 {
+    params::skill_depth_limit(level)
+}
+
+/// Render one `info ... multipv K` line for analysis output.
+#[allow(clippy::too_many_arguments)]
+fn format_multipv(
+    depth: u32,
+    nodes: u64,
+    time_ms: u64,
+    rank: usize,
+    score: i32,
+    mv: &crate::types::Move,
+) -> String {
+    let mut line = format!("info depth {depth} multipv {rank} nodes {nodes} time {time_ms}");
+    if score.abs() >= crate::MATE_SCORE - MATE_PLIES_BOUND {
+        let plies = (crate::MATE_SCORE - score.abs()).max(1);
+        let moves = (plies + 1) / 2;
+        if score > 0 {
+            let _ = write!(line, " score mate {moves}");
+        } else {
+            let _ = write!(line, " score mate -{moves}");
+        }
+    } else {
+        let _ = write!(line, " score cp {score}");
+    }
+    let _ = write!(line, " pv {}", usi_move_str(mv));
+    line
+}
 
 // ============================================================
 // Output sink
@@ -436,6 +478,11 @@ pub struct UsiEngine {
     threads: usize,
     /// `0` = the time budget decides the depth.
     depth_limit: u32,
+    /// Number of root moves reported as `info ... multipv K` lines.
+    multipv: usize,
+    /// 0..=20 difficulty preset (20 = full strength). Lower values cap the
+    /// search depth and, more importantly, the number of nodes.
+    skill_level: u32,
     /// `Ponder` option echo (GUIs toggle it; see the module docs).
     ponder: bool,
     job: Option<Job>,
@@ -459,6 +506,8 @@ impl UsiEngine {
             net,
             threads: crate::search::DEFAULT_THREADS,
             depth_limit: 0,
+            multipv: 1,
+            skill_level: 20,
             ponder: false,
             job: None,
             quit: false,
@@ -533,6 +582,8 @@ impl UsiEngine {
                 params::tt_max_mb(),
             ),
             "option name DepthLimit type spin default 0 min 0 max 32".to_string(),
+            "option name MultiPV type spin default 1 min 1 max 10".to_string(),
+            "option name SkillLevel type spin default 20 min 0 max 20".to_string(),
             format!("option name NetworkFile type string default {net_default}"),
             "option name Ponder type check default false".to_string(),
         ] {
@@ -541,6 +592,7 @@ impl UsiEngine {
         self.send("usiok");
     }
 
+    #[allow(clippy::too_many_lines)]
     fn cmd_setoption(&mut self, rest: &[&str]) {
         // `setoption name <id> [value <x>]` — the value may contain spaces
         // (network file paths).
@@ -581,6 +633,29 @@ impl UsiEngine {
             "depthlimit" => match val.trim().parse::<u32>() {
                 Ok(d) => self.depth_limit = d.min(32),
                 Err(_) => self.send("info string setoption DepthLimit: expected a number >= 0"),
+            },
+            "multipv" => match val.trim().parse::<usize>() {
+                Ok(n) => self.multipv = n.clamp(1, 10),
+                Err(_) => self.send("info string setoption MultiPV: expected a number 1..=10"),
+            },
+            "skilllevel" | "skill" => match val.trim().parse::<u32>() {
+                Ok(n) => {
+                    self.skill_level = n.min(20);
+                    self.send(&format!(
+                        "info string SkillLevel = {} ({})",
+                        self.skill_level,
+                        if self.skill_level >= 20 {
+                            "full strength".to_string()
+                        } else {
+                            format!(
+                                "max depth {}, node budget {}",
+                                skill_depth_limit(self.skill_level),
+                                skill_node_limit(self.skill_level)
+                            )
+                        }
+                    ));
+                }
+                Err(_) => self.send("info string setoption SkillLevel: expected a number 0..=20"),
             },
             "networkfile" => {
                 let path = val.trim();
@@ -680,15 +755,20 @@ impl UsiEngine {
         // A well-behaved GUI never sends `go` while a search is running;
         // abort any such search silently anyway.
         self.join_search(true);
-        let params = GoParams::parse(rest);
+        let mut params = GoParams::parse(rest);
+        // Difficulty presets only cap searches that did not ask for an
+        // explicit depth/node budget themselves.
+        if params.depth.is_none() && params.nodes.is_none() {
+            let nodes = skill_node_limit(self.skill_level);
+            if nodes > 0 {
+                params.nodes = Some(nodes);
+            }
+        }
         let side = self.board.side_to_move();
         if params.mate {
             self.send(
                 "info string no mate search in Taikyoku Shogi (no checks); searching normally for the royal capture",
             );
-        }
-        if params.nodes.is_some() {
-            self.send("info string go nodes is not supported; searching without the node limit");
         }
         if params.ponder {
             // Pondering: no budget — the result is only played after
@@ -697,6 +777,9 @@ impl UsiEngine {
             self.start_search(UNLIMITED_DEPTH, 0, true, params);
         } else {
             let (mut depth, mut budget) = budget_from_params(&params, side, self.depth_limit, None);
+            if params.depth.is_none() {
+                depth = depth.min(skill_depth_limit(self.skill_level));
+            }
             if params.mate && budget == 0 {
                 // Mate requests must always answer: cap the search hard.
                 budget = MATE_FALLBACK_MS;
@@ -721,7 +804,11 @@ impl UsiEngine {
         let started = job.started;
         self.join_search(true);
         let elapsed = started.elapsed().as_millis() as u64;
-        let (depth, budget) = budget_from_params(&params, side, self.depth_limit, Some(elapsed));
+        let (mut depth, budget) =
+            budget_from_params(&params, side, self.depth_limit, Some(elapsed));
+        if params.depth.is_none() {
+            depth = depth.min(skill_depth_limit(self.skill_level));
+        }
         self.start_search(depth, budget, false, params);
     }
 
@@ -730,8 +817,11 @@ impl UsiEngine {
     /// Spawn a background search. The thread owns the searcher (and a clone
     /// of the position) until it finishes; [`UsiEngine::join_search`] waits
     /// for it and parks the searcher back on the engine.
+    #[allow(clippy::too_many_lines)]
     fn start_search(&mut self, depth: u32, budget_ms: u64, ponder: bool, params: GoParams) {
         let mut searcher = self.searcher.take().unwrap_or_default();
+        searcher.set_node_limit(params.nodes.unwrap_or(0));
+        let multipv = self.multipv;
         // Stockfish-style `go searchmoves`: restrict the root list. Tokens that
         // do not parse in this position are simply ignored.
         if !params.searchmoves.is_empty() {
@@ -758,6 +848,13 @@ impl UsiEngine {
         let handle = std::thread::Builder::new()
             .name("usi-search".into())
             .spawn(move || {
+                // Final-completed-iteration telemetry, reused for the MultiPV
+                // report after the search (the per-iteration callback already
+                // streamed the single-PV lines while it ran).
+                let last_depth = Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let last_nodes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let last_time = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let (ld, ln, lt) = (last_depth.clone(), last_nodes.clone(), last_time.clone());
                 let result = searcher.search_threads_with_stop(
                     &mut board.inner,
                     depth,
@@ -765,10 +862,30 @@ impl UsiEngine {
                     threads,
                     &stop_thread,
                     Some(&mut move |info: &IterInfo| {
+                        ld.store(info.depth, Ordering::Relaxed);
+                        ln.store(info.nodes, Ordering::Relaxed);
+                        lt.store(info.time_ms, Ordering::Relaxed);
                         sink_iter.send(&format_info(info));
                     }),
                 );
                 if !silent_thread.load(Ordering::Relaxed) {
+                    if multipv > 1 {
+                        let final_depth = last_depth.load(Ordering::Relaxed).max(1);
+                        let final_nodes = last_nodes.load(Ordering::Relaxed).max(result.nodes);
+                        let final_time = last_time.load(Ordering::Relaxed).max(result.time_ms);
+                        for (rank, (mv, score)) in
+                            searcher.root_candidates(multipv).into_iter().enumerate()
+                        {
+                            sink_main.send(&format_multipv(
+                                final_depth,
+                                final_nodes,
+                                final_time,
+                                rank + 1,
+                                score,
+                                &mv,
+                            ));
+                        }
+                    }
                     match &result.best_move {
                         Some(m) => sink_main.send(&format!("bestmove {}", usi_move_str(m))),
                         None => sink_main.send("bestmove resign"),
@@ -1369,5 +1486,80 @@ mod tests {
             picked == a || picked == b,
             "bestmove {picked} must be one of {a}/{b}"
         );
+    }
+
+    #[test]
+    fn go_nodes_is_an_accepted_hard_budget() {
+        let (mut e, sink) = engine();
+        e.handle("usi");
+        let lines = sink.lines();
+        assert!(
+            lines.iter().any(|l| l.starts_with("option name MultiPV ")),
+            "MultiPV must be advertised: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("option name SkillLevel ")),
+            "SkillLevel must be advertised: {lines:?}"
+        );
+
+        e.handle("position startpos");
+        e.handle("go nodes 5000");
+        e.wait_search();
+        let lines = sink.lines();
+        assert!(
+            !lines.iter().any(|l| l.contains("not supported")),
+            "go nodes must be implemented now: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.starts_with("bestmove ")),
+            "node-limited search must still answer: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn skill_level_caps_the_search() {
+        let (mut e, sink) = engine();
+        e.handle("setoption name SkillLevel value 0");
+        e.handle("position startpos");
+        e.handle("go movetime 2000");
+        e.wait_search();
+        let lines = sink.lines();
+        assert!(
+            lines.iter().any(|l| l.starts_with("bestmove ")),
+            "a difficulty preset must still produce a move: {lines:?}"
+        );
+        // Level 0 is a tiny node budget, so a 2 s clock is never exhausted.
+        let time: u64 = lines
+            .iter()
+            .filter_map(|l| l.split(" time ").nth(1).and_then(|s| s.split(' ').next()))
+            .filter_map(|s| s.parse().ok())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            time < 2_000,
+            "level 0 must not search for the full clock: {time} ms"
+        );
+    }
+
+    #[test]
+    fn multipv_reports_ranked_root_moves() {
+        let (mut e, sink) = engine();
+        e.handle("setoption name MultiPV value 3");
+        e.handle("position startpos");
+        e.handle("go depth 1");
+        e.wait_search();
+        let lines = sink.lines();
+        let multipv: Vec<&String> = lines.iter().filter(|l| l.contains(" multipv ")).collect();
+        assert!(
+            !multipv.is_empty(),
+            "MultiPV > 1 must emit `info ... multipv K` lines: {lines:?}"
+        );
+        assert!(
+            multipv.iter().any(|l| l.contains(" multipv 1 ")),
+            "rank 1 must be reported: {multipv:?}"
+        );
+        assert!(lines.iter().any(|l| l.starts_with("bestmove ")));
     }
 }

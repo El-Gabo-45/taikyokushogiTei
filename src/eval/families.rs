@@ -92,8 +92,12 @@ impl Family {
 
 /// Per-family value weight.  The engine's raw `pieces::value` is a baseline;
 /// the family weight acts as a multiplier / strategic bias.
+///
+/// Indexed directly by `Family as usize`, so the entries are in enum order.
+/// (The table used to start with an unused dummy entry while still being
+/// indexed by `Family as usize`, shifting every family onto its neighbour's
+/// weight: royals read 0, `Other` read 60 instead of 15, etc.)
 pub const FAMILY_WEIGHT: &[i32] = &[
-    0,   // unused index 0
     100, // Royal
     90,  // RangeCap
     85,  // Lion
@@ -197,9 +201,6 @@ pub fn classify(piece_type: u16) -> Family {
     Family::Other
 }
 
-/// Promotion multiplier — promoted forms are worth considerably more.
-pub const PROMOTION_MULT: i32 = 2;
-
 /// Compute the value contribution of a single piece.
 ///
 /// This is the original computation. For hot paths (evaluate), use
@@ -207,30 +208,17 @@ pub const PROMOTION_MULT: i32 = 2;
 pub fn family_value(piece_type: u16) -> i32 {
     let fam = classify(piece_type);
     let weight = FAMILY_WEIGHT[fam as usize];
+    // `pieces::value` already stores a promoted form's own (higher) value, so
+    // promoting must not multiply it again: the old `PROMOTION_MULT` branch
+    // double-counted promotions (e.g. `+FB` was scored as if it were a queen).
     let base = pieces::value(piece_type);
-
-    // Promoted pieces get a strong bonus.
-    let promo_mult = if pieces::is_royal(piece_type) {
-        1
-    } else {
-        // Heuristic: pieces whose name starts with "+" are promoted. The
-        // engine stores them with the same `value()` as their base, so we
-        // add a flat bonus here.
-        let abbrev = pieces::abbrev(piece_type);
-        if abbrev.starts_with('+') {
-            PROMOTION_MULT
-        } else {
-            1
-        }
-    };
 
     // Blend the per-piece value and the family weight. The blend is a
     // tunable percentage ([`params::FAMILY_INTERP_WEIGHT`], default 50 = even
     // blend of material value and strategic family bias).
     let w = crate::search::params::FAMILY_INTERP_WEIGHT;
-    let base_val = base * promo_mult;
     let fam_val = weight * 50;
-    (base_val * (100 - w) + fam_val * w) / 100
+    (base * (100 - w) + fam_val * w) / 100
 }
 
 // ── Precomputed lookup tables ──────────────────────────────────
@@ -339,6 +327,20 @@ mod tests {
         );
     }
 
+    /// Promoted forms must be scored from their own `value()`: the table
+    /// already gives `+X` a strictly higher value than its base, so applying a
+    /// second multiplier double-counted the promotion.
+    #[test]
+    fn promoted_pieces_are_not_double_counted() {
+        let promoted = crate::pieces::find_by_abbrev("+FB").unwrap_or(0);
+        assert!(promoted != 0, "+FB must exist");
+        let family = classify(promoted);
+        let scaled = FAMILY_WEIGHT[family as usize] * 50;
+        let w = crate::search::params::FAMILY_INTERP_WEIGHT;
+        let expected = (crate::pieces::value(promoted) * (100 - w) + scaled * w) / 100;
+        assert_eq!(family_value(promoted), expected);
+    }
+
     /// Out-of-range piece types must not panic or return stale data.
     /// `PIECE_TYPE_COUNT` (301) is a valid piece type; 302 and above are not.
     #[test]
@@ -347,5 +349,17 @@ mod tests {
         assert_eq!(classify_fast(u16::MAX), Family::Other);
         assert_eq!(family_value_fast((PIECE_TYPE_COUNT + 1) as u16), 0);
         assert_eq!(family_value_fast(u16::MAX), 0);
+    }
+
+    /// `FAMILY_WEIGHT` must be indexed directly by the `Family` enum. A dummy
+    /// entry at index 0 used to shift every family onto its neighbour's weight
+    /// (royals read 0, `Other` read 60 instead of 15).
+    #[test]
+    fn family_weight_is_indexed_by_the_enum() {
+        assert_eq!(FAMILY_WEIGHT.len(), Family::Other as usize + 1);
+        assert_eq!(FAMILY_WEIGHT[Family::Royal as usize], 100);
+        assert_eq!(FAMILY_WEIGHT[Family::RangeCap as usize], 90);
+        assert_eq!(FAMILY_WEIGHT[Family::Pawn as usize], 10);
+        assert_eq!(FAMILY_WEIGHT[Family::Other as usize], 15);
     }
 }

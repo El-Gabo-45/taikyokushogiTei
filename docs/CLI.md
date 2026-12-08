@@ -69,7 +69,7 @@ arguments the CLI reads commands from stdin (REPL). Examples:
 | `legal [<square>]` | list legal moves (captures shown by abbreviation, igui marked) |
 | `move <mv>` | apply a move (`f19f20`, `f19-f20`, `f19f20+`, `c5=c5`, `19,17-20,17`) |
 | `undo [N]`, `history`, `moves` | take back N plies / list the session's moves |
-| `go [depth N \| movetime MS \| threads N \| multipv N] [searchmoves <mv>...]` | search and print the best move (does not apply it); `searchmoves` restricts the root, `multipv` prints the top candidates after the result |
+| `go [depth N \| movetime MS \| nodes N \| threads N \| multipv N] [searchmoves <mv>...]` | search and print the best move (does not apply it); `nodes` is an exact reproducible budget, `searchmoves` restricts the root, `multipv` prints the top candidates after the result |
 | `root [N]`, `analysis [N]`, `hint` | show the last root candidates / search and show top N / alias of `go` |
 | `play <black\|white\|both>`, `stop` | engine plays a side automatically |
 | `eval` | static evaluation from the active backend |
@@ -88,9 +88,10 @@ arguments the CLI reads commands from stdin (REPL). Examples:
 | `debug runtime` | safe build, target and runtime CPU/SIMD diagnostics for bug reports and QA |
 | `simd` | short form of `debug runtime`, including compiled versus detected SIMD features |
 | `save <file.json>` / `load <file.json>` | save/load a game (TSFEN + move list) |
-| `selfplay [G D PLIES MS] [threadsA N] [threadsB N] [netA F] [netB F] [movetimeA MS] [movetimeB MS] [open K] [seed S]` | engine-vs-engine games (per-side Lazy-SMP workers, time budgets and networks) |
+| `selfplay [G D PLIES MS] [threadsA N] [threadsB N] [netA F] [netB F] [movetimeA MS] [movetimeB MS] [open K] [seed S]` | engine-vs-engine games (per-side Lazy-SMP workers, time budgets and networks); the standalone `selfplay` binary also takes `--nodes`, the `--adjudicate*` family, `--diversity-plies/--top-k/--temperature`, `--no-dedup` and `--filter-tactical` |
 | `match <G> <dA> <dB> [movetime MS] [maxplies N] [threadsA N] [threadsB N] [open K] [seed S] [netA F] [netB F] [movetimeA MS] [movetimeB MS]` | match between two configs + **Elo estimate** |
 | `sprt <elo0> <elo1> [G] [dA] [dB] [MS] [threadsA N] [threadsB N] [open K] [seed S] [netA F] [netB F]` | SPRT test between two configs |
+| `tournament <name:depth[:ms]> ... [games N] [rounds N] [maxplies N] [open K] [seed S] [gauntlet]` | round-robin (or `gauntlet`: engine 0 vs the field) tournament with sorted standings |
 | `setoption depth <N> \| movetime <MS> \| threads <N> \| hash <MiB> \| net <path\|none> \| config <preset>` | engine options |
 | `compiler` | Stockfish-style build banner: version, commit, date, rustc, target |
 | `export_net <file.tkn>` | save the attached NNUE network as raw TKN1 (needs `--net`/`setoption net`) |
@@ -164,7 +165,9 @@ development, not for playing:
   `1..=D`, untimed, single-threaded. Node counts and the final
   `bench hash <hex>` are bit-reproducible across machines; if that line
   changes between two commits, the engine's *behaviour* changed. Never
-  edit the bench positions in place.
+  edit the bench positions in place. `src/bench.rs` stores the expected
+  hash (`GOLDEN_HASH`, checked by `cargo test --lib bench::` and CI), and
+  `make bench-check` runs that gate directly.
 
 ## ELO measurement
 
@@ -178,6 +181,10 @@ commands:
 - **`sprt 0 10 100 2 3`** — runs a sequential probability ratio test with
   H0 ≤ 0 Elo vs H1 ≥ 10 Elo (α = β = 0.05), stopping as soon as the result
   is statistically decided.
+- **`tournament d1:1 d2:2 d3:3 games 4 rounds 2 open 6`** — round-robin
+  between three configs (`name:depth[:movetime_ms]`); prints sorted
+  standings (W/D/L, score, implied Elo). Add `gauntlet` to play only
+  engine 0 against each of the others.
 
 Both commands accept keyword overrides **after** the positional arguments
 (case-insensitive; a bad value warns and keeps the previous value):
@@ -267,6 +274,10 @@ form `<depth> <time_ms> [--debug|-d]` remains available for quick searches.
 (defaults: 10 / 2 / 500 / 4 / 500; `max_moves=0` is unlimited).
 
 The NNUE tool is `cargo run --release --bin nnue --
-<classes|gen-classes|info|verify|random-net|export|dump-positions|explain|bench>`
+<classes|gen-classes|info|verify|random-net|export|gpu|gpu-train|dump-positions|explain|bench|multipv|tree|stability|critical|pieces|ablate> ...
+(the full set is the one printed by the binary with no args or an unknown
+subcommand)
 (`export <in.tkn[.zst]> <out.tkn>` re-saves a network as raw TKN1, also handy
-for unpacking a shipped `.tkn.zst`) — see [NNUE.md](NNUE.md).
+for unpacking a shipped `.tkn.zst`) — see [NNUE.md](NNUE.md). GPU training is
+`nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn]`
+— see [NNUE.md](NNUE.md#training-on-any-gpu-with-burnwgpu).

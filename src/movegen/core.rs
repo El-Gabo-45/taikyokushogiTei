@@ -254,12 +254,18 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
         if mv.igui {
             gen_igui(board, sq, pt, color, moves);
         }
-        // Compact: keep only quiets (captured_piece == 0, mid_piece == 0,
-        // !range_cap). `Move` is Copy so this is a plain word copy, no clone.
+        // Compact: keep only quiets (no landing/mid capture and no
+        // intermediate range captures). A range-capture move that lands on an
+        // empty square after flying over pieces has `caps_value != 0`; it is
+        // tactical and is searched in Stage 1. A pure range move to an empty
+        // square has `caps_value == 0` and must stay here: excluding every
+        // `range_cap` move used to hide all non-capturing Great General /
+        // Vice General / Flying General moves from the search.
+        // `Move` is Copy so this is a plain word copy, no clone.
         let mut write = start;
         for read in start..moves.len() {
             let m = moves[read];
-            if m.captured_piece == 0 && m.mid_piece == 0 && !m.range_cap {
+            if m.captured_piece == 0 && m.mid_piece == 0 && m.caps_value == 0 {
                 if write != read {
                     moves[write] = m;
                 }
@@ -763,10 +769,107 @@ fn gen_area(board: &Board, sq: usize, pt: u16, color: u8, mv: &Movement, moves: 
     }
 }
 
+/// Append one range-capture move variant with the given promotion flag.
+#[allow(clippy::too_many_arguments)]
+fn push_range_variant(
+    moves: &mut Vec<Move>,
+    from: u16,
+    to: u16,
+    captured: u16,
+    cap_color: u8,
+    caps_value: i32,
+    promotion: bool,
+) {
+    let mut m = Move::simple(from, to);
+    m.promotion = promotion;
+    m.captured_piece = captured;
+    m.captured_color = cap_color;
+    m.range_cap = true;
+    m.caps_value = caps_value;
+    moves.push(m);
+}
+
+/// Append every legal landing variant for one range-capture destination.
+///
+/// Promotion follows [`RULES.md`](docs/RULES.md): a piece may promote when it
+/// moves into the zone from outside, or when it captures an **opponent's**
+/// piece while inside the zone. Range captures may jump over and capture
+/// friendly pieces too, so `captures_enemy` is tracked separately: sweeping
+/// over one's own pieces while inside the zone does not qualify. The old code
+/// only considered promotion when the landing square held a piece, silently
+/// dropping the promoted variants of empty-square sweeps.
+#[allow(clippy::too_many_arguments)]
+fn push_range_capture_move(
+    moves: &mut Vec<Move>,
+    from: usize,
+    to: usize,
+    pt: u16,
+    color: u8,
+    target: Cell,
+    caps_value: i32,
+    from_in_zone: bool,
+    captures_enemy: bool,
+) {
+    let (captured, cap_color) = if target == EMPTY_CELL {
+        (0, 0)
+    } else {
+        (cell_piece(target), cell_color(target))
+    };
+    let to_in_zone = in_promo_zone(to, color);
+    let enters_zone = !from_in_zone && to_in_zone;
+    let may_promo =
+        can_promote(pt) && to_in_zone && (enters_zone || (from_in_zone && captures_enemy));
+    // Mirror `add_move`: forced promotion on the farthest rank is independent
+    // of the optional-promotion condition, so both generators agree.
+    let must_promo =
+        to_in_zone && is_farthest_rank(to, color) && pieces::must_promote_at_far_rank(pt);
+
+    if must_promo {
+        push_range_variant(
+            moves,
+            from as u16,
+            to as u16,
+            captured,
+            cap_color,
+            caps_value,
+            true,
+        );
+    } else if may_promo {
+        push_range_variant(
+            moves,
+            from as u16,
+            to as u16,
+            captured,
+            cap_color,
+            caps_value,
+            false,
+        );
+        push_range_variant(
+            moves,
+            from as u16,
+            to as u16,
+            captured,
+            cap_color,
+            caps_value,
+            true,
+        );
+    } else {
+        push_range_variant(
+            moves,
+            from as u16,
+            to as u16,
+            captured,
+            cap_color,
+            caps_value,
+            false,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 // Hot movegen / search path: a parameters struct would add indirection without
 // improving readability, so the flat signature is kept on purpose.
-fn gen_range_capture(
+pub(crate) fn gen_range_capture(
     board: &Board,
     sq: usize,
     pt: u16,
@@ -776,71 +879,54 @@ fn gen_range_capture(
     moves: &mut Vec<Move>,
 ) {
     let piece_rank = pieces::rank(pt);
+    let from_in_zone = in_promo_zone(sq, color);
 
     for &dir in &mv.range_capture {
         let ray = rt.ray_for_color(sq, dir as usize, color);
         // Running sum of values captured on intermediate squares. Every
         // emitted move captures ALL occupied squares between `from` and its
         // destination (recomputed incrementally in apply_move), so the sum
-        // only grows along the ray.
+        // only grows along the ray. `captures_enemy` is tracked separately
+        // because promotion inside the zone requires an opponent capture;
+        // friendly pieces may also be swept up by a range capture.
         let mut caps_value: i32 = 0;
+        let mut captures_enemy = false;
 
         for &rsq in ray {
             let target = board.cells[rsq as usize];
             if target == EMPTY_CELL {
-                let mut m = Move::simple(sq as u16, rsq);
-                m.range_cap = true;
-                m.caps_value = caps_value;
-                moves.push(m);
+                push_range_capture_move(
+                    moves,
+                    sq,
+                    rsq as usize,
+                    pt,
+                    color,
+                    EMPTY_CELL,
+                    caps_value,
+                    from_in_zone,
+                    captures_enemy,
+                );
             } else {
                 let t_pt = cell_piece(target);
                 let t_rank = pieces::rank(t_pt);
                 if t_rank > piece_rank {
-                    // The move that STOPS at rsq captures rsq as the LANDING
-                    // square (via `captured_piece`); rsq becomes an
-                    // INTERMEDIATE capture for all subsequent moves along
-                    // this ray, and its value joins caps_value after this
-                    // move is emitted.
-                    // The move that stops here ALWAYS captures (rsq holds an
-                    // enemy piece), so the general rule in the quiet generator
-                    // — "may promote when entering the zone, or when capturing
-                    // while inside it" — reduces to "lands inside the zone":
-                    // the capture half of that rule is already satisfied.
-                    let may_promo = can_promote(pt) && in_promo_zone(rsq as usize, color);
-                    let must_promo = may_promo
-                        && is_farthest_rank(rsq as usize, color)
-                        && pieces::must_promote_at_far_rank(pt);
-                    if must_promo {
-                        let mut m = Move::simple(sq as u16, rsq);
-                        m.captured_piece = t_pt;
-                        m.captured_color = cell_color(target);
-                        m.range_cap = true;
-                        m.caps_value = caps_value;
-                        m.promotion = true;
-                        moves.push(m);
-                    } else if may_promo {
-                        let mut m1 = Move::simple(sq as u16, rsq);
-                        m1.captured_piece = t_pt;
-                        m1.captured_color = cell_color(target);
-                        m1.range_cap = true;
-                        m1.caps_value = caps_value;
-                        moves.push(m1);
-                        let mut m2 = Move::simple(sq as u16, rsq);
-                        m2.captured_piece = t_pt;
-                        m2.captured_color = cell_color(target);
-                        m2.range_cap = true;
-                        m2.caps_value = caps_value;
-                        m2.promotion = true;
-                        moves.push(m2);
-                    } else {
-                        let mut m = Move::simple(sq as u16, rsq);
-                        m.captured_piece = t_pt;
-                        m.captured_color = cell_color(target);
-                        m.range_cap = true;
-                        m.caps_value = caps_value;
-                        moves.push(m);
-                    }
+                    // The move that stops at `rsq` captures it as the landing
+                    // square; for later destinations along this ray it becomes
+                    // an intermediate capture and its value joins `caps_value`.
+                    let target_is_enemy = cell_color(target) != color;
+                    push_range_capture_move(
+                        moves,
+                        sq,
+                        rsq as usize,
+                        pt,
+                        color,
+                        target,
+                        caps_value,
+                        from_in_zone,
+                        captures_enemy || target_is_enemy,
+                    );
                     caps_value += pieces::value(t_pt);
+                    captures_enemy |= target_is_enemy;
                 } else {
                     break;
                 }

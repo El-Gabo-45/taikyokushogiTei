@@ -36,12 +36,15 @@ data they encode are a separate work licensed under the Open Database License
 | `features.py` | Vectorised feature indices; must match `Network::feature_index` in Rust |
 | `model.py` | PyTorch model (`TKNet`); float forward pass mirrors the integer inference |
 | `train.py` | Training loop, label gate, validation and final export (`--device cpu|cuda|mps|auto`) |
+| `warm_start.py` | Loads a TKN1 or PyTorch checkpoint into float weights; resumes optimizer/scheduler |
+| `bucket_lock.py` | Freezes/checks the bucket thresholds in `rules/nnue_buckets.lock.json` |
+| `nnue_loop.py` | Iterative self-play → train → SPRT → promote loop with a sliding data window |
 | `device_info.py` | Reports torch version, CUDA/MPS availability and the device `auto` would choose (`make nnue-device`) |
 | `export.py` | Quantises a trained model and writes the TKN1 v2 file |
 | `tkn.py` | TKN1 v2 reader/writer (layout documented in the module docstring) |
 | `quantized_forward.py` | Pure-Python integer reference used by the parity gate |
 | `check_label_units.py` | Gate: search-score labels must be on the engine's scale |
-| `calibrate_buckets.py` | Computes the output-bucket thresholds from real games |
+| `calibrate_buckets.py` | Computes the output-bucket thresholds from real games (frozen after first use) |
 | `parity_gate.py` | Rust-vs-Python integer parity on dumped positions |
 | `test_pipeline.py` | Unit tests for the Python side |
 
@@ -99,19 +102,29 @@ network trains in about 6 minutes on one CPU core.
 
 For a GPU that PyTorch cannot use (AMD on RADV/Vulkan, Intel, Metal), the
 Rust trainer runs autodiff on `burn`/Wgpu:
-`make nnue-gpu-train NET=nets/gpu_nnue.tkn GPU_SAMPLES=2048`. It writes the
+`make nnue-gpu-train NET=nets/gpu_nnue.tkn GPU_SAMPLES=2048`. Pass
+`GPU_SAMPLES=0` to train on the whole directory: batches are built on demand,
+so memory stays constant even for millions of samples. `GPU_INIT=nets/old.tkn`
+warm-starts from an existing network (same architecture hash). It writes the
 same TKN1 v2 format — verify any network with `nnue verify <file>`. See
-[`docs/NNUE.md`](../docs/NNUE.md#training-on-any-gpu-with-burnwgpu).
+[`docs/NNUE.md`](../docs/NNUE.md#training-on-any-gpu-with-burnwgpu). Pass
+`--debug` to print the loss of every batch while training.
+
+Measured reference run: AMD Radeon RX 570 (RADV POLARIS10, 8 GB VRAM) via
+Vulkan, 1,315,366 samples, batch 512 → ~4.6 GB system RAM for the corpus
+plus ~0.3 GB for the current batch, and ~1.4 GB VRAM. Budget 8 GB+ of RAM for
+a million-sample corpus.
 
 ## Workflow
 
 The `Makefile` wraps the whole pipeline:
 
 ```bash
-make nnue-data      # self-play -> data/samples_*.bin (TKD1)
-make nnue-gates     # label-unit gate
-make nnue-buckets   # calibrate thresholds, rewrite rules/nnue_arch.json, rebuild
+make nnue-data      # self-play -> data/samples_*.bin (TKD1 v2)
+make nnue-gates     # bucket lock + label-unit gate
+make nnue-buckets   # calibrate thresholds (frozen: needs BUCKET_FORCE=1 to change)
 make nnue-train     # train + export nets/tk.tkn (device from DEVICE=auto)
+make nnue-loop      # self-play -> warm-start train -> SPRT -> promote, on repeat
 make nnue-device    # report CUDA/MPS availability
 make nnue-gpu-train # alternative: burn/Wgpu trainer (any Vulkan/Metal GPU)
 make nnue-pack      # zstd-compress the net + write its .sha256
@@ -136,14 +149,32 @@ Positional arguments:
 
 ```text
 selfplay <games> <depth> <max_moves> <workers> <time_limit_ms>
-         [--out DIR] [--opening-plies N] [--seed S] [--net FILE.tkn]
+         [--out DIR] [--opening-plies N] [--seed S] [--net FILE.tkn] [--nodes N]
+         [--adjudicate] [--adjudicate-margin N] [--adjudicate-plies N]
+         [--adjudicate-draw-margin N --adjudicate-draw-plies N]
+         [--adjudicate-score-margin N --adjudicate-score-plies N]
+         [--diversity-plies N --top-k K --temperature T]
+         [--no-dedup] [--filter-tactical] [--max-abs-score N]
 ```
 
-- `max_moves = 0` means unlimited.
+- `max_moves = 0` means unlimited; `--nodes N` replaces depth with a node
+  budget (`0` = use depth).
 - The engine is deterministic, so **without** `--opening-plies` every game is
   the same. The opening plies are random legal moves and are not recorded.
+- `--diversity-plies N` samples among the top `--top-k` root moves with a
+  softmax temperature for the first `N` searched plies. This produces more
+  varied games than pure greedy play; the move is still searched, and the
+  stored label is always the position's root search score (a non-best
+  candidate's score is only a fail-low bound). Temperature is in engine units
+  (pawn = 500), so values around 100–250 are a fraction of a pawn.
+- `--adjudicate*` ends clearly decided games early (score margin sustained for
+  a number of plies) instead of playing to the move cap. The default material
+  margin is 200,000 (400 pawns) because a single Taikyoku capture can be worth
+  more than a chess-sized 30-pawn margin; a smaller margin ends games before
+  they produce any endgame positions.
 - `--net` makes self-play use a network; omit it to generate data from the
-  hand-crafted evaluator + search labels.
+  hand-crafted evaluator + search labels. The loop passes the current best
+  network so each generation is trained on its own predecessor's games.
 - **Game ids are unique across runs.** Each run reserves its id range in
   `DIR/selfplay_next_game_id.txt` (cross-checked against the SQLite max id),
   so running self-play twice into the same directory continues at id N
@@ -153,10 +184,19 @@ selfplay <games> <depth> <max_moves> <workers> <time_limit_ms>
   loses data (e.g. full disk) instead of reporting success.
 - Output: `data/samples_*.bin` plus `data/games.db`.
 
-Each sample is a `TKD1` v1 record (see `dataset.py` for the exact byte
-layout): side to move, result, search score, hand-crafted eval, ply and the
-piece list `(square, piece_type | color << 9)`. Scores are from the side to
-move, in engine units (pawn = 500).
+Each sample is a `TKD1` **v2** record (see `dataset.py` for the exact byte
+layout): side to move, result, search score, hand-crafted eval, ply, game id,
+the best move (`from`, `to`, promotion and capture flags), a Zobrist position
+hash, and the piece list `(square, piece_type | color << 9)`. Scores are from
+the side to move, in engine units (pawn = 500). v1 files remain readable and
+simply report “no move” and hash 0, so old datasets keep working.
+
+The hash lets the trainer drop duplicate positions; the capture/promotion
+flags let it drop tactical labels, which are noisy as static-evaluation
+targets. Deduplication is on at generation and training by default
+(`--no-dedup`). Tactical positions are **kept in the files** by default so
+the trainer can decide later (`--filter-tactical` opts into filtering during
+generation; training filters by default and `--keep-tactical` disables it).
 
 ### 2. Label-unit gate
 
@@ -180,6 +220,18 @@ The thresholds are octiles of the piece count observed in the data. They are
 frozen into `rules/nnue_arch.json`, which is embedded in the binary, so the
 Rust tools must be rebuilt afterwards. Calibrate on **long** games: the pilot
 data rarely went below 480 pieces, so its bucket 0 covers every endgame.
+
+Bucket thresholds are part of the architecture hash, so changing them
+invalidates every existing network and warm start. After the first
+calibration they are recorded in `rules/nnue_buckets.lock.json`; `--apply`
+refuses to change them unless `--force` is given (and a forced run re-freezes
+the lock). `make nnue-gates` checks the lock, and `train.py` refuses to run
+against a stale one unless `--no-bucket-lock` is passed.
+
+```bash
+python3 training/bucket_lock.py --check   # exit 1 if stale/missing
+python3 training/bucket_lock.py --show
+```
 
 ### 4. Train and export
 
@@ -208,6 +260,24 @@ flags:
 - `--allow-clip` — allow exporting a network whose weights saturate their
   integer types. Prefer fixing the training instead.
 - `--max-abs-score 100000` — drop mate-like labels (the default).
+- `--init FILE` — warm-start the weights from a `.tkn` network (dequantised)
+  or a PyTorch checkpoint. The architecture hash of a `.tkn` is validated.
+- `--resume FILE` — restore weights, optimizer, scheduler and epoch from a
+  `--save-state` checkpoint, so an interrupted run continues exactly.
+- `--save-state FILE` — write the resumable state after every epoch.
+- `--bucket-balance` — oversample rare piece-count buckets while training.
+- `--log-csv FILE` — append `epoch,train,val,lr,seconds` rows.
+- `--keep-tactical` / `--no-dedup` — disable the v2 capture/promotion and
+  duplicate-position filters (both are on by default).
+
+A typical iterative run:
+
+```bash
+python3 training/train.py data --out nets/gen1.tkn \
+  --init nets/tk.tkn --save-state checkpoints/gen1.pt --bucket-balance
+python3 training/train.py data --out nets/gen2.tkn \
+  --resume checkpoints/gen1.pt
+```
 
 The loss is MSE between `sigmoid(pred / SC)` and
 `λ · sigmoid(search_score / SC) + (1 − λ) · (result + 1) / 2`.
@@ -250,14 +320,80 @@ gate, and only then store/register/promote an admitted candidate:
 
 ```bash
 make nnue-release NET=nets/candidate.tkn \
-  NNUE_BASELINE=models/teacher.tkn NNUE_VAL_GAMES=20 NNUE_RUN=run-001
+  NNUE_BASELINE=nets/experimental-v1.tkn NNUE_VAL_GAMES=20 NNUE_RUN=run-001
 ```
 
 `nnue-release` is intentionally explicit and can take a long time. For a
 non-promoting comparison, use `make nnue-admit`. The admission runner defaults
 to 500 plies per game; override with `NNUE_MAX_PLIES` if needed.
 
-### 7. Use the network
+### 7. Iterative loop
+
+`training/nnue_loop.py` stitches the pieces together and can run unattended:
+
+```text
+for each generation:
+  selfplay (current best network, node budget, diversity + adjudication)
+  calibrate buckets from gen 0 data (only with --calibrate-first-gen)
+  train.py --init <current best> --lr <warm rate>  <- newest --train-window dirs
+  match_race <challenger> vs <current best>  (SPRT, same node budget)
+  promote only if SPRT accepts H1
+  prune generation directories older than --keep
+```
+
+```bash
+# Moderate pipeline test (~130k samples): calibrate from generation 0,
+# train from scratch, promote without a gate (there is no incumbent yet).
+make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=400 LOOP_WORKERS=6 LOOP_CALIBRATE=1 LOOP_BASELINE= \
+    LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
+
+# Second iteration (~1.3M samples): warm start from the first network and gate.
+make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=4000 LOOP_WORKERS=6 LOOP_TRAIN_WINDOW=0 LOOP_EPOCHS=6 \
+    LOOP_BASELINE=nets/tk-test.tkn \
+    LOOP_SPRT_GAMES=400 LOOP_SPRT_ELO1=50 LOOP_SPRT_NODES=50000 \
+    NET=nets/tk-1m.tkn
+```
+
+`make nnue-loop` uses `NNUE_BASELINE` automatically when that file exists; pass
+`LOOP_BASELINE=` to force a from-scratch run. `--calibrate-first-gen` changes
+the architecture hash, so it refuses to run with a baseline and must use a
+fresh work directory / `--out-net`. It writes the new thresholds to
+`rules/nnue_arch.json` and re-freezes `rules/nnue_buckets.lock.json`; commit
+both together with the first network trained from that architecture.
+
+Self-play defaults to a per-move node budget (`--nodes 100000`) instead of a
+wall-clock limit, so a generation's data is reproducible on any machine;
+`--time-ms` is the self-play fallback when `--nodes 0` is passed. The SPRT gate
+uses the same node budget by default (`--sprt-nodes 0` switches it back to the
+clock). Training reads the newest `--train-window` generation directories
+(default 3) so the network does not forget older data after pruning, and a
+warm start uses `--warm-lr` (default `5e-4`, below `train.py`'s `2e-3`)
+instead of a full-size step.
+
+The gate defaults to `--sprt-games 400 --sprt-elo1 50`. With the high draw
+rate of this game, a true +50 Elo needs roughly 300 games, while +30 Elo needs
+about 1000; use `--sprt-elo1 30` only with a larger `--sprt-games` (or accept
+that the gate will often be inconclusive). Inconclusive (exit code 3) keeps
+the incumbent and does not promote the challenger.
+
+With the defaults above, self-play produces roughly 330 samples per game (a
+measured 4,000-game run produced 1,315,366 samples at 336.9 plies/game), so
+400 games ≈ 130k samples and 4000 games ≈ 1.3M. On a 6-worker machine phase 1
+for 400 games took about 34 min end to end, while phase 2 for 4,000 games took
+about 11 h of self-play — budget roughly double the naive linear estimate,
+since machine load and time budgets vary.
+
+The loop keeps its position in `gens/loop_state.json`, so re-running continues
+where it stopped. Generation 0 has no incumbent and is promoted directly;
+later generations must pass the gate (exit code 0). `match_race` exit codes
+are `0` = H1 accepted, `1` = H0 accepted (rejected), `3` = inconclusive
+(kept, recorded, budget exhausted). Promoted networks are copied to
+`--out-net` and appended to `models/manifest.json` through
+`deploy/tk_regmodel.py`.
+
+### 8. Use the network
 
 ```rust
 use std::sync::Arc;
@@ -276,8 +412,8 @@ CLI and tools:
 taikyokushogi-cli --net nets/tk.tkn
 # inside the REPL: setoption net nets/tk.tkn   /   setoption net none
 ./target/release/selfplay 100 3 0 4 200 --net nets/tk.tkn
-cargo run --release --example match_race -- 200 3 3 2000 6 \
-    netA=nets/a.tkn netB=nets/b.tkn sprt=0:10
+cargo run --release --example match_race -- 200 3 3 0 6 nodes=100000 \
+    netA=nets/a.tkn netB=nets/b.tkn sprt=0:50
 cargo run --release --bin nnue -- info nets/tk.tkn
 cargo run --release --bin nnue -- verify nets/tk.tkn
 # Web server + GUI (engine panel shows Backend: nnue)
@@ -380,7 +516,8 @@ laptop. If you hit memory limits, lower `--batch` first.
   depth 2 it went 6–6–78 against the hand-crafted engine. See
   [`nets/README.md`](../nets/README.md).
 - The next step is more and deeper data, recalibrated buckets, retraining, and
-  a long SPRT (`match_race … sprt=0:10`) before claiming any gain.
+  a long SPRT (`match_race … sprt=0:50` with a node budget, e.g. `… nodes=100000`)
+  before claiming any gain.
 
 ## Migrating from the old pipeline
 

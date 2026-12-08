@@ -255,8 +255,9 @@ buffer (`/api/logs`) and an optional JSONL file (`TAIKYOKU_LOG_FILE`):
 ### CLI (`taikyokushogi-cli`)
 
 Interactive REPL + one-shot argv commands: search, TSFEN positions, perft,
-eval, save/load games, self-play, and Elo/SPRT strength measurement
-(`match` / `sprt`).
+eval, save/load games, self-play, and Elo/SPRT/tournament strength measurement
+(`match` / `sprt` / `tournament`). Node-limited search (`go nodes N`) makes
+regression games and difficulty levels reproducible.
 
 ```bash
 ./target/release/taikyokushogi-cli --threads 4 --go   # -> bestmove <mv> score  nodes <n>
@@ -270,7 +271,8 @@ Full flag + command reference and the ELO/SPRT guide:
 USI (Universal Shogi Interface) front-end so the engine can be registered
 in shogi GUIs (ShogiGUI, ShogiHome, Tama, …) and driven by USI harnesses:
 TSFEN positions, engine coordinate notation, full clock support
-(`wtime`/`btime`/`winc`/`byoyomi`/`movetime`), `stop`/`ponder`.
+(`wtime`/`btime`/`winc`/`byoyomi`/`movetime`), `stop`/`ponder`,
+`MultiPV` and a `SkillLevel` difficulty preset.
 
 ```bash
 cargo build --release --bin taikyokushogi-usi
@@ -296,7 +298,7 @@ The crate is also a Python extension module (build with maturin, see
 | `taikyokushogi-server` | HTTP server + web GUI (REST API in `src/server/`; build with `--features server`; `--sessions` gives each visitor an isolated game) |
 | `taikyokushogi-cli` | Full user-facing CLI: REPL + argv flags |
 | `taikyokushogi-usi` | USI protocol engine for shogi GUIs / test harnesses |
-| `nnue` | NNUE tool: classes, verify, random-net, dump-positions, `explain` (forward-pass breakdown), bench |
+| `nnue` | NNUE tool: classes, gen-classes, info, verify, random-net, export, gpu, gpu-train, dump-positions, `explain` (forward-pass breakdown), bench, multipv, tree, stability, critical, pieces, ablate (full set printed by the binary with no args) |
 | `debug-cli` | Minimal CLI search harness: best move, score, nodes, time |
 | `selfplay` | Self-play training-data generator for the NNUE pipeline |
 

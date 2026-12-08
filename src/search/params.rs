@@ -192,14 +192,15 @@ pub const QS_LEAF_PIECE_LIMIT: usize = 200;
 // Tunables of the hand-crafted evaluator (see `crate::eval`); tuning sessions
 // and A/B experiments should only ever touch this file.
 
-/// King safety: friendly defenders inside the threat zone, weighted.
+/// King safety: friendly pieces in the king's radius-3 box, weighted.
 pub const KING_SAFETY_DEFENDER_WEIGHT: i32 = 5;
-/// King mobility: weight of the free threat-zone squares around the king.
+/// King mobility: weight of the free squares in the king's radius-2 box.
 pub const KING_MOBILITY_WEIGHT: i32 = 2;
 /// Material↔family eval interpolation as a percentage (50 = even blend).
 pub const FAMILY_INTERP_WEIGHT: i32 = 50;
-/// Royal center-exposure penalty: scale factor per square from the royal's
-/// home rank/file center.
+/// Royal center-exposure penalty: scale factor per doubled square of
+/// Manhattan distance from the board centre. Royals are safer away from the
+/// centre, so being close to it costs eval.
 pub const ROYAL_CENTER_PENALTY: i32 = 2;
 
 // ── Internal Iterative Deepening ────────────────────────────────
@@ -336,6 +337,13 @@ pub const QUIETS_TRACKED_MAX: usize = 64;
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchConfig {
+    /// Hard node budget (0 = unlimited). `go nodes` and the difficulty
+    /// presets set this; the search aborts as soon as the counter reaches it.
+    /// It lives here because every search function already receives the
+    /// config, so the limit reaches the PVS and quiescence nodes without
+    /// threading another argument through the hot path.
+    pub node_limit: u64,
+
     // ── Shallow-eval pruning (no move gen needed) ──
     pub razoring: bool,
     pub reverse_futility: bool,
@@ -367,6 +375,7 @@ impl SearchConfig {
     #[must_use]
     pub fn production() -> Self {
         SearchConfig {
+            node_limit: 0,
             razoring: true,
             reverse_futility: true,
             futility: true,
@@ -390,6 +399,7 @@ impl SearchConfig {
     #[must_use]
     pub fn minimal() -> Self {
         SearchConfig {
+            node_limit: 0,
             razoring: false,
             reverse_futility: false,
             futility: false,
@@ -428,5 +438,33 @@ impl SearchConfig {
 impl Default for SearchConfig {
     fn default() -> Self {
         SearchConfig::production()
+    }
+}
+
+/// Node budget for a difficulty preset (`level` 20 = full strength).
+///
+/// The curve is geometric: level 0 is a few hundred nodes (barely a move),
+/// each pair of levels roughly doubles the budget, and level 19 is ~100k
+/// nodes — still far below what this engine searches in a second, which is
+/// what a human opponent needs. Depth is capped separately by
+/// [`skill_depth_limit`] so a large node budget cannot silently deepen a
+/// low level.
+#[must_use]
+pub fn skill_node_limit(level: u32) -> u64 {
+    if level >= 20 {
+        0
+    } else {
+        200u64 << (level / 2)
+    }
+}
+
+/// Depth cap paired with [`skill_node_limit`] (level 20+ keeps the normal
+/// `DepthLimit`/time behaviour).
+#[must_use]
+pub fn skill_depth_limit(level: u32) -> u32 {
+    if level >= 20 {
+        32
+    } else {
+        (level / 4 + 1).min(32)
     }
 }

@@ -133,6 +133,10 @@ impl Wdl {
 pub struct EngineConfig {
     /// Search depth in plies.
     pub depth: u32,
+    /// Hard node budget per move (0 = unlimited). Unlike [`Self::time_ms`],
+    /// this is reproducible across machines, so matches can be used as
+    /// deterministic regression tests.
+    pub nodes: u64,
     /// Wall-clock time budget per move in ms (0 = unlimited).
     pub time_ms: u64,
     /// NNUE network for this side (`None` = hand-crafted evaluator).
@@ -148,6 +152,7 @@ impl EngineConfig {
     pub fn depth(d: u32) -> Self {
         EngineConfig {
             depth: d,
+            nodes: 0,
             time_ms: 0,
             net: None,
             threads: search::DEFAULT_THREADS,
@@ -159,6 +164,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
             depth: 2,
+            nodes: 0,
             time_ms: 0,
             net: None,
             threads: search::DEFAULT_THREADS,
@@ -175,9 +181,20 @@ pub struct GameOutcome {
     pub plies: u32,
 }
 
-fn apply_best(board: &mut Board, cfg: &EngineConfig) -> Option<Move> {
+/// Search one move for `cfg` using a searcher owned by that side.
+///
+/// Each side gets its own transposition table: a match must not let one engine
+/// reuse (or pollute) the other's cached scores. The node budget belongs to
+/// this move, so it is reset afterwards.
+fn apply_best(
+    board: &mut Board,
+    cfg: &EngineConfig,
+    searcher: &mut search::Searcher,
+) -> Option<Move> {
     board.set_network(cfg.net.clone());
-    let r = search::search_threads(board, cfg.depth, cfg.time_ms, cfg.threads);
+    searcher.set_node_limit(cfg.nodes);
+    let r = searcher.search_threads(board, cfg.depth, cfg.time_ms, cfg.threads);
+    searcher.set_node_limit(0);
     r.best_move
 }
 
@@ -229,6 +246,7 @@ pub fn play_game(white: &EngineConfig, black: &EngineConfig, max_plies: u32) -> 
 /// reproducible while its games still diverge (a fixed single-threaded
 /// match without openings would otherwise replay the same game over and
 /// over — with `opening_plies = 0` the behaviour is exactly that).
+#[must_use]
 #[allow(clippy::too_many_arguments)]
 // Hot movegen / search path: a parameters struct would add indirection without
 // improving readability, so the flat signature is kept on purpose.
@@ -240,6 +258,66 @@ pub fn play_game_seeded(
     opening_seed: u64,
     game_index: u64,
 ) -> GameOutcome {
+    let mut white_searcher = search::Searcher::new();
+    let mut black_searcher = search::Searcher::new();
+    play_game_with_searchers(
+        white,
+        black,
+        max_plies,
+        opening_plies,
+        opening_seed,
+        game_index,
+        &mut white_searcher,
+        &mut black_searcher,
+    )
+}
+
+/// [`play_game_seeded`] with caller-owned searchers, so a match can reuse the
+/// same two tables across games instead of allocating them every time.
+#[allow(clippy::too_many_arguments)]
+fn play_game_with_searchers(
+    white: &EngineConfig,
+    black: &EngineConfig,
+    max_plies: u32,
+    opening_plies: u32,
+    opening_seed: u64,
+    game_index: u64,
+    white_searcher: &mut search::Searcher,
+    black_searcher: &mut search::Searcher,
+) -> GameOutcome {
+    play_game_with_searchers_traced(
+        white,
+        black,
+        max_plies,
+        opening_plies,
+        opening_seed,
+        game_index,
+        white_searcher,
+        black_searcher,
+        |_| {},
+    )
+}
+
+/// The shared game loop. `on_move` receives every engine move in order; the
+/// public entry points use a no-op and the mapping test uses it to check which
+/// config actually plays each colour.
+#[allow(clippy::too_many_arguments)]
+fn play_game_with_searchers_traced<F: FnMut(Move)>(
+    white: &EngineConfig,
+    black: &EngineConfig,
+    max_plies: u32,
+    opening_plies: u32,
+    opening_seed: u64,
+    game_index: u64,
+    white_searcher: &mut search::Searcher,
+    black_searcher: &mut search::Searcher,
+    mut on_move: F,
+) -> GameOutcome {
+    // A game must not inherit the previous game's transposition table, killers
+    // or history: with node-limited searches that state is the only source of
+    // run-to-run variation, and clearing it makes a seeded match reproducible.
+    white_searcher.clear();
+    black_searcher.clear();
     let mut board = Board::new();
     board.setup_initial();
     if opening_plies > 0 {
@@ -269,8 +347,16 @@ pub fn play_game_seeded(
                 plies,
             };
         }
-        let cfg = cfg_for_side(board.side_to_move, white, black);
-        if let Some(m) = apply_best(&mut board, cfg) {
+        let stm = board.side_to_move;
+        let cfg = cfg_for_side(stm, white, black);
+        // Each side searches with its own table and its own settings.
+        let searcher = if stm == crate::types::WHITE {
+            &mut *white_searcher
+        } else {
+            &mut *black_searcher
+        };
+        if let Some(m) = apply_best(&mut board, cfg, searcher) {
+            on_move(m);
             board.apply_move(&m);
         } else {
             let r = board.game_result().map_or(GameResult::Draw, to_public);
@@ -278,6 +364,38 @@ pub fn play_game_seeded(
         }
         plies += 1;
     }
+}
+
+#[cfg(test)]
+type TracedGame = (GameOutcome, Vec<Move>);
+
+/// Test-only variant that records the engine moves (the random opening is not
+/// included). Used to verify the seat→config mapping deterministically.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn play_game_seeded_moves(
+    white: &EngineConfig,
+    black: &EngineConfig,
+    max_plies: u32,
+    opening_plies: u32,
+    opening_seed: u64,
+    game_index: u64,
+) -> TracedGame {
+    let mut white_searcher = search::Searcher::new();
+    let mut black_searcher = search::Searcher::new();
+    let mut moves = Vec::new();
+    let outcome = play_game_with_searchers_traced(
+        white,
+        black,
+        max_plies,
+        opening_plies,
+        opening_seed,
+        game_index,
+        &mut white_searcher,
+        &mut black_searcher,
+        |m| moves.push(m),
+    );
+    (outcome, moves)
 }
 
 /// Convert the internal game result to the public enum.
@@ -385,6 +503,8 @@ impl MatchReport {
 pub fn run_match(cfg: &MatchConfig) -> MatchReport {
     let mut wdl = Wdl::default();
     let mut plies = Vec::with_capacity(cfg.games);
+    let mut searcher_a = search::Searcher::new();
+    let mut searcher_b = search::Searcher::new();
     for g in 0..cfg.games {
         let a_was_white = g % 2 == 0;
         let (white, black) = if a_was_white {
@@ -392,13 +512,22 @@ pub fn run_match(cfg: &MatchConfig) -> MatchReport {
         } else {
             (cfg.b.clone(), cfg.a.clone())
         };
-        let outcome = play_game_seeded(
+        // Keep A's and B's tables associated with their config, not with the
+        // colour they happen to play in this game.
+        let (white_searcher, black_searcher) = if a_was_white {
+            (&mut searcher_a, &mut searcher_b)
+        } else {
+            (&mut searcher_b, &mut searcher_a)
+        };
+        let outcome = play_game_with_searchers(
             &white,
             &black,
             cfg.max_plies,
             cfg.opening_plies,
             cfg.opening_seed,
             g as u64,
+            white_searcher,
+            black_searcher,
         );
         let (w, d, l) = points_from_a(outcome.result, a_was_white);
         wdl.wins += w;
@@ -416,6 +545,181 @@ pub fn run_match(cfg: &MatchConfig) -> MatchReport {
         wdl,
         plies,
     }
+}
+
+// ============================================================
+// Round-robin / gauntlet tournaments
+// ============================================================
+
+/// One engine in a tournament, with a display name.
+#[derive(Clone)]
+pub struct TournamentEngine {
+    pub name: String,
+    pub config: EngineConfig,
+}
+
+impl TournamentEngine {
+    #[must_use]
+    pub fn new(name: impl Into<String>, config: EngineConfig) -> Self {
+        Self {
+            name: name.into(),
+            config,
+        }
+    }
+}
+
+/// Configuration for a round-robin or gauntlet tournament.
+#[derive(Clone)]
+pub struct TournamentConfig {
+    /// Engines taking part. In gauntlet mode the first entry is the subject
+    /// and every other engine plays only against it.
+    pub engines: Vec<TournamentEngine>,
+    /// Games per pairing (colors alternate). Total pairings are played
+    /// `rounds` times, so `games_per_pair * rounds` games per pair.
+    pub games_per_pair: usize,
+    pub rounds: usize,
+    /// If true, play engine 0 against each other engine (gauntlet) instead of
+    /// every pair (round-robin).
+    pub gauntlet: bool,
+    /// Hard ply cap per game (0 = unlimited).
+    pub max_plies: u32,
+    /// Uniformly random opening moves before the engines take over.
+    pub opening_plies: u32,
+    pub opening_seed: u64,
+}
+
+impl Default for TournamentConfig {
+    fn default() -> Self {
+        Self {
+            engines: Vec::new(),
+            games_per_pair: 2,
+            rounds: 1,
+            gauntlet: false,
+            max_plies: 500,
+            opening_plies: 0,
+            opening_seed: 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+}
+
+/// One engine's standing in a tournament (from its own perspective).
+#[derive(Debug, Clone)]
+pub struct Standing {
+    pub name: String,
+    pub wdl: Wdl,
+    pub games: usize,
+    /// Points per game in `[0, 1]`.
+    pub score: f64,
+    /// Elo implied by `score` against the field (informational; the field is
+    /// not a single opponent, so this is not a true rating).
+    pub elo: f64,
+}
+
+/// Aggregate result of a tournament.
+#[derive(Debug, Clone)]
+pub struct TournamentReport {
+    /// Standings sorted best-first (score, then wins).
+    pub standings: Vec<Standing>,
+    pub games: usize,
+}
+
+impl TournamentReport {
+    pub fn print(&self) {
+        println!("=== Tournament: {} games ===", self.games);
+        println!(
+            "{:<20} {:>4} {:>4} {:>4} {:>6} {:>8}",
+            "engine", "W", "D", "L", "score", "elo"
+        );
+        for s in &self.standings {
+            println!(
+                "{:<20} {:>4} {:>4} {:>4} {:>6.3} {:>+8.1}",
+                s.name, s.wdl.wins, s.wdl.draws, s.wdl.losses, s.score, s.elo
+            );
+        }
+    }
+}
+
+/// One unordered pairing of engine indices.
+type EnginePair = (usize, usize);
+
+/// Play every requested pairing and return the standings.
+///
+/// In round-robin mode every unordered pair `(i, j)` is played; in gauntlet
+/// mode engine 0 plays each of the others. Within a pairing colors alternate,
+/// and the opening seed is mixed with the global game counter so games differ.
+#[must_use]
+pub fn run_tournament(cfg: &TournamentConfig) -> TournamentReport {
+    let n = cfg.engines.len();
+    let mut wdl = vec![Wdl::default(); n];
+    let mut games = 0usize;
+    if n < 2 {
+        return TournamentReport {
+            standings: Vec::new(),
+            games: 0,
+        };
+    }
+
+    let pairs: Vec<EnginePair> = if cfg.gauntlet {
+        (1..n).map(|k| (0, k)).collect()
+    } else {
+        (0..n)
+            .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
+            .collect()
+    };
+
+    let per_pair = cfg.games_per_pair * cfg.rounds.max(1);
+    for (i, j) in pairs {
+        for g in 0..per_pair {
+            let i_white = g % 2 == 0;
+            let (white, black) = if i_white {
+                (&cfg.engines[i].config, &cfg.engines[j].config)
+            } else {
+                (&cfg.engines[j].config, &cfg.engines[i].config)
+            };
+            let outcome = play_game_seeded(
+                white,
+                black,
+                cfg.max_plies,
+                cfg.opening_plies,
+                cfg.opening_seed,
+                games as u64,
+            );
+            games += 1;
+            // Points for engine `i`; the complementary result is engine `j`'s.
+            let (wi, di, li) = points_from_a(outcome.result, i_white);
+            wdl[i].wins += wi;
+            wdl[i].draws += di;
+            wdl[i].losses += li;
+            wdl[j].wins += li;
+            wdl[j].draws += di;
+            wdl[j].losses += wi;
+        }
+    }
+
+    let mut standings: Vec<Standing> = cfg
+        .engines
+        .iter()
+        .zip(wdl)
+        .map(|(engine, wdl)| {
+            let score = wdl.score();
+            Standing {
+                name: engine.name.clone(),
+                games: wdl.total() as usize,
+                wdl,
+                score,
+                elo: elo_from_score(score),
+            }
+        })
+        .collect();
+    standings.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.wdl.wins.cmp(&a.wdl.wins))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    TournamentReport { standings, games }
 }
 
 // ============================================================
@@ -899,45 +1203,130 @@ mod tests {
         assert_eq!(points_from_a(GameResult::Draw, true), (0, 1, 0));
     }
 
-    /// End-to-end sanity of the seat mapping with a *randomized* opening:
-    /// with `open 8` the games are not colour-symmetric, so the much
-    /// stronger config must come out ahead of the depth-1 baseline across
-    /// the frozen seed set. Constants frozen after verifying the set
-    /// contains decisive games (see the commit history for the first
-    /// ladder run that exposed the mapping bug: depth 2 vs depth 1 was
-    /// reported as 1-28-11 instead of 11-28-1).
+    /// End-to-end check of the seat→config mapping (the bug that once made
+    /// depth 2 vs depth 1 report 1-28-11 instead of 11-28-1).
+    ///
+    /// The old version asserted a *game result* from a 20 ms/move match, but
+    /// Taikyoku's low-depth games are chaotic enough that a slow CI build could
+    /// produce 2-0-6 in either direction. This version checks the actual
+    /// mechanism instead: the side to move must search with the config passed
+    /// for that colour (Black starts in shogi), using fixed node budgets so
+    /// the moves are reproducible on every machine.
     #[test]
-    fn stronger_config_wins_a_seeded_match() {
+    fn seeded_match_assigns_each_config_to_its_colour() {
         // See play_game_returns_valid_outcome: run alone (crate::test_lock).
         let _serial = crate::test_lock::lock();
-        let cfg = MatchConfig {
-            games: 8,
-            a: EngineConfig {
-                depth: 2,
-                time_ms: 20,
-                ..EngineConfig::default()
-            },
-            b: EngineConfig {
-                depth: 1,
-                time_ms: 20,
-                ..EngineConfig::default()
-            },
-            max_plies: 250,
-            opening_plies: 8,
-            opening_seed: 0xC0_FF_EE_12_34_56_78_9A,
-            on_game: None,
+        let weak = EngineConfig {
+            depth: 1,
+            nodes: 5,
+            time_ms: 0,
+            ..EngineConfig::default()
         };
-        let r = run_match(&cfg);
-        assert!(
-            r.wdl.wins + r.wdl.losses > 0,
-            "frozen seed set must contain decisive games, else this test is vacuous"
+        let strong = EngineConfig {
+            depth: 1,
+            nodes: 5_000,
+            time_ms: 0,
+            ..EngineConfig::default()
+        };
+
+        let (_, moves) = play_game_seeded_moves(&weak, &strong, 2, 0, 0, 0);
+        assert_eq!(moves.len(), 2, "two-ply game must record two moves");
+
+        let mut board = Board::new();
+        board.setup_initial();
+        assert_eq!(
+            board.side_to_move,
+            crate::types::BLACK,
+            "shogi starts with Black to move"
         );
-        assert!(
-            r.wdl.wins >= r.wdl.losses,
-            "depth 2 must not be decisively outplayed by depth 1, got W-D-L {}-{}-{}",
-            r.wdl.wins,
-            r.wdl.draws,
-            r.wdl.losses
+        let expected_black = best_move_for(&strong, &mut board);
+        assert_eq!(
+            moves[0], expected_black,
+            "the black config must play Black's first move"
         );
+        board.apply_move(&expected_black);
+        let expected_white = best_move_for(&weak, &mut board);
+        assert_eq!(
+            moves[1], expected_white,
+            "the white config must play White's reply"
+        );
+
+        // Swapping the configs must swap who plays which colour. Without this
+        // the test could pass while both sides silently used the same config.
+        let (_, swapped) = play_game_seeded_moves(&strong, &weak, 2, 0, 0, 0);
+        assert_ne!(
+            moves[0], swapped[0],
+            "the two configs must produce different first moves"
+        );
+        let mut board = Board::new();
+        board.setup_initial();
+        assert_eq!(swapped[0], best_move_for(&weak, &mut board));
+        board.apply_move(&swapped[0]);
+        assert_eq!(swapped[1], best_move_for(&strong, &mut board));
+    }
+
+    /// Search the move `cfg` would play in `board`, with the same searcher
+    /// setup [`apply_best`] uses.
+    fn best_move_for(cfg: &EngineConfig, board: &mut Board) -> Move {
+        let mut searcher = search::Searcher::new();
+        apply_best(board, cfg, &mut searcher).expect("a legal position must yield a move")
+    }
+
+    fn tiny_tournament(gauntlet: bool) -> TournamentConfig {
+        TournamentConfig {
+            engines: vec![
+                TournamentEngine::new("a", EngineConfig::depth(1)),
+                TournamentEngine::new("b", EngineConfig::depth(1)),
+                TournamentEngine::new("c", EngineConfig::depth(1)),
+            ],
+            games_per_pair: 2,
+            rounds: 1,
+            gauntlet,
+            max_plies: 4,
+            opening_plies: 0,
+            opening_seed: 1,
+        }
+    }
+
+    #[test]
+    fn tournament_round_robin_counts_every_game() {
+        // See play_game_returns_valid_outcome: run alone (crate::test_lock).
+        let _serial = crate::test_lock::lock();
+        let r = run_tournament(&tiny_tournament(false));
+        // 3 unordered pairs x 2 games.
+        assert_eq!(r.games, 6);
+        assert_eq!(r.standings.len(), 3);
+        // Every game is counted from both engines' perspective.
+        let counted: usize = r.standings.iter().map(|s| s.games).sum();
+        assert_eq!(counted, 12);
+        assert!(r.standings.iter().all(|s| (0.0..=1.0).contains(&s.score)));
+        assert!(
+            r.standings.windows(2).all(|w| w[0].score >= w[1].score),
+            "standings must be sorted best-first"
+        );
+    }
+
+    #[test]
+    fn gauntlet_only_pairs_the_subject() {
+        // See play_game_returns_valid_outcome: run alone (crate::test_lock).
+        let _serial = crate::test_lock::lock();
+        let r = run_tournament(&tiny_tournament(true));
+        // Engine 0 plays each of the other two; the others never meet.
+        assert_eq!(r.games, 4);
+        for s in &r.standings {
+            let expected = if s.name == "a" { 4 } else { 2 };
+            assert_eq!(s.games, expected, "unexpected games for engine {}", s.name);
+        }
+    }
+
+    #[test]
+    fn tournament_needs_at_least_two_engines() {
+        let cfg = TournamentConfig {
+            engines: vec![TournamentEngine::new("solo", EngineConfig::depth(1))],
+            ..TournamentConfig::default()
+        };
+        let r = run_tournament(&cfg);
+        assert_eq!(r.games, 0);
+        assert!(r.standings.is_empty());
     }
 }

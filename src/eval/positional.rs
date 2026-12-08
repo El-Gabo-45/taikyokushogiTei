@@ -58,11 +58,14 @@ fn build_tables() -> PositionalTables {
         for (sq, value) in bonus[color].iter_mut().enumerate() {
             let row = (sq / 36) as i32;
             let col = (sq % 36) as i32;
-            // Perspective: row 0 is that color's back rank.
+            // Distance from that color's own back rank. Black's home is row
+            // 35 and advances toward row 0; White's home is row 0 and
+            // advances toward row 35 (see `Board::setup_initial`). The old
+            // mapping had this backwards, so advancing *lost* the bonus.
             let rel_row = if color == BLACK as usize {
-                row
-            } else {
                 BOARD - 1 - row
+            } else {
+                row
             };
             let rel_col = if color == BLACK as usize {
                 col
@@ -152,6 +155,25 @@ mod tests {
                 bonus(pawn, mirrored, 1),
                 "square {sq} should mirror to {mirrored}"
             );
+        }
+    }
+
+    /// Advancing from the own back rank must not reduce the bonus. The old
+    /// `rel_row` mapping was inverted (it measured Black from row 0 and White
+    /// from row 35), so both colors were rewarded for retreating.
+    #[test]
+    fn advancing_toward_the_enemy_increases_the_bonus() {
+        let pawn = pieces::find_by_abbrev("P").unwrap_or(1);
+        // Black: row 35 is home, row 0 is the enemy back rank.
+        let black_col = 17;
+        let mut previous = i32::MIN;
+        for row in [34, 30, 20, 10, 5] {
+            let value = bonus(pawn, row * 36 + black_col, BLACK);
+            assert!(
+                value >= previous,
+                "black at row {row} ({value}) scored below the previous rank ({previous})"
+            );
+            previous = value;
         }
     }
 }

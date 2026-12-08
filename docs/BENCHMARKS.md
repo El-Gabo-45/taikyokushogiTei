@@ -145,7 +145,7 @@ make version-race
 make version-race OLD=HEAD~5
 
 # with NNUE on both sides and an SPRT stop rule
-make version-race OLD=HEAD~3 RACE_NET=nets/experimental-v1.tkn.zst RACE_ARGS="sprt=0:10"
+make version-race OLD=HEAD~3 RACE_NET=nets/experimental-v1.tkn.zst RACE_ARGS="sprt=0:50"
 
 # or point the harness at any two binaries yourself
 cargo run --release --example version_race -- 40 2 2000 6 \

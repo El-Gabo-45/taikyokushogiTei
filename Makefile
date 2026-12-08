@@ -5,6 +5,12 @@ MAXMV  ?= 0
 WORKERS?= 4
 TIMEMS ?= 500
 OPEN   ?= 8
+# Tournament/benchmark shortcuts (`make tournament`, `make bench-search`).
+ENGINES ?= d1:1 d2:2 d3:3
+ROUNDS ?= 1
+PLIES   ?= 500
+# Depth for `make bench-search` (the golden gate uses depth 2).
+BENCH_DEPTH ?= 4
 DATA   ?= data
 NET    ?= nets/tk.tkn
 EPOCHS ?= 10
@@ -23,27 +29,73 @@ DEVICE ?= auto
 GPU_INDEX ?= https://download.pytorch.org/whl/cu124
 
 NNUE_ENGINE ?= target/release/taikyokushogi-usi
-NNUE_BASELINE ?= models/teacher.tkn
+NNUE_BASELINE ?= nets/experimental-v1.tkn
 NNUE_VAL_GAMES ?= 10
 NNUE_MAX_PLIES ?= 500
 NNUE_MIN_ELO ?= 0
 NNUE_RUN ?= manual
 
-.PHONY: nnue-data nnue-gates nnue-buckets nnue-train nnue-export-checkpoint nnue-pack nnue-verify-pack nnue-parity nnue-bench nnue-test nnue-gpu-setup nnue-device nnue-gpu-train nnue-smoke nnue-field nnue-scope nnue-admit nnue-release
+.PHONY: nnue-data nnue-gates nnue-buckets nnue-train nnue-loop nnue-export-checkpoint nnue-pack nnue-verify-pack nnue-parity nnue-bench nnue-test nnue-gpu-setup nnue-device nnue-gpu-train nnue-smoke nnue-field nnue-scope nnue-admit nnue-release
 
 nnue-data:
 	cargo run --release --bin selfplay -- $(GAMES) $(DEPTH) $(MAXMV) $(WORKERS) $(TIMEMS) --out $(DATA) --opening-plies $(OPEN)
 
 nnue-gates:
+	$(PY) training/bucket_lock.py --check
 	$(PY) training/check_label_units.py $(DATA)
 
+# Calibration is a one-time architectural decision. Existing thresholds are
+# frozen; pass BUCKET_FORCE=1 to intentionally invalidate every network.
+BUCKET_FORCE ?=
 nnue-buckets:
-	$(PY) training/calibrate_buckets.py $(DATA) --apply
+	$(PY) training/calibrate_buckets.py $(DATA) --apply $(if $(BUCKET_FORCE),--force)
 	cargo build --release --bin nnue --bin selfplay
 
+# Extra train.py flags, e.g. TRAIN_ARGS="--init nets/tk.tkn --resume checkpoints/state.pt"
+TRAIN_ARGS ?=
 nnue-train:
 	mkdir -p $(dir $(NET)) $(dir $(CHECKPOINT)) $(dir $(BEST_CHECKPOINT))
-	$(PY) training/train.py $(DATA) --out $(NET) --epochs $(EPOCHS) --device $(DEVICE) --checkpoint $(CHECKPOINT) --checkpoint-best $(BEST_CHECKPOINT)
+	$(PY) training/train.py $(DATA) --out $(NET) --epochs $(EPOCHS) --device $(DEVICE) --checkpoint $(CHECKPOINT) --checkpoint-best $(BEST_CHECKPOINT) $(TRAIN_ARGS)
+
+# Iterative loop: self-play -> warm-start train -> SPRT gate -> promote.
+LOOP_WORK  ?= gens
+LOOP_GENS  ?= 3
+LOOP_KEEP  ?= 3
+LOOP_GAMES ?= 400
+LOOP_DEPTH ?= 3
+LOOP_EPOCHS ?= 10
+LOOP_WORKERS ?= 4
+LOOP_NODES ?= 100000
+LOOP_TEMP  ?= 150
+LOOP_ADJ_MARGIN ?= 200000
+LOOP_TRAIN_WINDOW ?= 3
+LOOP_WARM_LR ?= 5e-4
+LOOP_SPRT_GAMES ?= 400
+LOOP_SPRT_ELO1 ?= 50
+# Empty = self-play node budget; 0 = wall clock; N = explicit node budget.
+LOOP_SPRT_NODES ?=
+# Use the published baseline automatically when it has been downloaded.
+# Pass LOOP_BASELINE= to force a from-scratch run.
+LOOP_BASELINE ?= $(if $(wildcard $(NNUE_BASELINE)),$(NNUE_BASELINE),)
+# LOOP_CALIBRATE=1 recalibrates output buckets from generation 0 data; it
+# changes the architecture hash, so combine it with LOOP_BASELINE=.
+LOOP_CALIBRATE ?=
+LOOP_NO_REGISTER ?=
+LOOP_BALANCE ?=
+nnue-loop:
+	$(PY) training/nnue_loop.py \
+		--generations $(LOOP_GENS) --work-dir $(LOOP_WORK) --keep $(LOOP_KEEP) \
+		--games $(LOOP_GAMES) --depth $(LOOP_DEPTH) --epochs $(LOOP_EPOCHS) \
+		--workers $(LOOP_WORKERS) --nodes $(LOOP_NODES) --temperature $(LOOP_TEMP) \
+		--adjudicate-margin $(LOOP_ADJ_MARGIN) \
+		--train-window $(LOOP_TRAIN_WINDOW) --warm-lr $(LOOP_WARM_LR) \
+		--sprt-games $(LOOP_SPRT_GAMES) --sprt-elo1 $(LOOP_SPRT_ELO1) \
+		$(if $(LOOP_SPRT_NODES),--sprt-nodes $(LOOP_SPRT_NODES)) \
+		--out-net $(NET) --device $(DEVICE) \
+		$(if $(LOOP_BASELINE),--baseline $(LOOP_BASELINE)) \
+		$(if $(LOOP_CALIBRATE),--calibrate-first-gen) \
+		$(if $(LOOP_NO_REGISTER),--no-register) \
+		$(if $(LOOP_BALANCE),--bucket-balance)
 
 # Re-export a saved float state_dict checkpoint as a validated TKN1 network.
 nnue-export-checkpoint:
@@ -54,9 +106,14 @@ nnue-export-checkpoint:
 # Build once with: cargo build --release --features gpu-wgpu --bin nnue
 GPU_EPOCHS ?= 2
 GPU_BATCH  ?= 512
+# 0 trains on every sample; the default bounds the subset for a quick run.
 GPU_SAMPLES ?= 2048
+# Optional TKN1 network to warm-start from (same architecture hash).
+GPU_INIT ?=
+# Pass --debug to print the loss of every batch while training.
+GPU_DEBUG ?=
 nnue-gpu-train:
-	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES)
+	cargo run --release --features gpu-wgpu --bin nnue -- gpu-train $(DATA) $(NET) $(GPU_EPOCHS) $(GPU_BATCH) $(GPU_SAMPLES) $(GPU_INIT) $(if $(GPU_DEBUG),--debug)
 
 # GPU setup / detection for the PyTorch pipeline (CUDA/MPS only).
 nnue-gpu-setup:
@@ -293,6 +350,22 @@ test-tests:
 test-doc:
 	cargo test --doc
 
+# Deterministic search regression signature. A mismatch means the engine's
+# search behaviour changed; update the golden only for intentional changes.
+bench-check:
+	cargo test --lib bench::tests::bench_signature_is_stable
+
+# Print the bench (nodes + hash); depth defaults to 4 (`BENCH_DEPTH=2` for the
+# fast CI signature).
+bench-search:
+	$(CARGO) run --release --bin taikyokushogi-cli -- bench search $(BENCH_DEPTH)
+
+# Round-robin by default; append GAUNTLET=1 for engine-0-vs-field.
+tournament:
+	$(CARGO) run --release --bin taikyokushogi-cli -- tournament $(ENGINES) \
+		games $(GAMES) rounds $(ROUNDS) maxplies $(PLIES) open $(OPEN) \
+		$(if $(GAUNTLET),gauntlet,)
+
 verify:
 	bash scripts/verify.sh
 
@@ -310,7 +383,7 @@ verify:
 #   make qa            -> full local QA, API/CLI checks and USI contract
 #   make debug-cli     -> runtime diagnostics with backtraces enabled
 
-.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse3 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native qa qa-fast qa-api qa-cli debug-cli
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse3 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native bench-check bench-search tournament qa qa-fast qa-api qa-cli debug-cli
 
 check:
 	$(MAKE) -s verify
