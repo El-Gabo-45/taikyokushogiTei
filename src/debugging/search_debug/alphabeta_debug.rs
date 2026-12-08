@@ -17,21 +17,32 @@ pub struct AlphaBetaDebugFrame {
     pub side_to_move: &'static str,
 }
 
+/// Arguments for debug alpha-beta frame capture.
+#[derive(Clone, Copy)]
+pub struct AlphaBetaDebugArgs<'a> {
+    pub board: &'a Board,
+    pub depth: u32,
+    pub alpha: i32,
+    pub beta: i32,
+    pub ply: u32,
+    pub in_check: bool,
+    pub move_count: usize,
+    pub node_count: u64,
+}
+
 /// Builds a short summary for inspection of the current branch.
-// Mirrors the search frame: a struct with the scalars would not reduce
-// the values passed at call sites.
-#[allow(clippy::too_many_arguments)]
 #[must_use]
-pub fn debug_alphabeta_frame(
-    board: &Board,
-    depth: u32,
-    alpha: i32,
-    beta: i32,
-    ply: u32,
-    in_check: bool,
-    move_count: usize,
-    node_count: u64,
-) -> AlphaBetaDebugFrame {
+pub fn debug_alphabeta_frame(args: AlphaBetaDebugArgs<'_>) -> AlphaBetaDebugFrame {
+    let AlphaBetaDebugArgs {
+        board,
+        depth,
+        alpha,
+        beta,
+        ply,
+        in_check,
+        move_count,
+        node_count,
+    } = args;
     let static_eval = evaluate(board);
     let side_to_move = if board.side_to_move == BLACK {
         "black"
@@ -53,21 +64,9 @@ pub fn debug_alphabeta_frame(
 }
 
 /// Readable format for log or interactive debugging.
-#[allow(clippy::too_many_arguments)]
 #[must_use]
-pub fn format_alphabeta_debug(
-    board: &Board,
-    depth: u32,
-    alpha: i32,
-    beta: i32,
-    ply: u32,
-    in_check: bool,
-    move_count: usize,
-    node_count: u64,
-) -> String {
-    let frame = debug_alphabeta_frame(
-        board, depth, alpha, beta, ply, in_check, move_count, node_count,
-    );
+pub fn format_alphabeta_debug(args: AlphaBetaDebugArgs<'_>) -> String {
+    let frame = debug_alphabeta_frame(args);
     format!(
         "alphabeta depth={} ply={} side={} alpha={} beta={} in_check={} eval={} moves={} nodes={}",
         frame.depth,

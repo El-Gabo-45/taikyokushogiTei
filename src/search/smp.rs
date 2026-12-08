@@ -235,14 +235,6 @@ fn adopt_deeper_worker_result(
 }
 
 #[cfg(test)]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
     use crate::search::SearchResult;
@@ -294,7 +286,9 @@ mod tests {
         shared.publish(5, 4242, crate::search::ordering::m_pack(target));
         let out = adopt_deeper_worker_result(&board, master, 3, &shared);
         assert_eq!(out.score, 4242);
-        let m = out.best_move.expect("adopted move must exist");
+        let Some(m) = out.best_move else {
+            panic!("adopted move must exist")
+        };
         assert_eq!(
             (m.from_sq, m.to_sq, m.promotion),
             (target.from_sq, target.to_sq, target.promotion)
@@ -353,7 +347,9 @@ mod tests {
             "SMP search overran: {:?}",
             started.elapsed()
         );
-        let m = r.best_move.expect("SMP search must return a move");
+        let Some(m) = r.best_move else {
+            panic!("SMP search must return a move")
+        };
         assert!(r.nodes > 0, "master and workers must report their nodes");
         assert!(r.time_ms > 0, "the reported time must reflect real work");
         let legal = b.legal_moves();
