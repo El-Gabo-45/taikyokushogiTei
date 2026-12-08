@@ -147,7 +147,7 @@ mapfile -t VERSION_REF_FILES < <(git grep -IlF -e "$CUR" -- . \
 if [ "$DRY_RUN" -eq 1 ]; then
     step "--dry-run: plan (nothing has been changed)"
     cat <<PLAN
-    1. bash scripts/ci-check.sh            # Rust/web checks, deploy self-checks, Ruff
+    1. bash scripts/ci-check.sh            # Rust/web/Android/Java checks, deploy self-checks, Ruff
   2. Cargo.toml:            version $CUR -> $VERSION  (source of truth)
      cargo update -w:       Cargo.lock refreshed and verified to say $VERSION (hard-fails otherwise)
      web/package.json:      version forced to $VERSION from Cargo.toml

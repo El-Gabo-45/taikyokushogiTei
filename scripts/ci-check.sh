@@ -191,8 +191,10 @@ if command -v cargo-ndk >/dev/null 2>&1 \
     if command -v gradle >/dev/null 2>&1; then
         step "android legacy: assemble APK splits"
         (cd android-legacy && gradle wrapper --gradle-version 8.9 && ./gradlew assembleDebug)
+        step "android legacy: Java unit tests"
+        (cd android-legacy && ./gradlew testAndroid50Arm64DebugUnitTest)
     else
-        echo "    APK assembly SKIPPED (Gradle is not installed)"
+        echo "    APK assembly/tests SKIPPED (Gradle is not installed)"
     fi
 else
     step "android legacy build SKIPPED (requires cargo-ndk and an Android NDK)"
