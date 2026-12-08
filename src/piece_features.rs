@@ -1,4 +1,3 @@
-#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 //! Movement-derived features for every piece type.
 //!
 //! Tomatene generates its piece table from movement descriptors. Your engine
@@ -10,9 +9,18 @@
 use crate::pieces;
 use std::fmt::Write;
 
-// These booleans are independent metadata flags (not a state machine), so the
-// "too many bools" lint does not apply to this read-only struct.
-#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveFlags {
+    pub hook: bool,
+    pub igui: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoleFlags {
+    pub promotes: bool,
+    pub royal: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MovementFeatures {
     /// Number of sliding directions.
@@ -25,10 +33,8 @@ pub struct MovementFeatures {
     pub range_capture_dirs: u8,
     /// Lion area: 0 none, 2 lion, 3 lion-dog.
     pub area: u8,
-    pub hook: bool,
-    pub igui: bool,
-    pub promotes: bool,
-    pub royal: bool,
+    pub move_flags: MoveFlags,
+    pub role_flags: RoleFlags,
     pub value: i32,
 }
 
@@ -37,15 +43,19 @@ pub struct MovementFeatures {
 pub fn features(pt: u16) -> MovementFeatures {
     let m = pieces::movement(pt);
     MovementFeatures {
-        slides: m.slides.len() as u8,
+        slides: u8::try_from(m.slides.len()).unwrap_or(u8::MAX),
         max_slide_range: m.slides.iter().map(|&(_, range)| range).max().unwrap_or(0),
-        jumps: m.jumps.len() as u8,
-        range_capture_dirs: m.range_capture.len() as u8,
+        jumps: u8::try_from(m.jumps.len()).unwrap_or(u8::MAX),
+        range_capture_dirs: u8::try_from(m.range_capture.len()).unwrap_or(u8::MAX),
         area: m.area,
-        hook: m.hook.is_some(),
-        igui: m.igui,
-        promotes: pieces::promotes_to(pt).is_some(),
-        royal: pieces::is_royal(pt),
+        move_flags: MoveFlags {
+            hook: m.hook.is_some(),
+            igui: m.igui,
+        },
+        role_flags: RoleFlags {
+            promotes: pieces::promotes_to(pt).is_some(),
+            royal: pieces::is_royal(pt),
+        },
         value: pieces::value(pt),
     }
 }
@@ -70,10 +80,10 @@ pub fn json_metadata() -> String {
             f.jumps,
             f.range_capture_dirs,
             f.area,
-            f.hook,
-            f.igui,
-            f.promotes,
-            f.royal,
+            f.move_flags.hook,
+            f.move_flags.igui,
+            f.role_flags.promotes,
+            f.role_flags.royal,
             f.value
         );
     }
@@ -105,6 +115,6 @@ mod tests {
     fn royals_are_marked() {
         let royal = pieces::find_by_abbrev("K").unwrap_or(0);
         assert!(pieces::is_royal(royal), "king must be a royal piece");
-        assert!(features(royal).royal);
+        assert!(features(royal).role_flags.royal);
     }
 }

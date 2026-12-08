@@ -399,7 +399,17 @@ fn cmd_go(
     threads: usize,
 ) -> taikyokushogi::SearchResult {
     opt.sync_network(board);
-    let r = board.search_with_info(&mut opt.searcher, depth, movetime, threads, None);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let r = board.search_with_info(
+        &mut opt.searcher,
+        threads,
+        taikyokushogi::search::StopSearch {
+            depth,
+            time_limit_ms: movetime,
+            stop: &stop,
+            on_iter: None,
+        },
+    );
     match &r.best_move {
         Some(m) => {
             // igui victims and lion mid-capture squares are not visible in
@@ -450,12 +460,16 @@ fn engine_turn(board: &mut Board, opt: &mut Options) -> Option<String> {
         return None;
     }
     opt.sync_network(board);
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let r = board.search_with_info(
         &mut opt.searcher,
-        opt.depth,
-        opt.movetime,
         opt.threads,
-        None,
+        taikyokushogi::search::StopSearch {
+            depth: opt.depth,
+            time_limit_ms: opt.movetime,
+            stop: &stop,
+            on_iter: None,
+        },
     );
     if let Some(m) = r.best_move {
         let name = move_name(&m);
@@ -483,13 +497,15 @@ fn engine_turn(board: &mut Board, opt: &mut Options) -> Option<String> {
 fn run_perft(board: &mut Board, depth: u32) {
     let t = std::time::Instant::now();
     let n = board.perft(depth);
-    let secs = t.elapsed().as_secs_f64().max(1e-9);
+    let ms = t.elapsed().as_millis().max(1);
+    let mnps_x10 = n.saturating_mul(10_000) / u64::try_from(ms).unwrap_or(u64::MAX) / 1_000;
     println!(
-        "perft({}) = {}  ({:.1}ms, {:.1} Mnps)",
+        "perft({}) = {}  ({}ms, {}.{} Mnps)",
         depth,
         n,
-        secs * 1000.0,
-        display_f64(n) / secs / 1e6
+        ms,
+        mnps_x10 / 10,
+        mnps_x10 % 10
     );
 }
 
@@ -517,11 +533,12 @@ fn run_perft_divide(board: &mut Board, depth: u32) {
         total += nodes;
         println!("{name}: {nodes}");
     }
-    let secs = t.elapsed().as_secs_f64().max(1e-9);
+    let ms = t.elapsed().as_millis().max(1);
+    let mnps_x10 = total.saturating_mul(10_000) / u64::try_from(ms).unwrap_or(u64::MAX) / 1_000;
     println!(
-        "---\nperft({depth}) = {total}  ({:.1}ms, {:.1} Mnps, {} roots)",
-        secs * 1000.0,
-        display_f64(total) / secs / 1e6,
+        "---\nperft({depth}) = {total}  ({ms}ms, {}.{} Mnps, {} roots)",
+        mnps_x10 / 10,
+        mnps_x10 % 10,
         moves.len()
     );
 }
@@ -854,7 +871,17 @@ fn debug_move(board: &Board, token: &str, depth: u32, opt: &Options) {
 
     let mut searcher = Searcher::with_config(opt.cfg);
     let _ = searcher.set_hash_mb(opt.hash_mb);
-    let result = after.search_with_info(&mut searcher, search_depth, opt.movetime, 1, None);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let result = after.search_with_info(
+        &mut searcher,
+        1,
+        taikyokushogi::search::StopSearch {
+            depth: search_depth,
+            time_limit_ms: opt.movetime,
+            stop: &stop,
+            on_iter: None,
+        },
+    );
     println!(
         "reply search:       depth {search_depth}  score {:+} for mover  nodes {}  {}ms",
         -result.score, result.nodes, result.time_ms
@@ -1036,22 +1063,26 @@ fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
         depth, opt.movetime, opt.threads, config
     );
     opt.sync_network(board);
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let result = board.search_with_info(
         &mut opt.searcher,
-        depth,
-        opt.movetime,
         opt.threads,
-        Some(&mut |it| {
-            println!(
-                "depth {:>2}  score {:+7}  nodes {:>10}  time {:>6}ms  hashfull {:>4}  best {}",
-                it.depth,
-                it.score,
-                it.nodes,
-                it.time_ms,
-                it.hashfull,
-                it.best_move.as_ref().map_or_else(|| "-".into(), move_name)
-            );
-        }),
+        taikyokushogi::search::StopSearch {
+            depth,
+            time_limit_ms: opt.movetime,
+            stop: &stop,
+            on_iter: Some(&mut |it: &taikyokushogi::search::IterInfo| {
+                println!(
+                    "depth {:>2}  score {:+7}  nodes {:>10}  time {:>6}ms  hashfull {:>4}  best {}",
+                    it.depth,
+                    it.score,
+                    it.nodes,
+                    it.time_ms,
+                    it.hashfull,
+                    it.best_move.as_ref().map_or_else(|| "-".into(), move_name)
+                );
+            }),
+        },
     );
     println!(
         "best: {}  score {:+}  nodes {}  {}ms",
@@ -1167,19 +1198,6 @@ fn debug_runtime() {
         std::is_x86_feature_detected!("avx2"),
         std::is_x86_feature_detected!("avx512f")
     );
-}
-
-/// Display-only `u64 -> f64` helper (node counts and microsecond timings are
-/// far below 2^53, so the cast is exact for every value produced here).
-#[allow(clippy::cast_precision_loss)]
-fn display_f64(v: u64) -> f64 {
-    v as f64
-}
-
-/// Same as [`display_f64`] for `u128` microsecond timings.
-#[allow(clippy::cast_precision_loss)]
-fn display_f64_u128(v: u128) -> f64 {
-    v as f64
 }
 
 /// `position <tsfen>` / `position startpos [moves <mv>...]` — mirrors the USI
@@ -1972,14 +1990,12 @@ fn execute_named(
             for _ in 0..ITERS {
                 let _ = board.legal_moves();
             }
-            let mg = display_f64_u128(t.elapsed().as_micros())
-                / f64::from(u32::try_from(ITERS).unwrap_or(u32::MAX));
+            let mg = t.elapsed().as_micros() / u128::try_from(ITERS).unwrap_or(1);
             let t = std::time::Instant::now();
             for _ in 0..ITERS {
                 let _ = board.evaluate();
             }
-            let ev = display_f64_u128(t.elapsed().as_micros())
-                / f64::from(u32::try_from(ITERS).unwrap_or(u32::MAX));
+            let ev = t.elapsed().as_micros() / u128::try_from(ITERS).unwrap_or(1);
             let t = std::time::Instant::now();
             for _ in 0..ITERS {
                 let m = board.legal_moves().into_iter().next();
@@ -1988,11 +2004,8 @@ fn execute_named(
                     board.undo();
                 }
             }
-            let au = display_f64_u128(t.elapsed().as_micros())
-                / f64::from(u32::try_from(ITERS).unwrap_or(u32::MAX));
-            println!(
-                "movegen {mg:.1}us  eval {ev:.1}us  apply+undo {au:.1}us  ({ITERS} iters each)"
-            );
+            let au = t.elapsed().as_micros() / u128::try_from(ITERS).unwrap_or(1);
+            println!("movegen {mg}us  eval {ev}us  apply+undo {au}us  ({ITERS} iters each)");
         }
         "setoption" => {
             if rest.len() < 2 {
@@ -2155,11 +2168,11 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
             std::process::exit(2);
         }
     };
-    if args.help {
+    if args.flags.has(CliFlags::HELP) {
         println!("{}", usage(program_name));
         return;
     }
-    if args.version {
+    if args.flags.has(CliFlags::VERSION) {
         println!("{program_name} version {}", taikyokushogi::VERSION);
         return;
     }
@@ -2174,49 +2187,49 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
         _ => SearchConfig::production(),
     };
     if args.no_razoring.unwrap_or(false) {
-        cfg.razoring = false;
+        cfg.set_razoring(false);
     }
     if args.no_rfp.unwrap_or(false) {
-        cfg.reverse_futility = false;
+        cfg.set_reverse_futility(false);
     }
     if args.no_futility.unwrap_or(false) {
-        cfg.futility = false;
+        cfg.set_futility(false);
     }
     if args.no_null_move.unwrap_or(false) {
-        cfg.null_move_pruning = false;
+        cfg.set_null_move_pruning(false);
     }
     if args.no_static_eval_prune.unwrap_or(false) {
-        cfg.static_eval_prune = false;
+        cfg.set_static_eval_prune(false);
     }
     if args.no_tt.unwrap_or(false) {
-        cfg.transposition_table = false;
+        cfg.set_transposition_table(false);
     }
     if args.no_killers.unwrap_or(false) {
-        cfg.killer_moves = false;
+        cfg.set_killer_moves(false);
     }
     if args.no_history.unwrap_or(false) {
-        cfg.history_heuristic = false;
+        cfg.set_history_heuristic(false);
     }
     if args.no_counter.unwrap_or(false) {
-        cfg.counter_moves = false;
+        cfg.set_counter_moves(false);
     }
     if args.no_iid.unwrap_or(false) {
-        cfg.internal_iterative_deepening = false;
+        cfg.set_internal_iterative_deepening(false);
     }
     if args.no_lmr.unwrap_or(false) {
-        cfg.late_move_reductions = false;
+        cfg.set_late_move_reductions(false);
     }
     if args.no_lmp.unwrap_or(false) {
-        cfg.late_move_pruning = false;
+        cfg.set_late_move_pruning(false);
     }
     if args.no_beam.unwrap_or(false) {
-        cfg.capture_beam = false;
+        cfg.set_capture_beam(false);
     }
     if args.no_hash_ext.unwrap_or(false) {
-        cfg.hash_move_extension = false;
+        cfg.set_hash_move_extension(false);
     }
     if args.no_quiescence.unwrap_or(false) {
-        cfg.quiescence = false;
+        cfg.set_quiescence(false);
     }
 
     let mut opt = Options::with_config(cfg);
@@ -2292,7 +2305,7 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
         run_perft(&mut board, n);
         return;
     }
-    if args.go {
+    if args.flags.has(CliFlags::GO) {
         let d = opt.depth;
         let t = opt.movetime;
         let th = opt.threads;
@@ -2318,9 +2331,22 @@ pub fn run_with_args(raw_args: &[String], program_name: &str) {
     let _ = std::io::stdout().flush();
 }
 // ── Command-line arguments (scripting / non-interactive use) ────
+#[derive(Debug, Default, PartialEq, Clone, Copy)]
+struct CliFlags(u8);
+impl CliFlags {
+    const VERSION: u8 = 1 << 0;
+    const GO: u8 = 1 << 1;
+    const HELP: u8 = 1 << 2;
+    fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+    fn set(&mut self, bit: u8) {
+        self.0 |= bit;
+    }
+}
+
 /// Parsed argv. Kept out of `main` so the flag grammar is unit-testable.
 #[derive(Debug, Default, PartialEq)]
-#[allow(clippy::struct_excessive_bools)]
 struct CliArgs {
     depth: Option<u32>,
     movetime: Option<u64>,
@@ -2331,14 +2357,10 @@ struct CliArgs {
     position: Option<String>,
     /// Search presets: `production` (default), `minimal`, `classic`.
     config: Option<String>,
-    /// Print version and exit
-    version: bool,
-    go: bool,
-    profile: bool,
+    flags: CliFlags,
     profile_depth: u32,
     profile_threads: usize,
     perft: Option<u32>,
-    help: bool,
     /// Technique toggles — `--no-<technique>` disables that technique.
     /// All start as `None` meaning "use the default (production) config";
     /// `Some(false)` means explicitly disabled.
@@ -2515,13 +2537,13 @@ fn parse_args(args: &[String]) -> Result<CliArgs, String> {
                     out.position = Some(pos);
                 }
             }
-            "--go" => out.go = true,
+            "--go" => out.flags.set(CliFlags::GO),
             "--perft" => {
                 let v = take_value(&mut i, &tok)?;
                 out.perft = Some(v.parse().map_err(|_| format!("bad perft depth `{v}`"))?);
             }
-            "--help" | "-h" => out.help = true,
-            "--version" | "-V" => out.version = true,
+            "--help" | "-h" => out.flags.set(CliFlags::HELP),
+            "--version" | "-V" => out.flags.set(CliFlags::VERSION),
             "--" => {
                 out.commands.extend_from_slice(&args[i + 1..]);
                 break;
@@ -2894,8 +2916,8 @@ mod tests {
         assert_eq!(a.threads, Some(4));
         assert_eq!(a.hash_mb, Some(128));
         assert_eq!(a.position.as_deref(), Some("startpos"));
-        assert!(a.go);
-        assert!(!a.help);
+        assert!(a.flags.has(CliFlags::GO));
+        assert!(!a.flags.has(CliFlags::HELP));
         assert_eq!(a.commands, [] as [std::string::String; 0]);
     }
 
@@ -2914,7 +2936,12 @@ mod tests {
         assert_eq!(a.movetime, Some(500));
         assert_eq!(a.commands, vec!["perft", "2"]);
         // short help
-        assert!(parse_args(&argv(&["-h"])).expect("-h parses").help);
+        assert!(
+            parse_args(&argv(&["-h"]))
+                .expect("-h parses")
+                .flags
+                .has(CliFlags::HELP)
+        );
     }
 
     #[test]
@@ -2955,7 +2982,7 @@ mod tests {
     #[test]
     fn parse_args_reads_version_and_presets() {
         let a = parse_args(&argv(&["--version"])).expect("version flag parses");
-        assert!(a.version);
+        assert!(a.flags.has(CliFlags::VERSION));
         let a = parse_args(&argv(&["--config", "minimal"])).expect("preset parses");
         assert_eq!(a.config.as_deref(), Some("minimal"));
         let a = parse_args(&argv(&["--classic"])).expect("shortcut parses");

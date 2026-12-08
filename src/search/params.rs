@@ -333,104 +333,183 @@ pub const QUIETS_TRACKED_MAX: usize = 64;
 //     let s = Searcher::with_config(cfg);
 /// Per-technique on/off switches. The flags are deliberately independent:
 /// `research::ablate` flips each one at runtime to measure its contribution,
-/// and the CLI exposes each as a toggle. A bitfield would hide that contract.
-#[allow(clippy::struct_excessive_bools)]
+/// and the CLI exposes each as a toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchConfig {
     /// Hard node budget (0 = unlimited). `go nodes` and the difficulty
     /// presets set this; the search aborts as soon as the counter reaches it.
-    /// It lives here because every search function already receives the
-    /// config, so the limit reaches the PVS and quiescence nodes without
-    /// threading another argument through the hot path.
     pub node_limit: u64,
-
-    // ── Shallow-eval pruning (no move gen needed) ──
-    pub razoring: bool,
-    pub reverse_futility: bool,
-    pub futility: bool,
-
-    // ── Pruning that needs a search ──
-    pub null_move_pruning: bool,
-    pub static_eval_prune: bool,
-
-    // ── Move ordering helpers ──
-    pub transposition_table: bool,
-    pub killer_moves: bool,
-    pub history_heuristic: bool,
-    pub counter_moves: bool,
-
-    // ── Depth management ──
-    pub internal_iterative_deepening: bool,
-    pub late_move_reductions: bool,
-    pub late_move_pruning: bool,
-    pub capture_beam: bool,
-    pub hash_move_extension: bool,
-
-    // ── Quiescence ──
-    pub quiescence: bool,
+    flags: u16,
 }
 
 impl SearchConfig {
+    const RAZORING: u16 = 1 << 0;
+    const REVERSE_FUTILITY: u16 = 1 << 1;
+    const FUTILITY: u16 = 1 << 2;
+    const NULL_MOVE_PRUNING: u16 = 1 << 3;
+    const STATIC_EVAL_PRUNE: u16 = 1 << 4;
+    const TRANSPOSITION_TABLE: u16 = 1 << 5;
+    const KILLER_MOVES: u16 = 1 << 6;
+    const HISTORY_HEURISTIC: u16 = 1 << 7;
+    const COUNTER_MOVES: u16 = 1 << 8;
+    const INTERNAL_ITERATIVE_DEEPENING: u16 = 1 << 9;
+    const LATE_MOVE_REDUCTIONS: u16 = 1 << 10;
+    const LATE_MOVE_PRUNING: u16 = 1 << 11;
+    const CAPTURE_BEAM: u16 = 1 << 12;
+    const HASH_MOVE_EXTENSION: u16 = 1 << 13;
+    const QUIESCENCE: u16 = 1 << 14;
+
+    const fn has(self, bit: u16) -> bool {
+        (self.flags & bit) != 0
+    }
+    fn set(&mut self, bit: u16, v: bool) {
+        if v {
+            self.flags |= bit;
+        } else {
+            self.flags &= !bit;
+        }
+    }
+
+    #[must_use]
+    pub const fn razoring(self) -> bool {
+        self.has(Self::RAZORING)
+    }
+    pub fn set_razoring(&mut self, v: bool) {
+        self.set(Self::RAZORING, v);
+    }
+    #[must_use]
+    pub const fn reverse_futility(self) -> bool {
+        self.has(Self::REVERSE_FUTILITY)
+    }
+    pub fn set_reverse_futility(&mut self, v: bool) {
+        self.set(Self::REVERSE_FUTILITY, v);
+    }
+    #[must_use]
+    pub const fn futility(self) -> bool {
+        self.has(Self::FUTILITY)
+    }
+    pub fn set_futility(&mut self, v: bool) {
+        self.set(Self::FUTILITY, v);
+    }
+    #[must_use]
+    pub const fn null_move_pruning(self) -> bool {
+        self.has(Self::NULL_MOVE_PRUNING)
+    }
+    pub fn set_null_move_pruning(&mut self, v: bool) {
+        self.set(Self::NULL_MOVE_PRUNING, v);
+    }
+    #[must_use]
+    pub const fn static_eval_prune(self) -> bool {
+        self.has(Self::STATIC_EVAL_PRUNE)
+    }
+    pub fn set_static_eval_prune(&mut self, v: bool) {
+        self.set(Self::STATIC_EVAL_PRUNE, v);
+    }
+    #[must_use]
+    pub const fn transposition_table(self) -> bool {
+        self.has(Self::TRANSPOSITION_TABLE)
+    }
+    pub fn set_transposition_table(&mut self, v: bool) {
+        self.set(Self::TRANSPOSITION_TABLE, v);
+    }
+    #[must_use]
+    pub const fn killer_moves(self) -> bool {
+        self.has(Self::KILLER_MOVES)
+    }
+    pub fn set_killer_moves(&mut self, v: bool) {
+        self.set(Self::KILLER_MOVES, v);
+    }
+    #[must_use]
+    pub const fn history_heuristic(self) -> bool {
+        self.has(Self::HISTORY_HEURISTIC)
+    }
+    pub fn set_history_heuristic(&mut self, v: bool) {
+        self.set(Self::HISTORY_HEURISTIC, v);
+    }
+    #[must_use]
+    pub const fn counter_moves(self) -> bool {
+        self.has(Self::COUNTER_MOVES)
+    }
+    pub fn set_counter_moves(&mut self, v: bool) {
+        self.set(Self::COUNTER_MOVES, v);
+    }
+    #[must_use]
+    pub const fn internal_iterative_deepening(self) -> bool {
+        self.has(Self::INTERNAL_ITERATIVE_DEEPENING)
+    }
+    pub fn set_internal_iterative_deepening(&mut self, v: bool) {
+        self.set(Self::INTERNAL_ITERATIVE_DEEPENING, v);
+    }
+    #[must_use]
+    pub const fn late_move_reductions(self) -> bool {
+        self.has(Self::LATE_MOVE_REDUCTIONS)
+    }
+    pub fn set_late_move_reductions(&mut self, v: bool) {
+        self.set(Self::LATE_MOVE_REDUCTIONS, v);
+    }
+    #[must_use]
+    pub const fn late_move_pruning(self) -> bool {
+        self.has(Self::LATE_MOVE_PRUNING)
+    }
+    pub fn set_late_move_pruning(&mut self, v: bool) {
+        self.set(Self::LATE_MOVE_PRUNING, v);
+    }
+    #[must_use]
+    pub const fn capture_beam(self) -> bool {
+        self.has(Self::CAPTURE_BEAM)
+    }
+    pub fn set_capture_beam(&mut self, v: bool) {
+        self.set(Self::CAPTURE_BEAM, v);
+    }
+    #[must_use]
+    pub const fn hash_move_extension(self) -> bool {
+        self.has(Self::HASH_MOVE_EXTENSION)
+    }
+    pub fn set_hash_move_extension(&mut self, v: bool) {
+        self.set(Self::HASH_MOVE_EXTENSION, v);
+    }
+    #[must_use]
+    pub const fn quiescence(self) -> bool {
+        self.has(Self::QUIESCENCE)
+    }
+    pub fn set_quiescence(&mut self, v: bool) {
+        self.set(Self::QUIESCENCE, v);
+    }
+
     /// Everything on: the production default.
     #[must_use]
     pub fn production() -> Self {
-        SearchConfig {
+        Self {
             node_limit: 0,
-            razoring: true,
-            reverse_futility: true,
-            futility: true,
-            null_move_pruning: true,
-            static_eval_prune: true,
-            transposition_table: true,
-            killer_moves: true,
-            history_heuristic: true,
-            counter_moves: true,
-            internal_iterative_deepening: true,
-            late_move_reductions: true,
-            late_move_pruning: true,
-            capture_beam: true,
-            hash_move_extension: true,
-            quiescence: true,
+            flags: u16::MAX,
         }
     }
 
     /// Everything off: plain alpha-beta with move ordering still active
-    //   (ordering itself is not a "technique" that changes correctness).
+    /// (ordering itself is not a "technique" that changes correctness).
     #[must_use]
     pub fn minimal() -> Self {
-        SearchConfig {
+        let mut s = Self {
             node_limit: 0,
-            razoring: false,
-            reverse_futility: false,
-            futility: false,
-            null_move_pruning: false,
-            static_eval_prune: false,
-            transposition_table: true, // TT is read-only for move selection; keep on
-            killer_moves: false,
-            history_heuristic: false,
-            counter_moves: false,
-            internal_iterative_deepening: false,
-            late_move_reductions: false,
-            late_move_pruning: false,
-            capture_beam: false,
-            hash_move_extension: false,
-            quiescence: false,
-        }
+            flags: 0,
+        };
+        s.set_transposition_table(true); // TT is read-only for move selection; keep on
+        s
     }
 
     /// Only TT + killers + history (classic "engine" config without pruning).
     #[must_use]
     pub fn classic() -> Self {
         let mut s = SearchConfig::minimal();
-        s.killer_moves = true;
-        s.history_heuristic = true;
-        s.counter_moves = true;
-        s.internal_iterative_deepening = true;
-        s.late_move_reductions = true;
-        s.late_move_pruning = true;
-        s.capture_beam = true;
-        s.hash_move_extension = true;
-        s.quiescence = true;
+        s.set_killer_moves(true);
+        s.set_history_heuristic(true);
+        s.set_counter_moves(true);
+        s.set_internal_iterative_deepening(true);
+        s.set_late_move_reductions(true);
+        s.set_late_move_pruning(true);
+        s.set_capture_beam(true);
+        s.set_hash_move_extension(true);
+        s.set_quiescence(true);
         s
     }
 }

@@ -64,6 +64,20 @@ use web_time::Instant;
 
 /// Callback invoked after each completed iteration.
 type IterFn<'a> = Option<&'a mut dyn FnMut(&IterInfo)>;
+
+pub struct StopSearch<'a, 'b> {
+    pub depth: u32,
+    pub time_limit_ms: u64,
+    pub stop: &'a AtomicBool,
+    pub on_iter: IterFn<'b>,
+}
+
+#[derive(Clone, Copy)]
+struct SearchRun<'a> {
+    deadline: Option<Instant>,
+    stop: &'a AtomicBool,
+    publish: Option<&'a SharedBest>,
+}
 /// A mandatory per-iteration callback.
 type IterMutFn<'a> = &'a mut dyn FnMut(&IterInfo);
 
@@ -382,16 +396,12 @@ impl Searcher {
         // SMP group share the master's instead (see `search_threads`).
         let stop = AtomicBool::new(false);
         let mut no_info = |_: &IterInfo| {};
-        self.search_impl(
-            board,
-            depth,
-            time_limit_ms,
+        let ctrl = SearchRun {
             deadline,
-            &stop,
-            None,
-            &mut no_info,
-        )
-        .0
+            stop: &stop,
+            publish: None,
+        };
+        self.search_impl(board, depth, &ctrl, &mut no_info).0
     }
 
     /// [`Searcher::search`] with a caller-owned cooperative stop flag and an
@@ -407,22 +417,16 @@ impl Searcher {
     ///
     /// `on_iter` receives an [`IterInfo`] after every completed iteration
     /// (skip it with `None`); the callback runs on the calling thread.
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
-    pub fn search_with_stop(
-        &mut self,
-        board: &mut Board,
-        depth: u32,
-        time_limit_ms: u64,
-        stop: &AtomicBool,
-        on_iter: IterFn<'_>,
-    ) -> SearchResult {
-        let deadline = deadline_from(time_limit_ms);
+    pub fn search_with_stop(&mut self, board: &mut Board, req: StopSearch<'_, '_>) -> SearchResult {
+        let deadline = deadline_from(req.time_limit_ms);
         let mut no_info = |_: &IterInfo| {};
-        let on_iter = on_iter.unwrap_or(&mut no_info);
-        self.search_impl(board, depth, time_limit_ms, deadline, stop, None, on_iter)
-            .0
+        let on_iter = req.on_iter.unwrap_or(&mut no_info);
+        let ctrl = SearchRun {
+            deadline,
+            stop: req.stop,
+            publish: None,
+        };
+        self.search_impl(board, req.depth, &ctrl, on_iter).0
     }
 
     /// The iterative-deepening loop behind [`Searcher::search`],
@@ -434,19 +438,16 @@ impl Searcher {
     /// `on_iter` (a no-op for the plain entry points) reports each completed
     /// iteration on the calling thread. Returns the result plus the depth of
     /// the last completed iteration (0 when none finished).
-    // One arg over the clippy default: the per-iteration report callback is
-    // orthogonal to the rest and the plain entry points pass a no-op.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn search_impl(
         &mut self,
         board: &mut Board,
         depth: u32,
-        _time_limit_ms: u64,
-        deadline: Option<Instant>,
-        stop: &AtomicBool,
-        publish: Option<&SharedBest>,
+        ctrl: &SearchRun<'_>,
         on_iter: IterMutFn<'_>,
     ) -> (SearchResult, u32) {
+        let deadline = ctrl.deadline;
+        let stop = ctrl.stop;
+        let publish = ctrl.publish;
         let mut state = SearchState::new(board);
         // Apply (and consume) a one-shot `searchmoves` filter set by the caller.
         self.root.set_filter(self.root_filter.take());
@@ -523,30 +524,38 @@ impl Searcher {
             report_iteration(&state, current_depth, &result, on_iter, publish);
         }
 
-        // A very small time budget (or a stop before the first iteration
-        // finishes) can leave `best_move` empty. Never report "no move" in a
-        // legal position: callers would forfeit or end the game. Fall back to
-        // the first legal move, which is deterministic and always playable.
-        if state.best.best_move.is_none() {
-            state.best.best_move = crate::movegen::generate_legal_moves(board)
-                .into_iter()
-                .next();
-        }
-
-        let elapsed = state.start.elapsed().as_millis() as u64;
-        if let Some(shared) = publish {
-            shared.add_nodes(state.nodes);
-        }
-        (
-            SearchResult {
-                best_move: state.best.best_move,
-                score: state.best.score,
-                nodes: state.nodes.max(state.best.nodes),
-                time_ms: elapsed,
-            },
-            state.last_depth,
-        )
+        finalize_search(&mut state, board, publish)
     }
+}
+
+fn finalize_search(
+    state: &mut SearchState,
+    board: &mut Board,
+    publish: Option<&SharedBest>,
+) -> (SearchResult, u32) {
+    // A very small time budget (or a stop before the first iteration
+    // finishes) can leave `best_move` empty. Never report "no move" in a
+    // legal position: callers would forfeit or end the game. Fall back to
+    // the first legal move, which is deterministic and always playable.
+    if state.best.best_move.is_none() {
+        state.best.best_move = crate::movegen::generate_legal_moves(board)
+            .into_iter()
+            .next();
+    }
+
+    let elapsed = state.start.elapsed().as_millis() as u64;
+    if let Some(shared) = publish {
+        shared.add_nodes(state.nodes);
+    }
+    (
+        SearchResult {
+            best_move: state.best.best_move,
+            score: state.best.score,
+            nodes: state.nodes.max(state.best.nodes),
+            time_ms: elapsed,
+        },
+        state.last_depth,
+    )
 }
 
 impl Default for Searcher {
@@ -594,8 +603,15 @@ pub fn search_with_callback(
 ) -> SearchResult {
     DEFAULT_SEARCHER.with(|s| {
         let stop = AtomicBool::new(false);
-        s.borrow_mut()
-            .search_with_stop(board, depth, time_limit_ms, &stop, on_iter)
+        s.borrow_mut().search_with_stop(
+            board,
+            StopSearch {
+                depth,
+                time_limit_ms,
+                stop: &stop,
+                on_iter,
+            },
+        )
     })
 }
 
@@ -778,7 +794,15 @@ mod tests {
         let legal = crate::movegen::generate_legal_moves(&board);
         let stop = AtomicBool::new(true);
         let mut searcher = Searcher::new();
-        let r = searcher.search_with_stop(&mut board, 4, 0, &stop, None);
+        let r = searcher.search_with_stop(
+            &mut board,
+            StopSearch {
+                depth: 4,
+                time_limit_ms: 0,
+                stop: &stop,
+                on_iter: None,
+            },
+        );
         let Some(mv) = r.best_move else {
             panic!("an immediate stop must still return a legal move");
         };
@@ -889,7 +913,9 @@ mod tests {
             // to catch: out-of-range coordinates must be rejected before any
             // indexing occurs.
             assert!(
-                board.apply_by_coord(fr, fc, tr, tc, false, None).is_err(),
+                board
+                    .apply_by_coord((fr, fc), (tr, tc), false, None)
+                    .is_err(),
                 "apply_by_coord({fr},{fc}->{tr},{tc}) must return an error"
             );
         }
@@ -908,7 +934,9 @@ mod tests {
         let tr = m.inner.to_sq as usize / types::BOARD_SIZE;
         let tc = m.inner.to_sq as usize % types::BOARD_SIZE;
         assert!(
-            board.apply_by_coord(fr, fc, tr, tc, false, None).is_ok(),
+            board
+                .apply_by_coord((fr, fc), (tr, tc), false, None)
+                .is_ok(),
             "first legal move from initial position must be accepted"
         );
         assert_eq!(board.side_to_move(), crate::Color::White);
@@ -927,13 +955,15 @@ mod tests {
         let tr = m.inner.to_sq as usize / types::BOARD_SIZE;
         let tc = m.inner.to_sq as usize % types::BOARD_SIZE;
         assert!(
-            board.apply_by_coord(fr, fc, tr, tc, false, None).is_ok(),
+            board
+                .apply_by_coord((fr, fc), (tr, tc), false, None)
+                .is_ok(),
             "mid_sq=None must match a normal move"
         );
         board.undo();
         assert!(
             board
-                .apply_by_coord(fr, fc, tr, tc, false, Some(500))
+                .apply_by_coord((fr, fc), (tr, tc), false, Some(500))
                 .is_err(),
             "mid_sq=Some(500) must not match a normal move (mid_sq=NONE)"
         );
@@ -984,7 +1014,7 @@ mod tests {
     fn search_without_tt_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.transposition_table = false;
+        cfg.set_transposition_table(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -995,7 +1025,7 @@ mod tests {
     fn search_without_null_move_pruning_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.null_move_pruning = false;
+        cfg.set_null_move_pruning(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -1006,7 +1036,7 @@ mod tests {
     fn search_without_lmr_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.late_move_reductions = false;
+        cfg.set_late_move_reductions(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -1017,9 +1047,9 @@ mod tests {
     fn search_without_shallow_pruning_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.razoring = false;
-        cfg.reverse_futility = false;
-        cfg.futility = false;
+        cfg.set_razoring(false);
+        cfg.set_reverse_futility(false);
+        cfg.set_futility(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -1030,7 +1060,7 @@ mod tests {
     fn search_without_quiescence_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.quiescence = false;
+        cfg.set_quiescence(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 1, 0);
         assert!(r.best_move.is_some());
@@ -1041,7 +1071,7 @@ mod tests {
     fn search_without_capture_beam_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.capture_beam = false;
+        cfg.set_capture_beam(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 2, 0);
         assert!(r.best_move.is_some());
@@ -1052,7 +1082,7 @@ mod tests {
     fn search_without_hash_move_extension_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.hash_move_extension = false;
+        cfg.set_hash_move_extension(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -1063,7 +1093,7 @@ mod tests {
     fn search_without_iid_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.internal_iterative_deepening = false;
+        cfg.set_internal_iterative_deepening(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -1074,7 +1104,7 @@ mod tests {
     fn search_without_static_eval_prune_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.static_eval_prune = false;
+        cfg.set_static_eval_prune(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());
@@ -1085,7 +1115,7 @@ mod tests {
     fn search_without_lmp_still_works() {
         let mut board = Board::initial();
         let mut cfg = SearchConfig::production();
-        cfg.late_move_pruning = false;
+        cfg.set_late_move_pruning(false);
         let mut searcher = Searcher::with_config(cfg);
         let r = board.search_with(&mut searcher, 3, 0);
         assert!(r.best_move.is_some());

@@ -629,20 +629,28 @@ pub fn get_moves_for_square(state: &GameState, r: usize, c: usize) -> Vec<MoveDa
     result
 }
 
+/// Parameters for applying a coordinate move to [`GameState`].
+#[derive(Clone, Copy)]
+pub struct ApplyMoveArgs {
+    pub fr: usize,
+    pub fc: usize,
+    pub tr: usize,
+    pub tc: usize,
+    pub promotion: bool,
+    pub mid_sq: Option<usize>,
+}
+
 /// Apply a coordinate move if a matching legal move exists. Returns `false`
 /// for coordinates that are out of bounds, empty, or not legal.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub fn apply_move_to_board(
-    state: &mut GameState,
-    fr: usize,
-    fc: usize,
-    tr: usize,
-    tc: usize,
-    promotion: bool,
-    mid_sq: Option<usize>,
-) -> bool {
+pub fn apply_move_to_board(state: &mut GameState, args: ApplyMoveArgs) -> bool {
+    let ApplyMoveArgs {
+        fr,
+        fc,
+        tr,
+        tc,
+        promotion,
+        mid_sq,
+    } = args;
     if fr >= crate::BOARD_SIZE
         || fc >= crate::BOARD_SIZE
         || tr >= crate::BOARD_SIZE
@@ -674,7 +682,18 @@ pub fn apply_move_to_board(
         {
             state.board.apply(m);
             state.future.clear();
-            record_move(state, &side, &piece, fr, fc, tr, tc, promotion);
+            record_move(
+                state,
+                crate::server::MoveRecord {
+                    side: &side,
+                    piece: &piece,
+                    fr,
+                    fc,
+                    tr,
+                    tc,
+                    promotion,
+                },
+            );
             if state.board.game_result().is_some() {
                 state.game_over = true;
             }
@@ -684,19 +703,30 @@ pub fn apply_move_to_board(
     false
 }
 
+/// Metadata for recording an applied move in [`GameState`].
+#[derive(Clone, Copy)]
+pub struct MoveRecord<'a> {
+    pub side: &'a str,
+    pub piece: &'a str,
+    pub fr: usize,
+    pub fc: usize,
+    pub tr: usize,
+    pub tc: usize,
+    pub promotion: bool,
+}
+
 /// Append a move to the log, refresh the material score history and bump the
 /// state version. Must be called exactly once per applied move.
-#[allow(clippy::too_many_arguments)] // unmistakable call sites > packing a throwaway struct
-pub fn record_move(
-    state: &mut GameState,
-    side: &str,
-    piece: &str,
-    fr: usize,
-    fc: usize,
-    tr: usize,
-    tc: usize,
-    promotion: bool,
-) {
+pub fn record_move(state: &mut GameState, rec: MoveRecord<'_>) {
+    let MoveRecord {
+        side,
+        piece,
+        fr,
+        fc,
+        tr,
+        tc,
+        promotion,
+    } = rec;
     state.half_move += 1;
     let promo = if promotion { "+" } else { "" };
     state.move_log.push(format!(

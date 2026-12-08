@@ -218,10 +218,8 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
     })
 }
 
-/// Public runtime diagnostics for support bundles and the web debug panel.
-#[allow(clippy::too_many_lines)]
-pub async fn get_debug() -> Json<DebugResponse> {
-    let compiled_features = [
+fn compiled_simd_features() -> Vec<&'static str> {
+    [
         ("sse4.1", cfg!(target_feature = "sse4.1")),
         ("sse3", cfg!(target_feature = "sse3")),
         ("sse4.2", cfg!(target_feature = "sse4.2")),
@@ -242,56 +240,63 @@ pub async fn get_debug() -> Json<DebugResponse> {
     ]
     .into_iter()
     .filter_map(|(feature, enabled)| enabled.then_some(feature))
-    .collect();
-    let runtime_features = {
-        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
-        {
-            [
-                ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
-                ("sse3", std::is_x86_feature_detected!("sse3")),
-                ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
-                ("popcnt", std::is_x86_feature_detected!("popcnt")),
-                ("bmi1", std::is_x86_feature_detected!("bmi1")),
-                ("bmi2", std::is_x86_feature_detected!("bmi2")),
-                ("fma", std::is_x86_feature_detected!("fma")),
-                ("aes", std::is_x86_feature_detected!("aes")),
-                ("sha", std::is_x86_feature_detected!("sha")),
-                ("crc32", std::is_x86_feature_detected!("sse4.2")),
-                ("avx", std::is_x86_feature_detected!("avx")),
-                ("avx2", std::is_x86_feature_detected!("avx2")),
-                ("avx512f", std::is_x86_feature_detected!("avx512f")),
-            ]
-            .into_iter()
-            .filter_map(|(feature, enabled)| enabled.then_some(feature))
-            .collect::<Vec<&'static str>>()
-        }
-        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
-        {
-            [
-                ("neon", crate::simd::neon()),
-                ("crc32", crate::simd::crc32()),
-                ("aes", crate::simd::arm_feature("aes")),
-                ("sha1", crate::simd::arm_feature("sha1")),
-                ("sha2", crate::simd::arm_feature("sha2")),
-                ("sve", crate::simd::arm_feature("sve")),
-                ("sve2", crate::simd::arm_feature("sve2")),
-                ("sme", crate::simd::arm_feature("sme")),
-                ("sme-fp16", crate::simd::arm_feature("sme-fp16")),
-            ]
-            .into_iter()
-            .filter_map(|(feature, enabled)| enabled.then_some(feature))
-            .collect::<Vec<&'static str>>()
-        }
-        #[cfg(not(any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "aarch64",
-            target_arch = "arm"
-        )))]
-        {
-            Vec::new()
-        }
-    };
+    .collect()
+}
+
+fn runtime_simd_features() -> Vec<&'static str> {
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    {
+        [
+            ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
+            ("sse3", std::is_x86_feature_detected!("sse3")),
+            ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
+            ("popcnt", std::is_x86_feature_detected!("popcnt")),
+            ("bmi1", std::is_x86_feature_detected!("bmi1")),
+            ("bmi2", std::is_x86_feature_detected!("bmi2")),
+            ("fma", std::is_x86_feature_detected!("fma")),
+            ("aes", std::is_x86_feature_detected!("aes")),
+            ("sha", std::is_x86_feature_detected!("sha")),
+            ("crc32", std::is_x86_feature_detected!("sse4.2")),
+            ("avx", std::is_x86_feature_detected!("avx")),
+            ("avx2", std::is_x86_feature_detected!("avx2")),
+            ("avx512f", std::is_x86_feature_detected!("avx512f")),
+        ]
+        .into_iter()
+        .filter_map(|(feature, enabled)| enabled.then_some(feature))
+        .collect()
+    }
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    {
+        [
+            ("neon", crate::simd::neon()),
+            ("crc32", crate::simd::crc32()),
+            ("aes", crate::simd::arm_feature("aes")),
+            ("sha1", crate::simd::arm_feature("sha1")),
+            ("sha2", crate::simd::arm_feature("sha2")),
+            ("sve", crate::simd::arm_feature("sve")),
+            ("sve2", crate::simd::arm_feature("sve2")),
+            ("sme", crate::simd::arm_feature("sme")),
+            ("sme-fp16", crate::simd::arm_feature("sme-fp16")),
+        ]
+        .into_iter()
+        .filter_map(|(feature, enabled)| enabled.then_some(feature))
+        .collect()
+    }
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "x86",
+        target_arch = "aarch64",
+        target_arch = "arm"
+    )))]
+    {
+        Vec::new()
+    }
+}
+
+/// Public runtime diagnostics for support bundles and the web debug panel.
+pub async fn get_debug() -> Json<DebugResponse> {
+    let compiled_features = compiled_simd_features();
+    let runtime_features = runtime_simd_features();
     Json(DebugResponse {
         ok: true,
         version: crate::VERSION,
@@ -555,7 +560,11 @@ pub async fn get_engine_info(SessionGame(game): SessionGame) -> Json<EngineInfoR
         "quiescence",
     ];
     let list = piece_list();
-    let royal = list.pieces.iter().filter(|p| p.is_royal).count();
+    let royal = list
+        .pieces
+        .iter()
+        .filter(|p| p.status_flags.is_royal)
+        .count();
     let state = game
         .lock()
         .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
@@ -592,11 +601,15 @@ fn piece_response(p: &crate::PieceInfo) -> PieceInfoResponse {
         promotes_to: p.promotes_to.map(std::string::ToString::to_string),
         slide_directions: p.slide_directions,
         jump_destinations: p.jump_destinations,
-        has_hook: p.flags.has_hook(),
+        movement_flags: crate::server::types::PieceInfoMovementFlags {
+            has_hook: p.flags.has_hook(),
+            has_range_capture: p.flags.has_range_capture(),
+        },
         area_steps: p.area_steps,
-        has_range_capture: p.flags.has_range_capture(),
-        has_igui: p.flags.has_igui(),
-        is_royal: p.flags.is_royal(),
+        status_flags: crate::server::types::PieceInfoStatusFlags {
+            has_igui: p.flags.has_igui(),
+            is_royal: p.flags.is_royal(),
+        },
         betza: p.betza.map(std::string::ToString::to_string),
         slides: p.slides.clone(),
         jumps: p.jumps.clone(),
@@ -781,12 +794,14 @@ pub async fn post_move(
 
     let ok = apply_move_to_board(
         &mut state,
-        fr,
-        fc,
-        tr,
-        tc,
-        body.promotion.unwrap_or(false),
-        body.mid_sq,
+        crate::server::ApplyMoveArgs {
+            fr,
+            fc,
+            tr,
+            tc,
+            promotion: body.promotion.unwrap_or(false),
+            mid_sq: body.mid_sq,
+        },
     );
     if !ok {
         return Ok(failed_move_response("Illegal move"));
@@ -981,43 +996,20 @@ fn no_moves_outcome(game: &Arc<Mutex<ServerGameState>>) -> Result<Json<MoveRespo
 ///
 /// Returns a JSON error on a terminal position, a failed search, or when the
 /// board changed while the AI was thinking.
-#[allow(clippy::too_many_lines)]
-pub async fn post_ai_move(
-    State(app): State<Arc<crate::server::AppState>>,
-    SessionGame(game): SessionGame,
-    Json(body): Json<AiMoveBody>,
+fn apply_ai_outcome(
+    app: &Arc<crate::server::AppState>,
+    game: &Arc<Mutex<crate::server::GameState>>,
+    outcome: &SearchOutcome,
+    snapshot_version: u64,
+    depth: u32,
 ) -> Result<Json<MoveResponse>, ApiError> {
-    let (depth, time_limit, nodes_limit) =
-        search_plan(body.depth, body.time_limit, body.nodes, body.skill);
-
-    let (snapshot, snapshot_version) = snapshot_for_search(&game)?;
-    let outcome = execute_search(
-        snapshot,
-        depth,
-        time_limit,
-        nodes_limit,
-        app.search_permits.clone(),
-        app.logs.clone(),
-    )
-    .await?;
-
-    if outcome.no_moves {
-        return no_moves_outcome(&game);
-    }
-
     let Some(mv) = outcome.best_move else {
         return Err(ApiError::conflict("Search task failed"));
     };
     let (fr, fc, tr, tc, promotion, mid_sq) = coords_of(&mv);
-
     let mut state = game
         .lock()
         .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
-
-    // ── CONCURRENCY GUARD ──
-    // If another request changed the board while the AI was thinking
-    // (new game, undo, load, another move), the snapshot is stale: discard
-    // the move instead of applying something invalid.
     if state.version != snapshot_version {
         return Ok(failed_move_response(
             "Board changed while computing AI move",
@@ -1026,35 +1018,40 @@ pub async fn post_ai_move(
     if state.game_over {
         return Ok(failed_move_response("Game is over"));
     }
-    // Sanity check: the AI's move must belong to the side to move.
     let stm = state.board.side_to_move();
     let piece_at_from = state.board.get(fr, fc);
     if !piece_at_from.is_some_and(|p| p.color == stm) {
         return Ok(failed_move_response("AI move is not for the side to move"));
     }
-
     let piece = piece_at_from.map_or("?".into(), |p| p.abbrev().to_string());
     let side = stm.to_string();
-
     if let Err(e) = state
         .board
-        .apply_by_coord(fr, fc, tr, tc, promotion, mid_sq)
+        .apply_by_coord((fr, fc), (tr, tc), promotion, mid_sq)
     {
         return Ok(failed_move_response(format!(
             "AI move could not be applied: {e}"
         )));
     }
-    record_move(&mut state, &side, &piece, fr, fc, tr, tc, promotion);
+    record_move(
+        &mut state,
+        crate::server::MoveRecord {
+            side: &side,
+            piece: &piece,
+            fr,
+            fc,
+            tr,
+            tc,
+            promotion,
+        },
+    );
     if state.board.game_result().is_some() {
         state.game_over = true;
     }
-
-    // Notify SSE subscribers of the AI move.
     crate::server::broadcast_sse(
-        &app,
-        &crate::server::sse_event(&app, &state, "ai-move", "AI move applied"),
+        app,
+        &crate::server::sse_event(app, &state, "ai-move", "AI move applied"),
     );
-
     let resp = crate::server::board_to_response(&state);
     Ok(Json(MoveResponse {
         ok: true,
@@ -1072,6 +1069,36 @@ pub async fn post_ai_move(
             hashfull: outcome.hashfull,
         }),
     }))
+}
+
+/// # Panics
+///
+/// Panics if the game mutex is poisoned.
+/// # Errors
+///
+/// Returns a JSON error on a terminal position, a failed search, or when the
+/// board changed while the AI was thinking.
+pub async fn post_ai_move(
+    State(app): State<Arc<crate::server::AppState>>,
+    SessionGame(game): SessionGame,
+    Json(body): Json<AiMoveBody>,
+) -> Result<Json<MoveResponse>, ApiError> {
+    let (depth, time_limit, nodes_limit) =
+        search_plan(body.depth, body.time_limit, body.nodes, body.skill);
+    let (snapshot, snapshot_version) = snapshot_for_search(&game)?;
+    let outcome = execute_search(
+        snapshot,
+        depth,
+        time_limit,
+        nodes_limit,
+        app.search_permits.clone(),
+        app.logs.clone(),
+    )
+    .await?;
+    if outcome.no_moves {
+        return no_moves_outcome(&game);
+    }
+    apply_ai_outcome(&app, &game, &outcome, snapshot_version, depth)
 }
 
 // ============================================================

@@ -508,8 +508,28 @@ impl Network {
     }
 }
 
-/// Portable feature-transformer body, shared by the scalar entry point and
-/// the AVX1 build (which only changes encoding and enables SSE4.1 codegen).
+/// Load 8 i16 values into an aligned 128-bit lane for SSE/AVX widening.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn load_i16x8(row: &[i16], i: usize) -> core::arch::x86_64::__m128i {
+    use core::arch::x86_64::_mm_loadu_si128;
+    #[repr(C, align(16))]
+    struct A16([i16; 8]);
+    let mut tmp = A16([0; 8]);
+    tmp.0.copy_from_slice(&row[i..i + 8]);
+    // SAFETY: tmp is 16-byte aligned and contains 8 i16s.
+    unsafe { _mm_loadu_si128(std::ptr::from_ref(&tmp).cast()) }
+}
+#[cfg(target_arch = "x86")]
+#[inline(always)]
+unsafe fn load_i16x8(row: &[i16], i: usize) -> core::arch::x86::__m128i {
+    use core::arch::x86::_mm_loadu_si128;
+    #[repr(C, align(16))]
+    struct A16([i16; 8]);
+    let mut tmp = A16([0; 8]);
+    tmp.0.copy_from_slice(&row[i..i + 8]);
+    unsafe { _mm_loadu_si128(std::ptr::from_ref(&tmp).cast()) }
+}
 macro_rules! feature_update_scalar {
     ($acc:expr, $net:expr, $piece_type:expr, $color:expr, $sq:expr, $scalar_op:tt) => {{
         for p in 0..2u8 {
@@ -542,16 +562,16 @@ macro_rules! feature_update_sse2_x86 {
             let mut i = 0;
             while i < L1 {
                 unsafe {
-                    let weights = _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>());
+                    let weights = load_i16x8(row, i);
                     let signs = _mm_srai_epi16(weights, 15);
-                    let a_lo = _mm_loadu_si128(acc.as_ptr().add(i).cast::<__m128i>());
-                    let a_hi = _mm_loadu_si128(acc.as_ptr().add(i + 4).cast::<__m128i>());
+                    let a_lo = _mm_loadu_si128(std::ptr::from_ref(acc).cast::<__m128i>().add(i / 4));
+                    let a_hi = _mm_loadu_si128(std::ptr::from_ref(acc).cast::<__m128i>().add((i + 4) / 4));
                     let w_lo = _mm_unpacklo_epi16(weights, signs);
                     let w_hi = _mm_unpackhi_epi16(weights, signs);
                     let next_lo = feature_update_op_x86!(a_lo, w_lo, $scalar_op);
                     let next_hi = feature_update_op_x86!(a_hi, w_hi, $scalar_op);
-                    _mm_storeu_si128(acc.as_mut_ptr().add(i).cast::<__m128i>(), next_lo);
-                    _mm_storeu_si128(acc.as_mut_ptr().add(i + 4).cast::<__m128i>(), next_hi);
+                    _mm_storeu_si128(std::ptr::from_mut(acc).cast::<__m128i>().add(i / 4), next_lo);
+                    _mm_storeu_si128(std::ptr::from_mut(acc).cast::<__m128i>().add((i + 4) / 4), next_hi);
                 }
                 i += 8;
             }
@@ -585,20 +605,14 @@ macro_rules! feature_update_sse41 {
             let mut i = 0;
             while i < L1 {
                 unsafe {
-                    let weights = _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>());
+                    let weights = load_i16x8(row, i);
                     let weights_hi = _mm_srli_si128(weights, 8);
-                    let a_lo = _mm_loadu_si128(acc.as_ptr().add(i).cast::<__m128i>());
-                    let a_hi = _mm_loadu_si128(acc.as_ptr().add(i + 4).cast::<__m128i>());
+                    let a_lo = _mm_loadu_si128(std::ptr::from_ref(acc).cast::<__m128i>().add(i / 4));
+                    let a_hi = _mm_loadu_si128(std::ptr::from_ref(acc).cast::<__m128i>().add((i + 4) / 4));
                     let w_lo = _mm_cvtepi16_epi32(weights);
                     let w_hi = _mm_cvtepi16_epi32(weights_hi);
-                    _mm_storeu_si128(
-                        acc.as_mut_ptr().add(i).cast::<__m128i>(),
-                        $simd_op(a_lo, w_lo),
-                    );
-                    _mm_storeu_si128(
-                        acc.as_mut_ptr().add(i + 4).cast::<__m128i>(),
-                        $simd_op(a_hi, w_hi),
-                    );
+                    _mm_storeu_si128(std::ptr::from_mut(acc).cast::<__m128i>().add(i / 4), $simd_op(a_lo, w_lo));
+                    _mm_storeu_si128(std::ptr::from_mut(acc).cast::<__m128i>().add((i + 4) / 4), $simd_op(a_hi, w_hi));
                 }
                 i += 8;
             }
@@ -627,20 +641,14 @@ macro_rules! feature_update_sse2 {
             let mut i = 0;
             while i < L1 {
                 unsafe {
-                    let weights = _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>());
+                    let weights = load_i16x8(row, i);
                     let signs = _mm_srai_epi16(weights, 15);
-                    let a_lo = _mm_loadu_si128(acc.as_ptr().add(i).cast::<__m128i>());
-                    let a_hi = _mm_loadu_si128(acc.as_ptr().add(i + 4).cast::<__m128i>());
+                    let a_lo = _mm_loadu_si128(std::ptr::from_ref(acc).cast::<__m128i>().add(i / 4));
+                    let a_hi = _mm_loadu_si128(std::ptr::from_ref(acc).cast::<__m128i>().add((i + 4) / 4));
                     let w_lo = _mm_unpacklo_epi16(weights, signs);
                     let w_hi = _mm_unpackhi_epi16(weights, signs);
-                    _mm_storeu_si128(
-                        acc.as_mut_ptr().add(i).cast::<__m128i>(),
-                        $simd_op(a_lo, w_lo),
-                    );
-                    _mm_storeu_si128(
-                        acc.as_mut_ptr().add(i + 4).cast::<__m128i>(),
-                        $simd_op(a_hi, w_hi),
-                    );
+                    _mm_storeu_si128(std::ptr::from_mut(acc).cast::<__m128i>().add(i / 4), $simd_op(a_lo, w_lo));
+                    _mm_storeu_si128(std::ptr::from_mut(acc).cast::<__m128i>().add((i + 4) / 4), $simd_op(a_hi, w_hi));
                 }
                 i += 8;
             }
@@ -660,28 +668,18 @@ macro_rules! feature_update_sse2 {
 #[cfg(target_arch = "x86_64")]
 macro_rules! feature_update_avx2 {
     ($acc:expr, $net:expr, $piece_type:expr, $color:expr, $sq:expr, $simd_op:ident, $scalar_op:tt) => {{
-        use core::arch::x86_64::{
-            __m128i, __m256i, _mm256_cvtepi16_epi32, _mm256_loadu_si256,
-            _mm256_storeu_si256, _mm_loadu_si128,
-        };
+        use core::arch::x86_64::{__m256i, _mm256_cvtepi16_epi32, _mm256_loadu_si256, _mm256_storeu_si256};
         for p in 0..2u8 {
             let idx = $net.feature_index(p, $piece_type, $color, $sq);
             let row = &$net.ft[idx * L1..][..L1];
             let acc = &mut $acc.acc[p as usize];
             let mut i = 0;
             while i < L1 {
-                // SAFETY: `L1 % 8 == 0`, so `i + 8 <= L1`; `acc` and `row`
-                // are both exactly `L1` long. Loads are unaligned on purpose
-                // (the accumulator has no alignment guarantee).
+                // SAFETY: `L1 % 8 == 0`, so `i + 8 <= L1`; accumulator storage is 64-byte aligned.
                 unsafe {
-                    let a = _mm256_loadu_si256(acc.as_ptr().add(i).cast::<__m256i>());
-                    let w = _mm256_cvtepi16_epi32(
-                        _mm_loadu_si128(row.as_ptr().add(i).cast::<__m128i>()),
-                    );
-                    _mm256_storeu_si256(
-                        acc.as_mut_ptr().add(i).cast::<__m256i>(),
-                        $simd_op(a, w),
-                    );
+                    let a = _mm256_loadu_si256(std::ptr::from_ref(acc).cast::<__m256i>().add(i / 8));
+                    let w = _mm256_cvtepi16_epi32(load_i16x8(row, i));
+                    _mm256_storeu_si256(std::ptr::from_mut(acc).cast::<__m256i>().add(i / 8), $simd_op(a, w));
                 }
                 i += 8;
             }
@@ -693,11 +691,26 @@ macro_rules! feature_update_avx2 {
     }};
 }
 
+#[repr(C, align(64))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct AlignedAcc(pub(crate) [i32; L1]);
+impl std::ops::Deref for AlignedAcc {
+    type Target = [i32; L1];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for AlignedAcc {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// Feature-transformer state of a position: one accumulator and one set of
 /// PSQT sums per perspective (0 = Black, 1 = White).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Accumulator {
-    pub(crate) acc: [[i32; L1]; 2],
+    pub(crate) acc: [AlignedAcc; 2],
     pub(crate) psqt: [[i32; OUT_BUCKETS]; 2],
 }
 
@@ -705,7 +718,7 @@ impl Accumulator {
     #[must_use]
     pub fn zero() -> Self {
         Accumulator {
-            acc: [[0; L1]; 2],
+            acc: [AlignedAcc([0; L1]), AlignedAcc([0; L1])],
             psqt: [[0; OUT_BUCKETS]; 2],
         }
     }
@@ -803,9 +816,6 @@ impl Accumulator {
     /// The caller must ensure the CPU supports AVX2.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    // `acc` is `[i32]` and `ft` is `[i16]`: neither is 32/16-byte aligned by
-    // contract, so the unaligned intrinsics are intentional.
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_avx2(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         use core::arch::x86_64::_mm256_add_epi32;
         feature_update_avx2!(
@@ -836,7 +846,6 @@ impl Accumulator {
     /// SSE4.1 build of [`add`](Self::add).
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse41(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse41!(
             self,
@@ -852,7 +861,6 @@ impl Accumulator {
     /// SSE2 build of [`add`](Self::add), available on every x86-64 CPU.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse2(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2!(
             self,
@@ -867,14 +875,12 @@ impl Accumulator {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse41_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2_x86!(self, net, piece_type, color, sq, +=);
     }
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse2_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2_x86!(self, net, piece_type, color, sq, +=);
     }
@@ -886,7 +892,6 @@ impl Accumulator {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse3")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn add_sse3_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2_x86!(self, net, piece_type, color, sq, +=);
     }
@@ -968,9 +973,6 @@ impl Accumulator {
     /// The caller must ensure the CPU supports AVX2.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    // `acc` is `[i32]` and `ft` is `[i16]`: neither is 32/16-byte aligned by
-    // contract, so the unaligned intrinsics are intentional.
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_avx2(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         use core::arch::x86_64::_mm256_sub_epi32;
         feature_update_avx2!(
@@ -999,7 +1001,6 @@ impl Accumulator {
     /// SSE4.1 build of [`sub`](Self::sub).
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse41(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse41!(
             self,
@@ -1015,7 +1016,6 @@ impl Accumulator {
     /// SSE2 build of [`sub`](Self::sub), available on every x86-64 CPU.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse2(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2!(
             self,
@@ -1030,14 +1030,12 @@ impl Accumulator {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse41_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2_x86!(self, net, piece_type, color, sq, -=);
     }
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse2_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2_x86!(self, net, piece_type, color, sq, -=);
     }
@@ -1049,7 +1047,6 @@ impl Accumulator {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse3")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn sub_sse3_x86(&mut self, net: &Network, piece_type: u16, color: u8, sq: usize) {
         feature_update_sse2_x86!(self, net, piece_type, color, sq, -=);
     }

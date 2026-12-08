@@ -27,6 +27,7 @@ pub const U64_COUNT: usize = NUM_SQUARES.div_ceil(64); // 21
 /// A bitboard for the 36×36 board, stored as 21 consecutive u64 words.
 /// Total size: 168 bytes.
 #[derive(Clone, Copy)]
+#[repr(C, align(64))]
 pub struct Bitboard1296 {
     pub words: [u64; U64_COUNT],
 }
@@ -121,7 +122,6 @@ impl Bitboard1296 {
     /// The caller must ensure the CPU supports AVX-512F.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx512f")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_avx512(&mut self, other: &Bitboard1296) {
         use core::arch::x86_64::{
             __m512i, _mm512_and_si512, _mm512_loadu_si512, _mm512_storeu_si512,
@@ -133,10 +133,11 @@ impl Bitboard1296 {
             // SAFETY: `i + 8 <= words <= U64_COUNT`; unaligned accesses are
             // used because the type has no 64-byte alignment guarantee.
             unsafe {
-                let a = _mm512_loadu_si512(self.words.as_ptr().add(i).cast::<__m512i>());
-                let b = _mm512_loadu_si512(other.words.as_ptr().add(i).cast::<__m512i>());
+                let a = _mm512_loadu_si512(std::ptr::from_ref(self).cast::<__m512i>().add((i) / 8));
+                let b =
+                    _mm512_loadu_si512(std::ptr::from_ref(other).cast::<__m512i>().add((i) / 8));
                 _mm512_storeu_si512(
-                    self.words.as_mut_ptr().add(i).cast::<__m512i>(),
+                    std::ptr::from_mut(self).cast::<__m512i>().add((i) / 8),
                     _mm512_and_si512(a, b),
                 );
             }
@@ -158,7 +159,6 @@ impl Bitboard1296 {
     // The unaligned loads/stores are the whole point: `Bitboard1296` has no
     // 32-byte alignment guarantee, and `_mm256_loadu_*`/`_mm256_storeu_*`
     // are defined to accept unaligned pointers.
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_avx2(&mut self, other: &Bitboard1296) {
         use core::arch::x86_64::{
             __m256i, _mm256_and_si256, _mm256_loadu_si256, _mm256_storeu_si256,
@@ -171,10 +171,11 @@ impl Bitboard1296 {
             // write stay inside the arrays; unaligned loads are used because
             // `Bitboard1296` has no alignment guarantee.
             unsafe {
-                let a = _mm256_loadu_si256(self.words.as_ptr().add(i).cast::<__m256i>());
-                let b = _mm256_loadu_si256(other.words.as_ptr().add(i).cast::<__m256i>());
+                let a = _mm256_loadu_si256(std::ptr::from_ref(self).cast::<__m256i>().add((i) / 4));
+                let b =
+                    _mm256_loadu_si256(std::ptr::from_ref(other).cast::<__m256i>().add((i) / 4));
                 _mm256_storeu_si256(
-                    self.words.as_mut_ptr().add(i).cast::<__m256i>(),
+                    std::ptr::from_mut(self).cast::<__m256i>().add((i) / 4),
                     _mm256_and_si256(a, b),
                 );
             }
@@ -201,7 +202,6 @@ impl Bitboard1296 {
     // The unaligned loads/stores are deliberate (`Bitboard1296` has no
     // 32-byte alignment guarantee), as is reinterpreting integer words as
     // `f32` for the bitwise `vandps`.
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_avx(&mut self, other: &Bitboard1296) {
         use core::arch::x86_64::{_mm256_and_ps, _mm256_loadu_ps, _mm256_storeu_ps};
 
@@ -211,10 +211,10 @@ impl Bitboard1296 {
             // SAFETY: `i + 4 <= words <= U64_COUNT`, so both reads and the
             // write stay inside the arrays.
             unsafe {
-                let a = _mm256_loadu_ps(self.words.as_ptr().add(i).cast::<f32>());
-                let b = _mm256_loadu_ps(other.words.as_ptr().add(i).cast::<f32>());
+                let a = _mm256_loadu_ps(std::ptr::from_ref(self).cast::<f32>().add((i) * 2));
+                let b = _mm256_loadu_ps(std::ptr::from_ref(other).cast::<f32>().add((i) * 2));
                 _mm256_storeu_ps(
-                    self.words.as_mut_ptr().add(i).cast::<f32>(),
+                    std::ptr::from_mut(self).cast::<f32>().add((i) * 2),
                     _mm256_and_ps(a, b),
                 );
             }
@@ -229,7 +229,6 @@ impl Bitboard1296 {
     /// SSE4.1 build of [`and`](Self::and): ten 128-bit pairs plus one tail.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_sse41(&mut self, other: &Bitboard1296) {
         use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
 
@@ -237,10 +236,10 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let a = _mm_loadu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
-                let b = _mm_loadu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                let a = _mm_loadu_si128(std::ptr::from_ref(self).cast::<__m128i>().add((i) / 2));
+                let b = _mm_loadu_si128(std::ptr::from_ref(other).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(self).cast::<__m128i>().add((i) / 2),
                     _mm_and_si128(a, b),
                 );
             }
@@ -255,7 +254,6 @@ impl Bitboard1296 {
     /// SSE2 build of [`and`](Self::and), available on every x86-64 CPU.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_sse2(&mut self, other: &Bitboard1296) {
         use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
 
@@ -263,10 +261,10 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let a = _mm_loadu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
-                let b = _mm_loadu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                let a = _mm_loadu_si128(std::ptr::from_ref(self).cast::<__m128i>().add((i) / 2));
+                let b = _mm_loadu_si128(std::ptr::from_ref(other).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(self).cast::<__m128i>().add((i) / 2),
                     _mm_and_si128(a, b),
                 );
             }
@@ -280,17 +278,16 @@ impl Bitboard1296 {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_sse41_x86(&mut self, other: &Bitboard1296) {
         use core::arch::x86::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
         let words = U64_COUNT - U64_COUNT % 2;
         let mut i = 0;
         while i < words {
             unsafe {
-                let a = _mm_loadu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
-                let b = _mm_loadu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                let a = _mm_loadu_si128(std::ptr::from_ref(self).cast::<__m128i>().add((i) / 2));
+                let b = _mm_loadu_si128(std::ptr::from_ref(other).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(self).cast::<__m128i>().add((i) / 2),
                     _mm_and_si128(a, b),
                 );
             }
@@ -304,17 +301,16 @@ impl Bitboard1296 {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_sse2_x86(&mut self, other: &Bitboard1296) {
         use core::arch::x86::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
         let words = U64_COUNT - U64_COUNT % 2;
         let mut i = 0;
         while i < words {
             unsafe {
-                let a = _mm_loadu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
-                let b = _mm_loadu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                let a = _mm_loadu_si128(std::ptr::from_ref(self).cast::<__m128i>().add((i) / 2));
+                let b = _mm_loadu_si128(std::ptr::from_ref(other).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(self).cast::<__m128i>().add((i) / 2),
                     _mm_and_si128(a, b),
                 );
             }
@@ -327,7 +323,6 @@ impl Bitboard1296 {
     }
 
     #[cfg(target_arch = "aarch64")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_neon_aarch64(&mut self, other: &Bitboard1296) {
         use core::arch::aarch64::{vandq_u64, vld1q_u64, vst1q_u64};
         let words = U64_COUNT - U64_COUNT % 2;
@@ -357,17 +352,16 @@ impl Bitboard1296 {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse3")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_sse3_x86(&mut self, other: &Bitboard1296) {
         use core::arch::x86::{__m128i, _mm_and_si128, _mm_lddqu_si128, _mm_storeu_si128};
         let words = U64_COUNT - U64_COUNT % 2;
         let mut i = 0;
         while i < words {
             unsafe {
-                let a = _mm_lddqu_si128(self.words.as_ptr().add(i).cast::<__m128i>());
-                let b = _mm_lddqu_si128(other.words.as_ptr().add(i).cast::<__m128i>());
+                let a = _mm_lddqu_si128(std::ptr::from_ref(self).cast::<__m128i>().add((i) / 2));
+                let b = _mm_lddqu_si128(std::ptr::from_ref(other).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    self.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(self).cast::<__m128i>().add((i) / 2),
                     _mm_and_si128(a, b),
                 );
             }
@@ -444,7 +438,6 @@ impl Bitboard1296 {
     /// The caller must ensure the CPU supports AVX-512F.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx512f")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_avx512(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86_64::{
             __m512i, _mm512_and_si512, _mm512_loadu_si512, _mm512_storeu_si512,
@@ -457,10 +450,12 @@ impl Bitboard1296 {
             // SAFETY: `i + 8 <= words <= U64_COUNT`; unaligned accesses are
             // used because the type has no 64-byte alignment guarantee.
             unsafe {
-                let va = _mm512_loadu_si512(a.words.as_ptr().add(i).cast::<__m512i>());
-                let vb = _mm512_loadu_si512(b.words.as_ptr().add(i).cast::<__m512i>());
+                let va = _mm512_loadu_si512(std::ptr::from_ref(a).cast::<__m512i>().add((i) / 8));
+                let vb = _mm512_loadu_si512(std::ptr::from_ref(b).cast::<__m512i>().add((i) / 8));
                 _mm512_storeu_si512(
-                    result.words.as_mut_ptr().add(i).cast::<__m512i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m512i>()
+                        .add((i) / 8),
                     _mm512_and_si512(va, vb),
                 );
             }
@@ -481,7 +476,6 @@ impl Bitboard1296 {
     /// The caller must ensure the CPU supports AVX2.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_avx2(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86_64::{
             __m256i, _mm256_and_si256, _mm256_loadu_si256, _mm256_storeu_si256,
@@ -494,10 +488,12 @@ impl Bitboard1296 {
             // SAFETY: `i + 4 <= words <= U64_COUNT`; unaligned accesses are
             // used because the type has no 32-byte alignment guarantee.
             unsafe {
-                let va = _mm256_loadu_si256(a.words.as_ptr().add(i).cast::<__m256i>());
-                let vb = _mm256_loadu_si256(b.words.as_ptr().add(i).cast::<__m256i>());
+                let va = _mm256_loadu_si256(std::ptr::from_ref(a).cast::<__m256i>().add((i) / 4));
+                let vb = _mm256_loadu_si256(std::ptr::from_ref(b).cast::<__m256i>().add((i) / 4));
                 _mm256_storeu_si256(
-                    result.words.as_mut_ptr().add(i).cast::<__m256i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m256i>()
+                        .add((i) / 4),
                     _mm256_and_si256(va, vb),
                 );
             }
@@ -517,7 +513,6 @@ impl Bitboard1296 {
     /// The caller must ensure the CPU supports AVX.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_avx(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86_64::{_mm256_and_ps, _mm256_loadu_ps, _mm256_storeu_ps};
 
@@ -528,10 +523,10 @@ impl Bitboard1296 {
             // SAFETY: `i + 4 <= words <= U64_COUNT`; the `f32` reinterpret is
             // deliberate, as `vandps` is the AVX1 way to do a 256-bit AND.
             unsafe {
-                let va = _mm256_loadu_ps(a.words.as_ptr().add(i).cast::<f32>());
-                let vb = _mm256_loadu_ps(b.words.as_ptr().add(i).cast::<f32>());
+                let va = _mm256_loadu_ps(std::ptr::from_ref(a).cast::<f32>().add((i) * 2));
+                let vb = _mm256_loadu_ps(std::ptr::from_ref(b).cast::<f32>().add((i) * 2));
                 _mm256_storeu_ps(
-                    result.words.as_mut_ptr().add(i).cast::<f32>(),
+                    std::ptr::from_mut(&mut result).cast::<f32>().add((i) * 2),
                     _mm256_and_ps(va, vb),
                 );
             }
@@ -547,7 +542,6 @@ impl Bitboard1296 {
     /// SSE4.1 build of [`and_new`](Self::and_new).
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_sse41(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
 
@@ -556,10 +550,12 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let va = _mm_loadu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
-                let vb = _mm_loadu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                let va = _mm_loadu_si128(std::ptr::from_ref(a).cast::<__m128i>().add((i) / 2));
+                let vb = _mm_loadu_si128(std::ptr::from_ref(b).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m128i>()
+                        .add((i) / 2),
                     _mm_and_si128(va, vb),
                 );
             }
@@ -575,7 +571,6 @@ impl Bitboard1296 {
     /// SSE2 build of [`and_new`](Self::and_new).
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_sse2(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86_64::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
 
@@ -584,10 +579,12 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let va = _mm_loadu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
-                let vb = _mm_loadu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                let va = _mm_loadu_si128(std::ptr::from_ref(a).cast::<__m128i>().add((i) / 2));
+                let vb = _mm_loadu_si128(std::ptr::from_ref(b).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m128i>()
+                        .add((i) / 2),
                     _mm_and_si128(va, vb),
                 );
             }
@@ -602,7 +599,6 @@ impl Bitboard1296 {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse4.1")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_sse41_x86(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
         let mut result = Bitboard1296::new();
@@ -610,10 +606,12 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let va = _mm_loadu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
-                let vb = _mm_loadu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                let va = _mm_loadu_si128(std::ptr::from_ref(a).cast::<__m128i>().add((i) / 2));
+                let vb = _mm_loadu_si128(std::ptr::from_ref(b).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m128i>()
+                        .add((i) / 2),
                     _mm_and_si128(va, vb),
                 );
             }
@@ -628,7 +626,6 @@ impl Bitboard1296 {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse2")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_sse2_x86(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86::{__m128i, _mm_and_si128, _mm_loadu_si128, _mm_storeu_si128};
         let mut result = Bitboard1296::new();
@@ -636,10 +633,12 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let va = _mm_loadu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
-                let vb = _mm_loadu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                let va = _mm_loadu_si128(std::ptr::from_ref(a).cast::<__m128i>().add((i) / 2));
+                let vb = _mm_loadu_si128(std::ptr::from_ref(b).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m128i>()
+                        .add((i) / 2),
                     _mm_and_si128(va, vb),
                 );
             }
@@ -653,7 +652,6 @@ impl Bitboard1296 {
     }
 
     #[cfg(target_arch = "aarch64")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_neon_aarch64(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::aarch64::{vandq_u64, vld1q_u64, vst1q_u64};
         let mut result = Bitboard1296::new();
@@ -691,7 +689,6 @@ impl Bitboard1296 {
 
     #[cfg(target_arch = "x86")]
     #[target_feature(enable = "sse3")]
-    #[allow(clippy::cast_ptr_alignment)]
     unsafe fn and_new_sse3_x86(a: &Bitboard1296, b: &Bitboard1296) -> Bitboard1296 {
         use core::arch::x86::{__m128i, _mm_and_si128, _mm_lddqu_si128, _mm_storeu_si128};
         let mut result = Bitboard1296::new();
@@ -699,10 +696,12 @@ impl Bitboard1296 {
         let mut i = 0;
         while i < words {
             unsafe {
-                let va = _mm_lddqu_si128(a.words.as_ptr().add(i).cast::<__m128i>());
-                let vb = _mm_lddqu_si128(b.words.as_ptr().add(i).cast::<__m128i>());
+                let va = _mm_lddqu_si128(std::ptr::from_ref(a).cast::<__m128i>().add((i) / 2));
+                let vb = _mm_lddqu_si128(std::ptr::from_ref(b).cast::<__m128i>().add((i) / 2));
                 _mm_storeu_si128(
-                    result.words.as_mut_ptr().add(i).cast::<__m128i>(),
+                    std::ptr::from_mut(&mut result)
+                        .cast::<__m128i>()
+                        .add((i) / 2),
                     _mm_and_si128(va, vb),
                 );
             }
@@ -742,7 +741,6 @@ impl Bitboard1296 {
     /// The caller must ensure the CPU supports AVX-512F and VPOPCNTDQ.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx512f,avx512vpopcntdq")]
-    #[allow(clippy::cast_ptr_alignment, clippy::cast_possible_truncation)]
     unsafe fn count_avx512(&self) -> u32 {
         use core::arch::x86_64::{
             __m512i, _mm512_add_epi64, _mm512_loadu_si512, _mm512_popcnt_epi64,
@@ -757,13 +755,13 @@ impl Bitboard1296 {
             // the array; it is unaligned because the type has no alignment
             // guarantee.
             unsafe {
-                let v = _mm512_loadu_si512(self.words.as_ptr().add(i).cast::<__m512i>());
+                let v = _mm512_loadu_si512(std::ptr::from_ref(self).cast::<__m512i>().add((i) / 8));
                 total = _mm512_add_epi64(total, _mm512_popcnt_epi64(v));
             }
             i += 8;
         }
         // Each lane counts at most 21 * 64 < 2^32, so the u64 sum fits in u32.
-        let mut sum = _mm512_reduce_add_epi64(total) as u32;
+        let mut sum = u32::try_from(_mm512_reduce_add_epi64(total)).unwrap_or(0);
         while i < U64_COUNT {
             sum += self.words[i].count_ones();
             i += 1;

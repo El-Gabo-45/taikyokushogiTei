@@ -56,25 +56,24 @@ const TECHNIQUES: &[&str] = &[
 
 /// Turn `name` off in `cfg`. `None` when the name is unknown.
 fn disable(cfg: &mut SearchConfig, name: &str) -> Option<()> {
-    let field = match name {
-        "razoring" => &mut cfg.razoring,
-        "reverse_futility" => &mut cfg.reverse_futility,
-        "futility" => &mut cfg.futility,
-        "null_move_pruning" => &mut cfg.null_move_pruning,
-        "static_eval_prune" => &mut cfg.static_eval_prune,
-        "transposition_table" => &mut cfg.transposition_table,
-        "killer_moves" => &mut cfg.killer_moves,
-        "history_heuristic" => &mut cfg.history_heuristic,
-        "counter_moves" => &mut cfg.counter_moves,
-        "internal_iterative_deepening" => &mut cfg.internal_iterative_deepening,
-        "late_move_reductions" => &mut cfg.late_move_reductions,
-        "late_move_pruning" => &mut cfg.late_move_pruning,
-        "capture_beam" => &mut cfg.capture_beam,
-        "hash_move_extension" => &mut cfg.hash_move_extension,
-        "quiescence" => &mut cfg.quiescence,
+    match name {
+        "razoring" => cfg.set_razoring(false),
+        "reverse_futility" => cfg.set_reverse_futility(false),
+        "futility" => cfg.set_futility(false),
+        "null_move_pruning" => cfg.set_null_move_pruning(false),
+        "static_eval_prune" => cfg.set_static_eval_prune(false),
+        "transposition_table" => cfg.set_transposition_table(false),
+        "killer_moves" => cfg.set_killer_moves(false),
+        "history_heuristic" => cfg.set_history_heuristic(false),
+        "counter_moves" => cfg.set_counter_moves(false),
+        "internal_iterative_deepening" => cfg.set_internal_iterative_deepening(false),
+        "late_move_reductions" => cfg.set_late_move_reductions(false),
+        "late_move_pruning" => cfg.set_late_move_pruning(false),
+        "capture_beam" => cfg.set_capture_beam(false),
+        "hash_move_extension" => cfg.set_hash_move_extension(false),
+        "quiescence" => cfg.set_quiescence(false),
         _ => return None,
-    };
-    *field = false;
+    }
     Some(())
 }
 
@@ -280,14 +279,6 @@ fn print_results(rows: &mut [AblationRow<'_>]) {
 }
 
 #[cfg(test)]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
 
@@ -297,42 +288,42 @@ mod tests {
     fn disable_flips_exactly_one_field() {
         let cfg = SearchConfig::production();
         let all_on: Vec<bool> = vec![
-            cfg.razoring,
-            cfg.reverse_futility,
-            cfg.futility,
-            cfg.null_move_pruning,
-            cfg.static_eval_prune,
-            cfg.transposition_table,
-            cfg.killer_moves,
-            cfg.history_heuristic,
-            cfg.counter_moves,
-            cfg.internal_iterative_deepening,
-            cfg.late_move_reductions,
-            cfg.late_move_pruning,
-            cfg.capture_beam,
-            cfg.hash_move_extension,
-            cfg.quiescence,
+            cfg.razoring(),
+            cfg.reverse_futility(),
+            cfg.futility(),
+            cfg.null_move_pruning(),
+            cfg.static_eval_prune(),
+            cfg.transposition_table(),
+            cfg.killer_moves(),
+            cfg.history_heuristic(),
+            cfg.counter_moves(),
+            cfg.internal_iterative_deepening(),
+            cfg.late_move_reductions(),
+            cfg.late_move_pruning(),
+            cfg.capture_beam(),
+            cfg.hash_move_extension(),
+            cfg.quiescence(),
         ];
         assert_eq!(TECHNIQUES.len(), all_on.len(), "names match the struct");
         for (i, name) in TECHNIQUES.iter().enumerate() {
             let mut cfg = SearchConfig::production();
             disable(&mut cfg, name).expect("known technique");
             let mut after: Vec<bool> = vec![
-                cfg.razoring,
-                cfg.reverse_futility,
-                cfg.futility,
-                cfg.null_move_pruning,
-                cfg.static_eval_prune,
-                cfg.transposition_table,
-                cfg.killer_moves,
-                cfg.history_heuristic,
-                cfg.counter_moves,
-                cfg.internal_iterative_deepening,
-                cfg.late_move_reductions,
-                cfg.late_move_pruning,
-                cfg.capture_beam,
-                cfg.hash_move_extension,
-                cfg.quiescence,
+                cfg.razoring(),
+                cfg.reverse_futility(),
+                cfg.futility(),
+                cfg.null_move_pruning(),
+                cfg.static_eval_prune(),
+                cfg.transposition_table(),
+                cfg.killer_moves(),
+                cfg.history_heuristic(),
+                cfg.counter_moves(),
+                cfg.internal_iterative_deepening(),
+                cfg.late_move_reductions(),
+                cfg.late_move_pruning(),
+                cfg.capture_beam(),
+                cfg.hash_move_extension(),
+                cfg.quiescence(),
             ];
             let target = after.get_mut(i).expect("index");
             assert!(!*target, "{name} must be off");

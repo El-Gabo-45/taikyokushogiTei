@@ -38,9 +38,6 @@
 use super::{Searcher, deadline_from};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
 
-/// Callback invoked after each completed iteration.
-type IterFn<'a> = Option<&'a mut dyn FnMut(&super::IterInfo)>;
-
 /// Best completed iteration published by any worker of a search group.
 ///
 /// The publisher writes `score`/`packed` first and `depth` last with `Release`;
@@ -119,28 +116,43 @@ impl Searcher {
         threads: usize,
     ) -> super::SearchResult {
         let stop = std::sync::atomic::AtomicBool::new(false);
-        self.search_threads_with_stop(board, depth, time_limit_ms, threads, &stop, None)
+        self.search_threads_with_stop(
+            board,
+            threads,
+            super::StopSearch {
+                depth,
+                time_limit_ms,
+                stop: &stop,
+                on_iter: None,
+            },
+        )
     }
 
     /// [`Searcher::search_threads`] with a caller-owned cooperative stop flag
     /// and an optional per-iteration callback (see
     /// [`Searcher::search_with_stop`]). USI front-ends drive pondering and
     /// `stop` through the flag while still getting full Lazy SMP.
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
     pub fn search_threads_with_stop(
         &mut self,
         board: &mut super::Board,
-        depth: u32,
-        time_limit_ms: u64,
         threads: usize,
-        stop: &std::sync::atomic::AtomicBool,
-        on_iter: IterFn<'_>,
+        req: super::StopSearch<'_, '_>,
     ) -> super::SearchResult {
+        let depth = req.depth;
+        let time_limit_ms = req.time_limit_ms;
+        let stop = req.stop;
+        let on_iter = req.on_iter;
         let threads = threads.clamp(1, super::params::MAX_THREADS);
         if threads == 1 {
-            return self.search_with_stop(board, depth, time_limit_ms, stop, on_iter);
+            return self.search_with_stop(
+                board,
+                super::StopSearch {
+                    depth,
+                    time_limit_ms,
+                    stop,
+                    on_iter,
+                },
+            );
         }
         let deadline = deadline_from(time_limit_ms);
         let shared = SharedBest::new();
@@ -162,26 +174,20 @@ impl Searcher {
                     // deadline) stops it, publishing every iteration it
                     // completes. Workers report no per-iteration info.
                     let mut no_info = |_: &super::IterInfo| {};
-                    worker.search_impl(
-                        &mut worker_board,
-                        depth,
-                        time_limit_ms,
+                    let ctrl = super::SearchRun {
                         deadline,
                         stop,
-                        Some(shared),
-                        &mut no_info,
-                    );
+                        publish: Some(shared),
+                    };
+                    worker.search_impl(&mut worker_board, depth, &ctrl, &mut no_info);
                 });
             }
-            let result = self.search_impl(
-                board,
-                depth,
-                time_limit_ms,
+            let ctrl = super::SearchRun {
                 deadline,
                 stop,
-                Some(&shared),
-                on_iter,
-            );
+                publish: Some(&shared),
+            };
+            let result = self.search_impl(board, depth, &ctrl, on_iter);
             // Workers poll this flag on every clock check and unwind promptly.
             stop.store(true, Ordering::Relaxed);
             result
@@ -229,14 +235,6 @@ fn adopt_deeper_worker_result(
 }
 
 #[cfg(test)]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
     use crate::search::SearchResult;
@@ -288,7 +286,9 @@ mod tests {
         shared.publish(5, 4242, crate::search::ordering::m_pack(target));
         let out = adopt_deeper_worker_result(&board, master, 3, &shared);
         assert_eq!(out.score, 4242);
-        let m = out.best_move.expect("adopted move must exist");
+        let Some(m) = out.best_move else {
+            panic!("adopted move must exist")
+        };
         assert_eq!(
             (m.from_sq, m.to_sq, m.promotion),
             (target.from_sq, target.to_sq, target.promotion)
@@ -347,7 +347,9 @@ mod tests {
             "SMP search overran: {:?}",
             started.elapsed()
         );
-        let m = r.best_move.expect("SMP search must return a move");
+        let Some(m) = r.best_move else {
+            panic!("SMP search must return a move")
+        };
         assert!(r.nodes > 0, "master and workers must report their nodes");
         assert!(r.time_ms > 0, "the reported time must reflect real work");
         let legal = b.legal_moves();

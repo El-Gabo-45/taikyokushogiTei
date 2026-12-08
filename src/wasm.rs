@@ -287,7 +287,10 @@ impl WasmEngine {
             .get(fr, fc)
             .map(|p| p.abbrev().to_owned())
             .unwrap_or_default();
-        match self.board.apply_by_coord(fr, fc, tr, tc, promotion, mid_sq) {
+        match self
+            .board
+            .apply_by_coord((fr, fc), (tr, tc), promotion, mid_sq)
+        {
             Ok(()) => {
                 self.half_move += 1;
                 // Identical to the server's `record_move` line format, including

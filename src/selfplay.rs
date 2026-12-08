@@ -372,6 +372,66 @@ struct SampleMeta<'a> {
     best: &'a crate::types::Move,
 }
 
+#[derive(Default)]
+struct AdjState {
+    mat_run: u32,
+    mat_sign: i8,
+    draw_run: u32,
+    score_run: u32,
+    score_sign: i8,
+}
+
+struct AdjCtx<'a> {
+    board: &'a Board,
+    score: i32,
+    side: u8,
+    in_opening: bool,
+}
+
+struct GameFinish {
+    game_id: u64,
+    result_val: i8,
+    move_count: u32,
+    depth: u32,
+    start: std::time::Instant,
+    game_moves: Vec<GameMove>,
+}
+
+type FinishedGame = (Vec<TrainingSample>, GameRecord);
+
+fn finalize_game(mut game_samples: Vec<TrainingSample>, fin: GameFinish) -> FinishedGame {
+    SelfPlayWorker::label_samples(&mut game_samples, fin.result_val);
+    let record = GameRecord {
+        game_id: fin.game_id,
+        result: fin.result_val,
+        moves: fin.game_moves,
+        total_moves: fin.move_count,
+        depth: fin.depth,
+        duration_ms: fin.start.elapsed().as_millis() as u64,
+    };
+    (game_samples, record)
+}
+
+#[derive(Default)]
+struct GameSamples {
+    samples: Vec<TrainingSample>,
+    moves: Vec<GameMove>,
+    seen: std::collections::HashSet<u64>,
+}
+
+struct RecordPly<'a> {
+    board: &'a mut Board,
+    game_id: u64,
+    move_count: u32,
+    best_move: crate::types::Move,
+    score: i32,
+    side: u8,
+    in_opening: bool,
+    seen_hashes: &'a mut std::collections::HashSet<u64>,
+    game_samples: &'a mut Vec<TrainingSample>,
+    game_moves: &'a mut Vec<GameMove>,
+}
+
 impl SelfPlayWorker {
     /// Label every sample with the game result from its side's perspective.
     fn label_samples(samples: &mut [TrainingSample], result_val: i8) {
@@ -455,102 +515,171 @@ impl SelfPlayWorker {
         }
     }
 
-    #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+    fn record_ply(&self, ctx: RecordPly<'_>) {
+        let RecordPly {
+            board,
+            game_id,
+            move_count,
+            best_move,
+            score,
+            side,
+            in_opening,
+            seen_hashes,
+            game_samples,
+            game_moves,
+        } = ctx;
+        let (black_pieces, white_pieces) = (board.piece_list_len[0], board.piece_list_len[1]);
+        game_moves.push(GameMove {
+            move_number: (move_count + 1) as u16,
+            from: best_move.from_sq,
+            to: best_move.to_sq,
+            promo: u8::from(best_move.promotion),
+            captured_piece: best_move.captured_piece,
+            side,
+            black_pieces,
+            white_pieces,
+        });
+        if in_opening {
+            return;
+        }
+        let tactical = best_move.captured_piece != 0
+            || best_move.range_cap
+            || best_move.mid_piece != 0
+            || best_move.is_igui
+            || best_move.promotion;
+        let near_mate = self.config.max_abs_score > 0 && score.abs() >= self.config.max_abs_score;
+        if self.config.filter_tactical && (tactical || near_mate) {
+            return;
+        }
+        let sample = Self::make_sample(
+            board,
+            SampleMeta {
+                game_id,
+                side,
+                score,
+                move_count,
+                best: &best_move,
+            },
+        );
+        if !self.config.dedup || seen_hashes.insert(sample.hash) {
+            game_samples.push(sample);
+        }
+    }
+
+    fn adjudicate(&self, st: &mut AdjState, ctx: &AdjCtx<'_>) -> Option<i8> {
+        let (board, score, side, in_opening) = (ctx.board, ctx.score, ctx.side, ctx.in_opening);
+        let mat = board.material_score;
+        let sign = if mat >= self.config.adjudicate_margin {
+            1
+        } else if mat <= -self.config.adjudicate_margin {
+            -1
+        } else {
+            0
+        };
+        if sign != 0 && sign == st.mat_sign {
+            st.mat_run += 1;
+        } else {
+            st.mat_sign = sign;
+            st.mat_run = u32::from(sign != 0);
+        }
+        if sign != 0 && st.mat_run >= self.config.adjudicate_plies.max(1) {
+            return Some(sign);
+        }
+        if !in_opening && self.config.adjudicate_score_margin > 0 {
+            let black_score = if side == BLACK { score } else { -score };
+            let score_side = if black_score >= self.config.adjudicate_score_margin {
+                1i8
+            } else if black_score <= -self.config.adjudicate_score_margin {
+                -1i8
+            } else {
+                0i8
+            };
+            if score_side != 0 && score_side == st.score_sign {
+                st.score_run += 1;
+            } else {
+                st.score_sign = score_side;
+                st.score_run = u32::from(score_side != 0);
+            }
+            if score_side != 0 && st.score_run >= self.config.adjudicate_score_plies.max(1) {
+                return Some(score_side);
+            }
+        }
+        if self.config.adjudicate_draw_margin > 0 && self.config.adjudicate_draw_plies > 0 {
+            if mat.abs() <= self.config.adjudicate_draw_margin {
+                st.draw_run += 1;
+            } else {
+                st.draw_run = 0;
+            }
+            if st.draw_run >= self.config.adjudicate_draw_plies {
+                return Some(0);
+            }
+        }
+        None
+    }
+
     fn play_one_game(&mut self, game_id: u64) -> GameOutcome {
         let mut board = Board::new();
         board.setup_initial();
         board.set_network(self.config.net.clone());
-        // Each game starts from a clean searcher: the previous game's TT,
-        // killers and history describe a position that no longer exists, and
-        // reusing them both wastes time and leaks information into the labels.
         crate::search::clear_default_searcher();
         crate::search::set_node_limit(self.config.node_limit);
         let mut rng = SplitMix(self.config.seed ^ game_id.wrapping_mul(0xD1B5_4A32_D192_ED03));
         let start = std::time::Instant::now();
+        let mut gs = GameSamples::default();
+        let (result_val, move_count) = self.play_loop(&mut board, &mut rng, game_id, &mut gs);
+        crate::search::set_node_limit(0);
+        finalize_game(
+            gs.samples,
+            GameFinish {
+                game_id,
+                result_val,
+                move_count,
+                depth: self.config.depth,
+                start,
+                game_moves: gs.moves,
+            },
+        )
+    }
 
-        let mut move_count = 0u32;
-        let mut game_samples: Vec<TrainingSample> = Vec::new();
-        let mut game_moves: Vec<GameMove> = Vec::new();
-        let mut seen_hashes = std::collections::HashSet::new();
-        let result_val: i8;
-        // Consecutive plies the same side has held a decisive material lead.
-        let mut adjudicate_run = 0u32;
-        let mut adjudicate_sign = 0i8;
-        let adjudicate_plies = self.config.adjudicate_plies.max(1);
-        // Consecutive plies the material score stayed near equality.
-        let mut draw_run = 0u32;
-        // Consecutive plies the search score favoured the same side.
-        let mut score_run = 0u32;
-        let mut score_sign = 0i8;
-        let score_plies = self.config.adjudicate_score_plies.max(1);
-
+    fn play_loop(
+        &mut self,
+        board: &mut Board,
+        rng: &mut SplitMix,
+        game_id: u64,
+        gs: &mut GameSamples,
+    ) -> (i8, u32) {
+        let (mut move_count, mut adj) = (0u32, AdjState::default());
         loop {
             let terminal = board.game_result();
             if should_stop_game(move_count, self.config.max_moves, terminal) {
-                result_val = match terminal {
-                    Some(GameResult::BlackWins) => 1i8,
-                    Some(GameResult::WhiteWins) => -1i8,
-                    Some(GameResult::Draw) | None => 0i8,
-                };
-                break;
+                return (
+                    match terminal {
+                        Some(GameResult::BlackWins) => 1,
+                        Some(GameResult::WhiteWins) => -1,
+                        Some(GameResult::Draw) | None => 0,
+                    },
+                    move_count,
+                );
             }
-
-            // Random opening: not searched, not recorded as training data.
             let in_opening = move_count < self.config.opening_plies;
             let Some((best_move, score, nodes, time_ms)) =
-                Self::pick_move(&mut board, &self.config, &mut rng, move_count)
+                Self::pick_move(board, &self.config, rng, move_count)
             else {
-                result_val = if board.side_to_move == BLACK {
-                    -1i8
-                } else {
-                    1i8
-                };
-                break;
+                return (if board.side_to_move == BLACK { -1 } else { 1 }, move_count);
             };
-
             let side = board.side_to_move;
-            let black_pieces = board.piece_list_len[0];
-            let white_pieces = board.piece_list_len[1];
-
-            game_moves.push(GameMove {
-                move_number: (move_count + 1) as u16,
-                from: best_move.from_sq,
-                to: best_move.to_sq,
-                promo: u8::from(best_move.promotion),
-                captured_piece: best_move.captured_piece,
+            self.record_ply(RecordPly {
+                board,
+                game_id,
+                move_count,
+                best_move,
+                score,
                 side,
-                black_pieces,
-                white_pieces,
+                in_opening,
+                seen_hashes: &mut gs.seen,
+                game_samples: &mut gs.samples,
+                game_moves: &mut gs.moves,
             });
-
-            if !in_opening {
-                let tactical = best_move.captured_piece != 0
-                    || best_move.range_cap
-                    || best_move.mid_piece != 0
-                    || best_move.is_igui
-                    || best_move.promotion;
-                let near_mate =
-                    self.config.max_abs_score > 0 && score.abs() >= self.config.max_abs_score;
-                let filtered = self.config.filter_tactical && (tactical || near_mate);
-                if !filtered {
-                    let sample = Self::make_sample(
-                        &mut board,
-                        SampleMeta {
-                            game_id,
-                            side,
-                            score,
-                            move_count,
-                            best: &best_move,
-                        },
-                    );
-                    // Positions can repeat inside one game (especially early
-                    // shuttling); keep the first occurrence only.
-                    if !self.config.dedup || seen_hashes.insert(sample.hash) {
-                        game_samples.push(sample);
-                    }
-                }
-            }
-
             board.apply_move(&best_move);
             move_count += 1;
             self.stats.total_moves.fetch_add(1, Ordering::Relaxed);
@@ -558,80 +687,20 @@ impl SelfPlayWorker {
             self.stats
                 .total_time_ms
                 .fetch_add(time_ms, Ordering::Relaxed);
-
-            if self.config.adjudicate {
-                let mat = board.material_score;
-                let sign = if mat >= self.config.adjudicate_margin {
-                    1
-                } else if mat <= -self.config.adjudicate_margin {
-                    -1
-                } else {
-                    0
-                };
-                if sign != 0 && sign == adjudicate_sign {
-                    adjudicate_run += 1;
-                } else {
-                    adjudicate_sign = sign;
-                    adjudicate_run = u32::from(sign != 0);
-                }
-                if sign != 0 && adjudicate_run >= adjudicate_plies {
-                    result_val = sign;
-                    break;
-                }
-
-                // Score-based adjudication uses the search score from Black's
-                // point of view, so it works the same for both colours.
-                if !in_opening && self.config.adjudicate_score_margin > 0 {
-                    let black_score = if side == BLACK { score } else { -score };
-                    let score_side = if black_score >= self.config.adjudicate_score_margin {
-                        1i8
-                    } else if black_score <= -self.config.adjudicate_score_margin {
-                        -1i8
-                    } else {
-                        0i8
-                    };
-                    if score_side != 0 && score_side == score_sign {
-                        score_run += 1;
-                    } else {
-                        score_sign = score_side;
-                        score_run = u32::from(score_side != 0);
-                    }
-                    if score_side != 0 && score_run >= score_plies {
-                        result_val = score_side;
-                        break;
-                    }
-                }
-
-                // Stalemate by material: both sides have shuffled within a
-                // small band for long enough that the game is going nowhere.
-                if self.config.adjudicate_draw_margin > 0 && self.config.adjudicate_draw_plies > 0 {
-                    if mat.abs() <= self.config.adjudicate_draw_margin {
-                        draw_run += 1;
-                    } else {
-                        draw_run = 0;
-                    }
-                    if draw_run >= self.config.adjudicate_draw_plies {
-                        result_val = 0;
-                        break;
-                    }
-                }
+            if self.config.adjudicate
+                && let Some(v) = self.adjudicate(
+                    &mut adj,
+                    &AdjCtx {
+                        board,
+                        score,
+                        side,
+                        in_opening,
+                    },
+                )
+            {
+                return (v, move_count);
             }
         }
-
-        // The node budget belongs to this game; the next one sets its own.
-        crate::search::set_node_limit(0);
-        Self::label_samples(&mut game_samples, result_val);
-
-        let record = GameRecord {
-            game_id,
-            result: result_val,
-            moves: game_moves,
-            total_moves: move_count,
-            depth: self.config.depth,
-            duration_ms: start.elapsed().as_millis() as u64,
-        };
-
-        (game_samples, record)
     }
 
     fn run(&mut self) -> Result<(), String> {
@@ -1030,14 +1099,6 @@ pub fn run_selfplay(config: Option<SelfPlayConfig>) {
 }
 
 #[cfg(all(test, feature = "research-db"))]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
 
@@ -1075,8 +1136,11 @@ mod tests {
             crate::search::clear_default_searcher();
             crate::search::set_node_limit(cfg.node_limit);
             let mut rng = SplitMix(seed);
-            let (played, label, _, _) =
-                SelfPlayWorker::pick_move(&mut board, &cfg, &mut rng, 0).expect("legal position");
+            let Some((played, label, _, _)) =
+                SelfPlayWorker::pick_move(&mut board, &cfg, &mut rng, 0)
+            else {
+                panic!("legal position");
+            };
             crate::search::set_node_limit(0);
 
             // Repeat the identical search from a clean state: `label` must be
@@ -1165,7 +1229,9 @@ mod tests {
             0,
             "missing state file means ids start at 0"
         );
-        write_next_game_id(&dir, 42).expect("game id file must be writable");
+        if let Err(e) = write_next_game_id(&dir, 42) {
+            panic!("game id file must be writable: {e}");
+        }
         assert_eq!(read_next_game_id(&dir), 42);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1180,18 +1246,21 @@ mod tests {
         for _ in 0..2 {
             let mut coord = SelfPlayCoordinator::new(tiny_config(&dir));
             coord.start();
-            coord.wait().expect("both runs must succeed");
+            if let Err(e) = coord.wait() {
+                panic!("both runs must succeed: {e}");
+            }
         }
-        let conn = rusqlite::Connection::open(format!("{dir}/games.db")).unwrap();
+        let conn = rusqlite::Connection::open(format!("{dir}/games.db"))
+            .unwrap_or_else(|e| panic!("open db: {e}"));
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM games", [], |r| r.get(0))
-            .unwrap();
+            .unwrap_or_else(|e| panic!("query count: {e}"));
         assert_eq!(count, 4, "both runs' games must be persisted");
         let (min, max): (i64, i64) = conn
             .query_row("SELECT MIN(id), MAX(id) FROM games", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
-            .unwrap();
+            .unwrap_or_else(|e| panic!("query minmax: {e}"));
         assert_eq!(
             (min, max),
             (0, 3),
@@ -1199,7 +1268,7 @@ mod tests {
         );
         // And the sample writer must not have overwritten run 1's files.
         let samples: usize = std::fs::read_dir(&dir)
-            .unwrap()
+            .unwrap_or_else(|e| panic!("read_dir: {e}"))
             .filter_map(std::result::Result::ok)
             .filter(|e| e.file_name().to_string_lossy().starts_with("samples_"))
             .count();
@@ -1213,14 +1282,16 @@ mod tests {
     #[test]
     fn writer_failure_is_reported_not_silenced() {
         let dir = scratch("writerfail");
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
         let blocker = format!("{dir}/not_a_dir");
-        std::fs::write(&blocker, b"x").unwrap();
+        std::fs::write(&blocker, b"x").unwrap_or_else(|e| panic!("write blocker: {e}"));
         let mut cfg = tiny_config(&blocker);
         cfg.sqlite_path = None;
         let mut coord = SelfPlayCoordinator::new(cfg);
         coord.start();
-        let err = coord.wait().expect_err("writer failure must surface");
+        let Err(err) = coord.wait() else {
+            panic!("writer failure must surface")
+        };
         assert!(
             err.contains("cannot create output dir"),
             "the write error must reach the coordinator: {err}"

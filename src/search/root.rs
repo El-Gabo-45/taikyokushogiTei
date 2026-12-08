@@ -70,6 +70,16 @@ pub(crate) struct RootState {
     filter: Option<Vec<u32>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RootPrep<'a> {
+    pub tt_move: u32,
+    pub depth: u32,
+    pub root_hint: Option<u32>,
+    pub heur: &'a Heuristics,
+    pub order_offset: usize,
+    pub cfg: SearchConfig,
+}
+
 impl RootState {
     pub fn new() -> Self {
         RootState {
@@ -105,19 +115,13 @@ impl RootState {
 
     /// Rebuild the list if the root position changed; otherwise keep the list
     /// and the ordering produced by the previous iteration.
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
-    fn prepare(
-        &mut self,
-        board: &mut Board,
-        tt_move: u32,
-        depth: u32,
-        root_hint: Option<u32>,
-        heur: &Heuristics,
-        order_offset: usize,
-        cfg: SearchConfig,
-    ) {
+    fn prepare(&mut self, board: &mut Board, ctx: RootPrep<'_>) {
+        let tt_move = ctx.tt_move;
+        let depth = ctx.depth;
+        let root_hint = ctx.root_hint;
+        let heur = ctx.heur;
+        let order_offset = ctx.order_offset;
+        let cfg = ctx.cfg;
         if self.hash != board.hash || self.moves.is_empty() {
             self.hash = board.hash;
             generate_pseudo_legal_moves_into(&mut self.moves, board);
@@ -135,7 +139,7 @@ impl RootState {
             let values = ordering::piece_vals();
             for (i, m) in self.moves.iter().enumerate() {
                 let packed = ordering::m_pack(m);
-                let hist = if cfg.history_heuristic {
+                let hist = if cfg.history_heuristic() {
                     heur.history_score(m.from_sq as usize, m.to_sq as usize, stm)
                 } else {
                     0
@@ -202,10 +206,6 @@ pub(crate) struct RootCtx<'a> {
     pub order_offset: usize,
 }
 
-/// Aspiration-window search of the root at one depth.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
 /// Running best-move state during a root iteration.
 struct RootSearchState<'a> {
     best_score: i32,
@@ -236,21 +236,21 @@ struct RootSearch<'a> {
 impl RootSearch<'_> {
     /// Warm the TT with a shallower full-window search before the real iteration.
     fn warm_up(&mut self, depth: u32) {
-        let _ = pvs::pvs_with_pool(
-            self.board,
-            depth - 2,
-            -MATE_SCORE - 1,
-            MATE_SCORE + 1,
-            self.nodes,
-            self.deadline,
-            0,
-            0,
-            self.stop,
-            self.pool,
-            self.tt,
-            self.heur,
-            self.cfg,
-        );
+        let _ = pvs::pvs_with_pool(pvs::PvsRun {
+            board: self.board,
+            depth: depth - 2,
+            alpha: -MATE_SCORE - 1,
+            beta: MATE_SCORE + 1,
+            nodes: self.nodes,
+            deadline: self.deadline,
+            ply: 0,
+            prev_move: 0,
+            stop: self.stop,
+            pool: self.pool,
+            tt: self.tt,
+            heur: self.heur,
+            cfg: self.cfg,
+        });
     }
 
     /// Search one ranked root move, update the running best, and report
@@ -290,21 +290,21 @@ impl RootSearch<'_> {
             (-MATE_SCORE - 1, -best_score.max(-MATE_SCORE - 1))
         };
         let mut search = |a: i32, b: i32| {
-            pvs::pvs_with_pool(
-                self.board,
-                depth - 1,
-                a,
-                b,
-                self.nodes,
-                self.deadline,
-                0,
-                packed,
-                self.stop,
-                self.pool,
-                self.tt,
-                self.heur,
-                self.cfg,
-            )
+            pvs::pvs_with_pool(pvs::PvsRun {
+                board: self.board,
+                depth: depth - 1,
+                alpha: a,
+                beta: b,
+                nodes: self.nodes,
+                deadline: self.deadline,
+                ply: 0,
+                prev_move: packed,
+                stop: self.stop,
+                pool: self.pool,
+                tt: self.tt,
+                heur: self.heur,
+                cfg: self.cfg,
+            })
         };
         let score = if rank == 0 {
             -search(sa, sb)
@@ -356,21 +356,21 @@ fn root_short_circuit(
     start: Instant,
 ) -> Option<super::SearchResult> {
     if board.game_result().is_some() {
-        let score = pvs::pvs_with_pool(
+        let score = pvs::pvs_with_pool(pvs::PvsRun {
             board,
             depth,
-            -MATE_SCORE - 1,
-            MATE_SCORE + 1,
-            rc.nodes,
-            rc.deadline,
-            0,
-            0,
-            rc.stop,
-            rc.pool,
-            rc.tt,
-            rc.heur,
-            rc.cfg,
-        );
+            alpha: -MATE_SCORE - 1,
+            beta: MATE_SCORE + 1,
+            nodes: rc.nodes,
+            deadline: rc.deadline,
+            ply: 0,
+            prev_move: 0,
+            stop: rc.stop,
+            pool: rc.pool,
+            tt: rc.tt,
+            heur: rc.heur,
+            cfg: rc.cfg,
+        });
         return Some(super::SearchResult {
             best_move: None,
             score,
@@ -394,27 +394,20 @@ pub(crate) fn search_root_window(
     let (root_alpha, root_beta) = window;
     let start = Instant::now();
     piece_vals();
-
     if let Some(result) = root_short_circuit(board, depth, rc, start) {
         return result;
     }
-
-    let deadline = rc.deadline;
-    let stop = rc.stop;
-    let nodes = &mut *rc.nodes;
-    let pool = &mut *rc.pool;
-    let root = &mut *rc.root;
-    let tt = rc.tt;
-    let heur = &mut *rc.heur;
-    let order_offset = rc.order_offset;
-    let cfg = rc.cfg;
-
-    // Every depth runs the real alpha-beta root: the old depth 1-3
-    // material-delta shortcut was removed (it made shallow depths lie).
+    let (deadline, stop, order_offset, cfg) = (rc.deadline, rc.stop, rc.order_offset, rc.cfg);
+    let (nodes, pool, root, tt, heur) = (
+        &mut *rc.nodes,
+        &mut *rc.pool,
+        &mut *rc.root,
+        rc.tt,
+        &mut *rc.heur,
+    );
     let mut best_move = None;
     let mut best_score = -MATE_SCORE - 1;
     let root_tt_move = tt.probe(board.tt_key()).map_or(0, |e| e.best_move);
-
     // A depth-2 preliminary search warms the TT and the move ordering.
     if depth > 2 {
         RootSearch {
@@ -436,12 +429,14 @@ pub(crate) fn search_root_window(
     // move ordering for the root (the returned best move is tried first).
     root.prepare(
         board,
-        root_tt_move,
-        depth,
-        root_hint,
-        heur,
-        order_offset,
-        cfg,
+        RootPrep {
+            tt_move: root_tt_move,
+            depth,
+            root_hint,
+            heur,
+            order_offset,
+            cfg,
+        },
     );
     if root.moves.is_empty() {
         return no_moves_result(depth, *nodes, start);
@@ -455,22 +450,21 @@ pub(crate) fn search_root_window(
     // "captures first" staging is preserved without a second generation pass.
     // (The material-delta fast path above is disabled by default, so every
     // depth from 1 upwards runs this loop — no per-depth branch is needed.)
-    best_score = search_root_moves(
+    let mut scan = RootMoveScan {
         board,
         root,
+        tt,
+        heur,
+        pool,
+        nodes,
+        deadline,
+        stop,
+        cfg,
         depth,
         root_alpha,
         root_beta,
-        best_score,
-        &mut best_move,
-        deadline,
-        stop,
-        nodes,
-        pool,
-        tt,
-        heur,
-        cfg,
-    );
+    };
+    best_score = search_root_moves(&mut scan, best_score, &mut best_move);
     root.sort_best_first();
 
     if best_move.is_none() {
@@ -491,27 +485,40 @@ pub(crate) fn search_root_window(
     make_result(best_move, best_score, *nodes, start)
 }
 
-/// Search every cached root move in best-first order until a cutoff or a
-/// stop/deadline. Returns the final best score and fills `best_move`.
-#[allow(clippy::too_many_arguments)]
-// Search inner loop: a parameter struct would add indirection to the hottest
-// code in the engine, so the flat signature is kept on purpose.
-fn search_root_moves(
-    board: &mut Board,
-    root: &mut RootState,
+struct RootMoveScan<'a> {
+    board: &'a mut Board,
+    root: &'a mut RootState,
+    tt: &'a Tt,
+    heur: &'a mut Heuristics,
+    pool: &'a mut SearchPool,
+    nodes: &'a mut u64,
+    deadline: Option<Instant>,
+    stop: &'a AtomicBool,
+    cfg: SearchConfig,
     depth: u32,
     root_alpha: i32,
     root_beta: i32,
+}
+
+/// Search every cached root move in best-first order until a cutoff or a
+/// stop/deadline. Returns the final best score and fills `best_move`.
+fn search_root_moves(
+    scan: &mut RootMoveScan<'_>,
     mut best_score: i32,
     best_move: &mut Option<Move>,
-    deadline: Option<Instant>,
-    stop: &std::sync::atomic::AtomicBool,
-    nodes: &mut u64,
-    pool: &mut crate::search::buffers::SearchPool,
-    tt: &crate::search::tt::Tt,
-    heur: &mut crate::search::heuristics::Heuristics,
-    cfg: crate::search::params::SearchConfig,
 ) -> i32 {
+    let depth = scan.depth;
+    let root_alpha = scan.root_alpha;
+    let root_beta = scan.root_beta;
+    let board = &mut *scan.board;
+    let root = &mut *scan.root;
+    let tt = scan.tt;
+    let heur = &mut *scan.heur;
+    let pool = &mut *scan.pool;
+    let nodes = &mut *scan.nodes;
+    let deadline = scan.deadline;
+    let stop = scan.stop;
+    let cfg = scan.cfg;
     let mut searched = 0;
     for rank in 0..root.moves.len() {
         if deadline.is_some_and(|dl| Instant::now() >= dl)

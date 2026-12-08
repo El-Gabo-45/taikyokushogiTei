@@ -129,7 +129,18 @@ pub struct LastMoveData {
 
 /// Flat JSON DTO: the four booleans are part of the public REST contract
 /// consumed by the web frontend's Zod schema, not internal state.
-#[allow(clippy::struct_excessive_bools)]
+#[derive(Serialize, Clone)]
+pub struct PieceInfoMovementFlags {
+    pub has_hook: bool,
+    pub has_range_capture: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PieceInfoStatusFlags {
+    pub has_igui: bool,
+    pub is_royal: bool,
+}
+
 #[derive(Serialize, Clone)]
 pub struct PieceInfoResponse {
     pub abbrev: String,
@@ -138,11 +149,11 @@ pub struct PieceInfoResponse {
     pub promotes_to: Option<String>,
     pub slide_directions: usize,
     pub jump_destinations: usize,
-    pub has_hook: bool,
+    #[serde(flatten)]
+    pub movement_flags: PieceInfoMovementFlags,
     pub area_steps: u8,
-    pub has_range_capture: bool,
-    pub has_igui: bool,
-    pub is_royal: bool,
+    #[serde(flatten)]
+    pub status_flags: PieceInfoStatusFlags,
     pub betza: Option<String>,
     /// Sliding rays as `[direction, max_range]`; `0` = unlimited.
     pub slides: Vec<(u8, u8)>,

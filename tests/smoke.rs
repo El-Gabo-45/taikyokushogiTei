@@ -111,16 +111,16 @@ fn search_short_circuits_a_completed_repetition_to_the_draw() {
     // a threefold repetition, which must end as a draw.
     for _ in 0..3 {
         board
-            .apply_by_coord(35, 4, 34, 4, false, None)
+            .apply_by_coord((35, 4), (34, 4), false, None)
             .expect("black king shuffle must be legal");
         board
-            .apply_by_coord(35, 20, 34, 20, false, None)
+            .apply_by_coord((35, 20), (34, 20), false, None)
             .expect("white king shuffle must be legal");
         board
-            .apply_by_coord(34, 4, 35, 4, false, None)
+            .apply_by_coord((34, 4), (35, 4), false, None)
             .expect("black king shuffle must be legal in reverse");
         board
-            .apply_by_coord(34, 20, 35, 20, false, None)
+            .apply_by_coord((34, 20), (35, 20), false, None)
             .expect("white king shuffle must be legal in reverse");
     }
     assert!(
@@ -146,13 +146,19 @@ fn search_prefers_a_continuation_over_an_immediate_repetition_draw() {
     let mut board =
         Board::from_tsfen(&format!("{ranks} b 1")).expect("valid TSFEN shuttle position");
 
-    board.apply_by_coord(35, 4, 34, 4, false, None).unwrap();
-    board.apply_by_coord(35, 20, 34, 20, false, None).unwrap();
-    board.apply_by_coord(34, 4, 35, 4, false, None).unwrap();
-    board.apply_by_coord(34, 20, 35, 20, false, None).unwrap();
-    board.apply_by_coord(35, 4, 34, 4, false, None).unwrap();
-    board.apply_by_coord(35, 20, 34, 20, false, None).unwrap();
-    board.apply_by_coord(34, 4, 35, 4, false, None).unwrap();
+    board.apply_by_coord((35, 4), (34, 4), false, None).unwrap();
+    board
+        .apply_by_coord((35, 20), (34, 20), false, None)
+        .unwrap();
+    board.apply_by_coord((34, 4), (35, 4), false, None).unwrap();
+    board
+        .apply_by_coord((34, 20), (35, 20), false, None)
+        .unwrap();
+    board.apply_by_coord((35, 4), (34, 4), false, None).unwrap();
+    board
+        .apply_by_coord((35, 20), (34, 20), false, None)
+        .unwrap();
+    board.apply_by_coord((34, 4), (35, 4), false, None).unwrap();
     assert_eq!(board.repetition_count(), 2);
 
     let result = board.search(1, 0);
@@ -178,7 +184,9 @@ fn apply_by_coord_out_of_bounds_returns_false_no_panic() {
         (100, 100, 101, 101),
     ] {
         assert!(
-            board.apply_by_coord(fr, fc, tr, tc, false, None).is_err(),
+            board
+                .apply_by_coord((fr, fc), (tr, tc), false, None)
+                .is_err(),
             "apply_by_coord({fr},{fc}->{tr},{tc}) must return an error"
         );
     }
@@ -197,7 +205,9 @@ fn apply_by_coord_legal_move_returns_true() {
     let tr = raw.to_sq as usize / 36;
     let tc = raw.to_sq as usize % 36;
     assert!(
-        board.apply_by_coord(fr, fc, tr, tc, false, None).is_ok(),
+        board
+            .apply_by_coord((fr, fc), (tr, tc), false, None)
+            .is_ok(),
         "legal move must be accepted"
     );
     assert_eq!(board.side_to_move(), Color::White);
@@ -215,13 +225,15 @@ fn apply_by_coord_mid_sq_rejects_mismatch() {
     let tr = raw.to_sq as usize / 36;
     let tc = raw.to_sq as usize % 36;
     assert!(
-        board.apply_by_coord(fr, fc, tr, tc, false, None).is_ok(),
+        board
+            .apply_by_coord((fr, fc), (tr, tc), false, None)
+            .is_ok(),
         "mid_sq=None must match a normal move"
     );
     board.undo();
     assert!(
         board
-            .apply_by_coord(fr, fc, tr, tc, false, Some(500))
+            .apply_by_coord((fr, fc), (tr, tc), false, Some(500))
             .is_err(),
         "mid_sq=Some(500) must not match a normal move"
     );
@@ -243,21 +255,21 @@ fn search_config_all_toggles_work() {
     // Disable each technique one at a time — none may crash.
     type Technique = (fn(&mut SearchConfig), &'static str);
     let techniques: Vec<Technique> = vec![
-        (|c| c.razoring = false, "razoring"),
-        (|c| c.reverse_futility = false, "rfp"),
-        (|c| c.futility = false, "futility"),
-        (|c| c.null_move_pruning = false, "null-move"),
-        (|c| c.static_eval_prune = false, "static-eval-prune"),
-        (|c| c.transposition_table = false, "tt"),
-        (|c| c.killer_moves = false, "killers"),
-        (|c| c.history_heuristic = false, "history"),
-        (|c| c.counter_moves = false, "counter"),
-        (|c| c.internal_iterative_deepening = false, "iid"),
-        (|c| c.late_move_reductions = false, "lmr"),
-        (|c| c.late_move_pruning = false, "lmp"),
-        (|c| c.capture_beam = false, "beam"),
-        (|c| c.hash_move_extension = false, "hash-ext"),
-        (|c| c.quiescence = false, "quiescence"),
+        (|c| c.set_razoring(false), "razoring"),
+        (|c| c.set_reverse_futility(false), "rfp"),
+        (|c| c.set_futility(false), "futility"),
+        (|c| c.set_null_move_pruning(false), "null-move"),
+        (|c| c.set_static_eval_prune(false), "static-eval-prune"),
+        (|c| c.set_transposition_table(false), "tt"),
+        (|c| c.set_killer_moves(false), "killers"),
+        (|c| c.set_history_heuristic(false), "history"),
+        (|c| c.set_counter_moves(false), "counter"),
+        (|c| c.set_internal_iterative_deepening(false), "iid"),
+        (|c| c.set_late_move_reductions(false), "lmr"),
+        (|c| c.set_late_move_pruning(false), "lmp"),
+        (|c| c.set_capture_beam(false), "beam"),
+        (|c| c.set_hash_move_extension(false), "hash-ext"),
+        (|c| c.set_quiescence(false), "quiescence"),
     ];
 
     for (disable, name) in techniques {
