@@ -236,21 +236,21 @@ struct RootSearch<'a> {
 impl RootSearch<'_> {
     /// Warm the TT with a shallower full-window search before the real iteration.
     fn warm_up(&mut self, depth: u32) {
-        let _ = pvs::pvs_with_pool(
-            self.board,
-            depth - 2,
-            -MATE_SCORE - 1,
-            MATE_SCORE + 1,
-            self.nodes,
-            self.deadline,
-            0,
-            0,
-            self.stop,
-            self.pool,
-            self.tt,
-            self.heur,
-            self.cfg,
-        );
+        let _ = pvs::pvs_with_pool(pvs::PvsRun {
+            board: self.board,
+            depth: depth - 2,
+            alpha: -MATE_SCORE - 1,
+            beta: MATE_SCORE + 1,
+            nodes: self.nodes,
+            deadline: self.deadline,
+            ply: 0,
+            prev_move: 0,
+            stop: self.stop,
+            pool: self.pool,
+            tt: self.tt,
+            heur: self.heur,
+            cfg: self.cfg,
+        });
     }
 
     /// Search one ranked root move, update the running best, and report
@@ -290,21 +290,21 @@ impl RootSearch<'_> {
             (-MATE_SCORE - 1, -best_score.max(-MATE_SCORE - 1))
         };
         let mut search = |a: i32, b: i32| {
-            pvs::pvs_with_pool(
-                self.board,
-                depth - 1,
-                a,
-                b,
-                self.nodes,
-                self.deadline,
-                0,
-                packed,
-                self.stop,
-                self.pool,
-                self.tt,
-                self.heur,
-                self.cfg,
-            )
+            pvs::pvs_with_pool(pvs::PvsRun {
+                board: self.board,
+                depth: depth - 1,
+                alpha: a,
+                beta: b,
+                nodes: self.nodes,
+                deadline: self.deadline,
+                ply: 0,
+                prev_move: packed,
+                stop: self.stop,
+                pool: self.pool,
+                tt: self.tt,
+                heur: self.heur,
+                cfg: self.cfg,
+            })
         };
         let score = if rank == 0 {
             -search(sa, sb)
@@ -356,21 +356,21 @@ fn root_short_circuit(
     start: Instant,
 ) -> Option<super::SearchResult> {
     if board.game_result().is_some() {
-        let score = pvs::pvs_with_pool(
+        let score = pvs::pvs_with_pool(pvs::PvsRun {
             board,
             depth,
-            -MATE_SCORE - 1,
-            MATE_SCORE + 1,
-            rc.nodes,
-            rc.deadline,
-            0,
-            0,
-            rc.stop,
-            rc.pool,
-            rc.tt,
-            rc.heur,
-            rc.cfg,
-        );
+            alpha: -MATE_SCORE - 1,
+            beta: MATE_SCORE + 1,
+            nodes: rc.nodes,
+            deadline: rc.deadline,
+            ply: 0,
+            prev_move: 0,
+            stop: rc.stop,
+            pool: rc.pool,
+            tt: rc.tt,
+            heur: rc.heur,
+            cfg: rc.cfg,
+        });
         return Some(super::SearchResult {
             best_move: None,
             score,

@@ -98,6 +98,50 @@ pub(crate) struct Ctx<'a> {
     pub skip_move: u32,
 }
 
+#[derive(Clone, Copy)]
+struct RunInner {
+    d: u32,
+    alpha: i32,
+    beta: i32,
+    hash: u64,
+    tt_move: u32,
+    in_check: bool,
+}
+#[derive(Clone, Copy)]
+struct EvalPrune {
+    depth: u32,
+    static_eval: i32,
+    alpha: i32,
+    beta: i32,
+    in_check: bool,
+}
+#[derive(Clone, Copy)]
+struct IidProbe {
+    depth: u32,
+    hash: u64,
+    tt_move: u32,
+    alpha: i32,
+    beta: i32,
+}
+#[derive(Clone, Copy)]
+struct CapPrep {
+    stm: u8,
+    depth: u32,
+    iid_move: u32,
+    values: &'static [i32; 512],
+}
+#[derive(Clone, Copy)]
+struct CapFut<'a> {
+    depth: u32,
+    in_check: bool,
+    cur_move: usize,
+    order_score: i32,
+    alpha: i32,
+    static_eval: i32,
+    m: &'a Move,
+    values: &'a [i32; 512],
+}
+
 impl Ctx<'_> {
     /// True once the configured node budget is exhausted (0 = unlimited).
     #[inline]
@@ -169,20 +213,9 @@ impl Ctx<'_> {
         best
     }
 
-    /// Shallow-eval pruning that needs no move generation, in the original
-    /// evaluation order: razoring → RFP (both directions) → futility.
-    /// Returns Some(score) if the node can be pruned outright.
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
-    fn shallow_eval_prune(
-        &mut self,
-        d: u32,
-        static_eval: i32,
-        alpha: i32,
-        beta: i32,
-        in_check: bool,
-    ) -> Option<i32> {
+    fn shallow_eval_prune(&mut self, p: EvalPrune) -> Option<i32> {
+        let (d, static_eval, alpha, beta, in_check) =
+            (p.depth, p.static_eval, p.alpha, p.beta, p.in_check);
         // ── RAZORING (depth ≤ 2) ─────────────────────────────────
         if self.cfg.razoring()
             && let Some(margin) = params::razoring_margin(d)
@@ -284,12 +317,8 @@ impl Ctx<'_> {
         None
     }
 
-    /// Internal Iterative Deepening: with no TT move at a non-trivial depth,
-    /// run a shallow scout to obtain one from the TT.
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
-    fn iid_move(&mut self, d: u32, hash: u64, tt_move: u32, alpha: i32, beta: i32) -> u32 {
+    fn iid_move(&mut self, p: IidProbe) -> u32 {
+        let (d, hash, tt_move, alpha, beta) = (p.depth, p.hash, p.tt_move, p.alpha, p.beta);
         if !self.cfg.internal_iterative_deepening() || tt_move != 0 || d < params::IID_MIN_DEPTH {
             return tt_move;
         }
@@ -308,32 +337,18 @@ impl Ctx<'_> {
     }
 
     /// Entry point kept free of state plumbing (see `Ctx`).
-    #[allow(clippy::too_many_lines)]
     pub fn run(&mut self, depth: u32, alpha: i32, beta: i32) -> i32 {
-        // Every caller (full window, null-window probe, aspiration) maintains
-        // beta > alpha; the flag logic in the TT store relies on this invariant.
         debug_assert!(beta > alpha, "pvs requires beta > alpha");
         *self.nodes += 1;
-
-        // A node budget is exact (checked on every node); the clock stays on
-        // the cheap every-64-nodes schedule below.
         if self.node_limit_reached() {
             return alpha;
         }
-
-        // Time check: a node on this 1296-square board costs ~150-200us, so the
-        // deadline is polled every 64 nodes (~10-15ms of real time). The bitwise
-        // AND keeps the check itself essentially free.
         if *self.nodes & params::NODES_PER_CLOCK_CHECK == 0 && self.past_deadline() {
             return alpha;
         }
-
-        // Terminal check
         if let Some(score) = self.terminal_score(self.ply) {
             return score;
         }
-
-        // ── TT PROBE ──────────────────────────────────────────────
         let hash = self.board.tt_key();
         let tt_entry = if self.cfg.transposition_table() {
             self.tt.probe(hash)
@@ -341,16 +356,7 @@ impl Ctx<'_> {
             None
         };
         let tt_move = tt_entry.map_or(0, |e| e.best_move);
-
-        // Taikyoku has NO check (SPEC §7.3) — see module docs.
-        let in_check = false;
-        let d = depth; // effective depth (no extension)
-
-        // ── TT CUTOFF (NON-PV ONLY) ───────────────────────────────
-        // A deep-enough entry may answer a null-window node outright. PV
-        // nodes (window > 1) keep searching so the principal variation is not
-        // truncated by a bound. `d > 0` also keeps qsearch entries (depth 0)
-        // out of the main search. Mate scores are converted back to this ply.
+        let (in_check, d) = (false, depth);
         if let Some(entry) = tt_entry
             && self.tt_cutoff_ok
             && d > 0
@@ -365,12 +371,6 @@ impl Ctx<'_> {
                 _ => {}
             }
         }
-
-        // ── QUIESCENCE AT LEAVES ──────────────────────────────────
-        // At d == 0, run quiescence (capture-only) to avoid the horizon effect.
-        // For d > 0, we genuinely generate and search moves — no leaf fast-path
-        // shortcut that would fake depth. The fast capture generator + small
-        // beams keep each node cheap enough to reach depth 6+.
         if d == 0 {
             let total = self.board.piece_list_len[0] + self.board.piece_list_len[1];
             if self.cfg.quiescence() && total < params::QS_LEAF_PIECE_LIMIT {
@@ -381,46 +381,44 @@ impl Ctx<'_> {
             }
             return evaluate(self.board);
         }
+        self.run_inner(RunInner {
+            d,
+            alpha,
+            beta,
+            hash,
+            tt_move,
+            in_check,
+        })
+    }
 
-        // ── STATIC EVAL ───────────────────────────────────────────
-        // With the incremental PSQT score, evaluate() is O(1) (just a couple
-        // of table lookups + the king-safety term). Use it at every node —
-        // no need for the cheaper-but-cruder material-only approximation.
+    fn run_inner(&mut self, p: RunInner) -> i32 {
+        let (d, alpha, beta, hash, tt_move, in_check) =
+            (p.d, p.alpha, p.beta, p.hash, p.tt_move, p.in_check);
         let static_eval = evaluate(self.board);
-
-        // ── SHALLOW-EVAL PRUNING (razoring / RFP / futility) ──────
-        if let Some(score) = self.shallow_eval_prune(d, static_eval, alpha, beta, in_check) {
+        if let Some(score) = self.shallow_eval_prune(EvalPrune {
+            depth: d,
+            static_eval,
+            alpha,
+            beta,
+            in_check,
+        }) {
             return score;
         }
-
-        // ── NULL MOVE PRUNING ─────────────────────────────────────
         if let Some(score) = self.null_move_prune(d, beta, static_eval, in_check) {
             return score;
         }
-
-        // ── STATIC-EVAL PRUNE ─────────────────────────────────────
         if let Some(score) = self.static_eval_prune(d, static_eval, alpha, in_check) {
             return score;
         }
-
-        // ── INTERNAL ITERATIVE DEEPENING ──────────────────────────
-        // If no TT move, do a shallow search to get one.
-        let iid_move = self.iid_move(d, hash, tt_move, alpha, beta);
-
-        // ── SCRATCH BUFFER FOR THIS NODE ──────────────────────────
-        // Taken for our own ply and handed back before returning, so the move
-        // lists and scoring arrays are recycled instead of allocated. The
-        // buffer is an owned value, which is why the recursive calls below can
-        // borrow `&mut self` freely.
+        let iid_move = self.iid_move(IidProbe {
+            depth: d,
+            hash,
+            tt_move,
+            alpha,
+            beta,
+        });
         let ply = self.ply as usize;
         let pb = self.pool.take(ply);
-        // ── TRUE SINGULAR EXTENSION ───────────────────────────────
-        // When we hold a move worth verifying (TT / IID scout) at a decent
-        // depth, re-search this node at a reduced depth with that move EXCLUDED.
-        // The previous "hash move extension" was only ever a depth bump and, due
-        // to its ordering-band test, never even fired for the TT move — a true
-        // singular extension asks "is this really the best move here?" and lets
-        // the move under test be challenged by the moves actually searched.
         let tt_move_ext = self.cfg.hash_move_extension()
             && d >= params::TT_MOVE_EXT_MIN_DEPTH
             && !in_check
@@ -428,7 +426,6 @@ impl Ctx<'_> {
         let sing_depth = if tt_move_ext { d.saturating_sub(1) } else { d };
         let tt_cutoff_ok = self.tt_cutoff_ok;
         if tt_move_ext {
-            // The re-search must never answer through the very entry under test.
             self.skip_move = iid_move;
             self.tt_cutoff_ok = false;
         }
@@ -468,20 +465,17 @@ impl Ctx<'_> {
     ///
     /// `pb` is this node's scratch buffer; it is returned to the caller so it
     /// can be put back into the pool even on the early-return paths.
-    /// Shallow capture futility: prune a late, poor-ordered capture whose
-    /// material gain cannot raise `alpha`.
-    #[allow(clippy::too_many_arguments)]
-    fn capture_futility(
-        &self,
-        d: u32,
-        in_check: bool,
-        cur_move: usize,
-        order_score: i32,
-        alpha: i32,
-        static_eval: i32,
-        m: &Move,
-        values: &[i32; 512],
-    ) -> bool {
+    fn capture_futility(&self, p: CapFut<'_>) -> bool {
+        let (d, in_check, cur_move, order_score, alpha, static_eval, m, values) = (
+            p.depth,
+            p.in_check,
+            p.cur_move,
+            p.order_score,
+            p.alpha,
+            p.static_eval,
+            p.m,
+            p.values,
+        );
         if !self.cfg.futility()
             || d > 2
             || in_check
@@ -496,17 +490,8 @@ impl Ctx<'_> {
         static_eval + gain + params::CAPTURE_FUTILITY_MARGIN <= alpha
     }
 
-    /// Generate, score and order the tactical moves; return the capture beam.
-    // Flat inputs from the hot loop; a context struct would add indirection.
-    #[allow(clippy::too_many_arguments)]
-    fn prepare_captures(
-        &self,
-        pb: &mut PlyBuffers,
-        stm: u8,
-        d: u32,
-        iid_move: u32,
-        values: &'static [i32; 512],
-    ) -> usize {
+    fn prepare_captures(&self, pb: &mut PlyBuffers, p: CapPrep) -> usize {
+        let (stm, d, iid_move, values) = (p.stm, p.depth, p.iid_move, p.values);
         crate::attack::generate_captures_bb_into(&mut pb.caps, self.board);
         // A fixed beam prunes a far larger FRACTION of moves at this branching
         // factor (median 944), so scale it with the actual list length.
@@ -596,7 +581,15 @@ impl Ctx<'_> {
         // search. Reference: docx §3.2 Futility Pruning & §4.4 Quiescence.
         // Both lists live in this node's pooled buffer: filling them costs no
         // allocation.
-        let rps_beam = self.prepare_captures(&mut pb, stm, d, iid_move, values);
+        let rps_beam = self.prepare_captures(
+            &mut pb,
+            CapPrep {
+                stm,
+                depth: d,
+                iid_move,
+                values,
+            },
+        );
         // Captures and quiets need independent counters: LMP/LMR must see how
         // many QUIETS were searched, not captures + quiets.
         let mut move_idx = 0usize;
@@ -635,8 +628,8 @@ impl Ctx<'_> {
                 break;
             }
             let m = &pb.caps[idx];
-            if self.capture_futility(
-                d,
+            if self.capture_futility(CapFut {
+                depth: d,
                 in_check,
                 cur_move,
                 order_score,
@@ -644,7 +637,7 @@ impl Ctx<'_> {
                 static_eval,
                 m,
                 values,
-            ) {
+            }) {
                 continue;
             }
             self.board.apply_move(m);
@@ -914,25 +907,41 @@ impl Ctx<'_> {
     }
 }
 
+pub(crate) struct PvsRun<'a> {
+    pub board: &'a mut Board,
+    pub depth: u32,
+    pub alpha: i32,
+    pub beta: i32,
+    pub nodes: &'a mut u64,
+    pub deadline: Option<Instant>,
+    pub ply: u32,
+    pub prev_move: u32,
+    pub stop: &'a AtomicBool,
+    pub pool: &'a mut SearchPool,
+    pub tt: &'a Tt,
+    pub heur: &'a mut Heuristics,
+    pub cfg: SearchConfig,
+}
+
 /// Entry point used by the root search, which owns the stop flag, the scratch
 /// pool, the transposition table and the heuristic tables so all four survive
 /// across moves and iterations.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pvs_with_pool(
-    board: &mut Board,
-    depth: u32,
-    alpha: i32,
-    beta: i32,
-    nodes: &mut u64,
-    deadline: Option<Instant>,
-    ply: u32,
-    prev_move: u32,
-    stop: &AtomicBool,
-    pool: &mut SearchPool,
-    tt: &Tt,
-    heur: &mut Heuristics,
-    cfg: SearchConfig,
-) -> i32 {
+pub(crate) fn pvs_with_pool(run: PvsRun<'_>) -> i32 {
+    let PvsRun {
+        board,
+        depth,
+        alpha,
+        beta,
+        nodes,
+        deadline,
+        ply,
+        prev_move,
+        stop,
+        pool,
+        tt,
+        heur,
+        cfg,
+    } = run;
     let mut ctx = Ctx {
         cfg,
         board,
@@ -976,21 +985,21 @@ mod tests {
         let mut pool = SearchPool::new();
         let mut heur = Heuristics::new();
         let stop = AtomicBool::new(false);
-        pvs_with_pool(
-            &mut board,
-            3,
-            0,
-            1,
-            &mut nodes,
-            None,
+        pvs_with_pool(PvsRun {
+            board: &mut board,
+            depth: 3,
+            alpha: 0,
+            beta: 1,
+            nodes: &mut nodes,
+            deadline: None,
             ply,
-            0,
-            &stop,
-            &mut pool,
-            &tt,
-            &mut heur,
-            SearchConfig::production(),
-        )
+            prev_move: 0,
+            stop: &stop,
+            pool: &mut pool,
+            tt: &tt,
+            heur: &mut heur,
+            cfg: SearchConfig::production(),
+        })
     }
 
     #[test]
@@ -1018,21 +1027,21 @@ mod tests {
         // The deadline is already in the past, so the move loops stop after
         // their first move and only the store guard is under test.
         let deadline = Some(Instant::now());
-        let _ = pvs_with_pool(
-            &mut board,
-            1,
-            -MATE_SCORE - 1,
-            MATE_SCORE + 1,
-            &mut nodes,
+        let _ = pvs_with_pool(PvsRun {
+            board: &mut board,
+            depth: 1,
+            alpha: -MATE_SCORE - 1,
+            beta: MATE_SCORE + 1,
+            nodes: &mut nodes,
             deadline,
-            0,
-            0,
-            &stop,
-            &mut pool,
-            &tt,
-            &mut heur,
-            SearchConfig::production(),
-        );
+            ply: 0,
+            prev_move: 0,
+            stop: &stop,
+            pool: &mut pool,
+            tt: &tt,
+            heur: &mut heur,
+            cfg: SearchConfig::production(),
+        });
         assert!(
             nodes > 1,
             "the node must have searched at least one move (nodes={nodes})"
