@@ -56,25 +56,24 @@ const TECHNIQUES: &[&str] = &[
 
 /// Turn `name` off in `cfg`. `None` when the name is unknown.
 fn disable(cfg: &mut SearchConfig, name: &str) -> Option<()> {
-    let field = match name {
-        "razoring" => &mut cfg.razoring(),
-        "reverse_futility" => &mut cfg.reverse_futility(),
-        "futility" => &mut cfg.futility(),
-        "null_move_pruning" => &mut cfg.null_move_pruning(),
-        "static_eval_prune" => &mut cfg.static_eval_prune(),
-        "transposition_table" => &mut cfg.transposition_table(),
-        "killer_moves" => &mut cfg.killer_moves(),
-        "history_heuristic" => &mut cfg.history_heuristic(),
-        "counter_moves" => &mut cfg.counter_moves(),
-        "internal_iterative_deepening" => &mut cfg.internal_iterative_deepening(),
-        "late_move_reductions" => &mut cfg.late_move_reductions(),
-        "late_move_pruning" => &mut cfg.late_move_pruning(),
-        "capture_beam" => &mut cfg.capture_beam(),
-        "hash_move_extension" => &mut cfg.hash_move_extension(),
-        "quiescence" => &mut cfg.quiescence(),
+    match name {
+        "razoring" => cfg.set_razoring(false),
+        "reverse_futility" => cfg.set_reverse_futility(false),
+        "futility" => cfg.set_futility(false),
+        "null_move_pruning" => cfg.set_null_move_pruning(false),
+        "static_eval_prune" => cfg.set_static_eval_prune(false),
+        "transposition_table" => cfg.set_transposition_table(false),
+        "killer_moves" => cfg.set_killer_moves(false),
+        "history_heuristic" => cfg.set_history_heuristic(false),
+        "counter_moves" => cfg.set_counter_moves(false),
+        "internal_iterative_deepening" => cfg.set_internal_iterative_deepening(false),
+        "late_move_reductions" => cfg.set_late_move_reductions(false),
+        "late_move_pruning" => cfg.set_late_move_pruning(false),
+        "capture_beam" => cfg.set_capture_beam(false),
+        "hash_move_extension" => cfg.set_hash_move_extension(false),
+        "quiescence" => cfg.set_quiescence(false),
         _ => return None,
-    };
-    *field = false;
+    }
     Some(())
 }
 
