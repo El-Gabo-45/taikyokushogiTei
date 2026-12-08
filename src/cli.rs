@@ -399,7 +399,17 @@ fn cmd_go(
     threads: usize,
 ) -> taikyokushogi::SearchResult {
     opt.sync_network(board);
-    let r = board.search_with_info(&mut opt.searcher, depth, movetime, threads, None);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let r = board.search_with_info(
+        &mut opt.searcher,
+        threads,
+        taikyokushogi::search::StopSearch {
+            depth,
+            time_limit_ms: movetime,
+            stop: &stop,
+            on_iter: None,
+        },
+    );
     match &r.best_move {
         Some(m) => {
             // igui victims and lion mid-capture squares are not visible in
@@ -450,12 +460,16 @@ fn engine_turn(board: &mut Board, opt: &mut Options) -> Option<String> {
         return None;
     }
     opt.sync_network(board);
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let r = board.search_with_info(
         &mut opt.searcher,
-        opt.depth,
-        opt.movetime,
         opt.threads,
-        None,
+        taikyokushogi::search::StopSearch {
+            depth: opt.depth,
+            time_limit_ms: opt.movetime,
+            stop: &stop,
+            on_iter: None,
+        },
     );
     if let Some(m) = r.best_move {
         let name = move_name(&m);
@@ -854,7 +868,17 @@ fn debug_move(board: &Board, token: &str, depth: u32, opt: &Options) {
 
     let mut searcher = Searcher::with_config(opt.cfg);
     let _ = searcher.set_hash_mb(opt.hash_mb);
-    let result = after.search_with_info(&mut searcher, search_depth, opt.movetime, 1, None);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let result = after.search_with_info(
+        &mut searcher,
+        1,
+        taikyokushogi::search::StopSearch {
+            depth: search_depth,
+            time_limit_ms: opt.movetime,
+            stop: &stop,
+            on_iter: None,
+        },
+    );
     println!(
         "reply search:       depth {search_depth}  score {:+} for mover  nodes {}  {}ms",
         -result.score, result.nodes, result.time_ms
@@ -1036,22 +1060,26 @@ fn debug_search(board: &mut Board, depth: u32, opt: &mut Options) {
         depth, opt.movetime, opt.threads, config
     );
     opt.sync_network(board);
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let result = board.search_with_info(
         &mut opt.searcher,
-        depth,
-        opt.movetime,
         opt.threads,
-        Some(&mut |it| {
-            println!(
-                "depth {:>2}  score {:+7}  nodes {:>10}  time {:>6}ms  hashfull {:>4}  best {}",
-                it.depth,
-                it.score,
-                it.nodes,
-                it.time_ms,
-                it.hashfull,
-                it.best_move.as_ref().map_or_else(|| "-".into(), move_name)
-            );
-        }),
+        taikyokushogi::search::StopSearch {
+            depth,
+            time_limit_ms: opt.movetime,
+            stop: &stop,
+            on_iter: Some(&mut |it: &taikyokushogi::search::IterInfo| {
+                println!(
+                    "depth {:>2}  score {:+7}  nodes {:>10}  time {:>6}ms  hashfull {:>4}  best {}",
+                    it.depth,
+                    it.score,
+                    it.nodes,
+                    it.time_ms,
+                    it.hashfull,
+                    it.best_move.as_ref().map_or_else(|| "-".into(), move_name)
+                );
+            }),
+        },
     );
     println!(
         "best: {}  score {:+}  nodes {}  {}ms",

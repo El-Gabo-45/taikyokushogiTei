@@ -260,9 +260,9 @@ impl CaptureGen<'_> {
                     PushCtx {
                         from: sq as u16,
                         to: nsq as u16,
-                        pt: pt,
-                        color: color,
-                        target: target,
+                        pt,
+                        color,
+                        target,
                     },
                 );
             }
@@ -295,9 +295,9 @@ impl CaptureGen<'_> {
                             IguiPushCtx {
                                 from: sq as u16,
                                 victim_sq: nsq,
-                                pt: pt,
-                                color: color,
-                                target: target,
+                                pt,
+                                color,
+                                target,
                             },
                         );
                     }
@@ -399,21 +399,35 @@ struct IguiPushCtx {
     target: Cell,
 }
 
+fn hook_turn_dirs(mv: &Movement, d: usize) -> &'static [usize] {
+    match mv.hook {
+        Some(HookType::Orthogonal) => {
+            if d == N || d == S {
+                &HOOK_ORTHO_NS
+            } else {
+                &HOOK_ORTHO_EW
+            }
+        }
+        Some(HookType::Diagonal) => match d {
+            NE => &HOOK_TURN_NE,
+            SE => &HOOK_TURN_SE,
+            SW => &HOOK_TURN_SW,
+            NW => &HOOK_TURN_NW,
+            _ => &[],
+        },
+        None => &[],
+    }
+}
+
 fn gen_hook_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let dirs: &[usize] = match mv.hook {
         Some(HookType::Orthogonal) => &[N, E, S, W],
         Some(HookType::Diagonal) => &[NE, SE, SW, NW],
         None => return,
     };
     for &d in dirs {
-        let ray = rt.ray_for_color(sq, d, color);
-        for &mid_sq in ray {
+        for &mid_sq in rt.ray_for_color(sq, d, color) {
             let mid = mid_sq as usize;
             let target = board.cells[mid];
             if target != EMPTY_CELL {
@@ -423,34 +437,16 @@ fn gen_hook_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                         PushCtx {
                             from: sq as u16,
                             to: mid_sq,
-                            pt: pt,
-                            color: color,
-                            target: target,
+                            pt,
+                            color,
+                            target,
                         },
                     );
                 }
                 break;
             }
-            let turn_dirs: &[usize] = match mv.hook {
-                Some(HookType::Orthogonal) => {
-                    if d == N || d == S {
-                        &HOOK_ORTHO_NS
-                    } else {
-                        &HOOK_ORTHO_EW
-                    }
-                }
-                Some(HookType::Diagonal) => match d {
-                    NE => &HOOK_TURN_NE,
-                    SE => &HOOK_TURN_SE,
-                    SW => &HOOK_TURN_SW,
-                    NW => &HOOK_TURN_NW,
-                    _ => &[],
-                },
-                None => &[],
-            };
-            for &td in turn_dirs {
-                let turn_ray = rt.ray_for_color(mid, td, color);
-                for &tsq in turn_ray {
+            for &td in hook_turn_dirs(mv, d) {
+                for &tsq in rt.ray_for_color(mid, td, color) {
                     let t = board.cells[tsq as usize];
                     if t == EMPTY_CELL {
                         continue;
@@ -461,12 +457,11 @@ fn gen_hook_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                             PushCtx {
                                 from: sq as u16,
                                 to: tsq,
-                                pt: pt,
-                                color: color,
+                                pt,
+                                color,
                                 target: t,
                             },
                         );
-                        break;
                     }
                     break;
                 }
@@ -484,11 +479,7 @@ fn gen_hook_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// Pure movement to an empty square with no captures is left to the quiet
 /// stage, which indexes these moves by `caps_value == 0`.
 fn gen_range_capture_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
+    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
     let rt = ctx.rt;
     // Reuse the canonical generator so promotion variants and `caps_value`
     // stay identical to the full move list. The old copy here skipped every
@@ -526,11 +517,7 @@ fn gen_range_capture_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Mov
 /// mid-captures (capture a piece on the way to a second target). This
 /// eliminates the slow fallback to movegen for lions.
 fn gen_lion_captures(ctx: AreaCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
+    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
     let r = sq_row(sq) as i32;
     let c = sq_col(sq) as i32;
 
@@ -554,8 +541,8 @@ fn gen_lion_captures(ctx: AreaCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: sq1 as u16,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: t1,
                 },
             );
@@ -596,8 +583,8 @@ fn gen_lion_captures(ctx: AreaCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                         PushCtx {
                             from: sq as u16,
                             to: sq2 as u16,
-                            pt: pt,
-                            color: color,
+                            pt,
+                            color,
                             target: t2,
                         },
                     );
@@ -614,13 +601,15 @@ fn can_promote(pt: u16) -> bool {
 
 #[inline]
 fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let rt = ctx.rt;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let dir = ctx.dir;
-    let max_range = ctx.max_range;
+    let (board, rt, sq, pt, color, dir, max_range) = (
+        ctx.board,
+        ctx.rt,
+        ctx.sq,
+        ctx.pt,
+        ctx.color,
+        ctx.dir,
+        ctx.max_range,
+    );
     let ray = rt.ray_for_color(sq, dir, color);
     let limit = if max_range == 0 {
         ray.len()
@@ -638,8 +627,8 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                     PushCtx {
                         from: sq as u16,
                         to: rsq as u16,
-                        pt: pt,
-                        color: color,
+                        pt,
+                        color,
                         target: EMPTY_CELL,
                     },
                 );
@@ -650,9 +639,9 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: rsq as u16,
-                    pt: pt,
-                    color: color,
-                    target: target,
+                    pt,
+                    color,
+                    target,
                 },
             );
             break;
@@ -665,12 +654,7 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// Fast path for a single non-special piece. Generates jump/step/slide/area/
 /// igui moves into `moves` using the flat template `tmpl`.
 pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let tmpl = ctx.tmpl;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
     let sq_r = sq_row(sq) as i32;
     let sq_c = sq_col(sq) as i32;
 
@@ -688,8 +672,8 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: nsq as u16,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: EMPTY_CELL,
                 },
             );
@@ -699,9 +683,9 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: nsq as u16,
-                    pt: pt,
-                    color: color,
-                    target: target,
+                    pt,
+                    color,
+                    target,
                 },
             );
         }
@@ -732,9 +716,9 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                         IguiPushCtx {
                             from: sq as u16,
                             victim_sq: nsq,
-                            pt: pt,
-                            color: color,
-                            target: target,
+                            pt,
+                            color,
+                            target,
                         },
                     );
                 }
@@ -785,13 +769,15 @@ fn push_move_igui(moves: &mut Vec<crate::types::Move>, ctx: IguiPushCtx) {
 
 #[inline]
 fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let rt = ctx.rt;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let dir = ctx.dir;
-    let max_range = ctx.max_range;
+    let (board, rt, sq, pt, color, dir, max_range) = (
+        ctx.board,
+        ctx.rt,
+        ctx.sq,
+        ctx.pt,
+        ctx.color,
+        ctx.dir,
+        ctx.max_range,
+    );
     let ray = rt.ray_for_color(sq, dir, color);
     let limit = if max_range == 0 {
         ray.len()
@@ -807,8 +793,8 @@ fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: rsq as u16,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: EMPTY_CELL,
                 },
             );
@@ -818,9 +804,9 @@ fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: rsq as u16,
-                    pt: pt,
-                    color: color,
-                    target: target,
+                    pt,
+                    color,
+                    target,
                 },
             );
             break;
@@ -834,13 +820,15 @@ fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// first occupied square of either color, never emits captures.
 #[inline]
 fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let rt = ctx.rt;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let dir = ctx.dir;
-    let max_range = ctx.max_range;
+    let (board, rt, sq, pt, color, dir, max_range) = (
+        ctx.board,
+        ctx.rt,
+        ctx.sq,
+        ctx.pt,
+        ctx.color,
+        ctx.dir,
+        ctx.max_range,
+    );
     let ray = rt.ray_for_color(sq, dir, color);
     let limit = if max_range == 0 {
         ray.len()
@@ -856,8 +844,8 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                 PushCtx {
                     from: sq as u16,
                     to: rsq as u16,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: EMPTY_CELL,
                 },
             );
@@ -874,12 +862,7 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// stage (Stage 2) so it does not regenerate captures already searched in
 /// Stage 1.
 pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let tmpl = ctx.tmpl;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
     let sq_r = sq_row(sq) as i32;
     let sq_c = sq_col(sq) as i32;
 
@@ -898,8 +881,8 @@ pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) 
                 PushCtx {
                     from: sq as u16,
                     to: nsq as u16,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: EMPTY_CELL,
                 },
             );

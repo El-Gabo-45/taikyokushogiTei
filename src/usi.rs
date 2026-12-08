@@ -857,16 +857,18 @@ impl UsiEngine {
                 let (ld, ln, lt) = (last_depth.clone(), last_nodes.clone(), last_time.clone());
                 let result = searcher.search_threads_with_stop(
                     &mut board.inner,
-                    depth,
-                    budget_ms,
                     threads,
-                    &stop_thread,
-                    Some(&mut move |info: &IterInfo| {
-                        ld.store(info.depth, Ordering::Relaxed);
-                        ln.store(info.nodes, Ordering::Relaxed);
-                        lt.store(info.time_ms, Ordering::Relaxed);
-                        sink_iter.send(&format_info(info));
-                    }),
+                    crate::search::StopSearch {
+                        depth,
+                        time_limit_ms: budget_ms,
+                        stop: &stop_thread,
+                        on_iter: Some(&mut move |info: &IterInfo| {
+                            ld.store(info.depth, Ordering::Relaxed);
+                            ln.store(info.nodes, Ordering::Relaxed);
+                            lt.store(info.time_ms, Ordering::Relaxed);
+                            sink_iter.send(&format_info(info));
+                        }),
+                    },
                 );
                 if !silent_thread.load(Ordering::Relaxed) {
                     if multipv > 1 {

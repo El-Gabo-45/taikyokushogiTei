@@ -1138,26 +1138,13 @@ impl Board {
     /// `on_iter` receives one [`search::IterInfo`] after every completed
     /// deepening iteration (debug tooling and protocol front-ends use this to
     /// trace the search while it runs). Pass `None` for no callback.
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
     pub fn search_with_info(
         &mut self,
         searcher: &mut search::Searcher,
-        depth: u32,
-        time_limit_ms: u64,
         threads: usize,
-        on_iter: IterCallback<'_>,
+        req: crate::search::StopSearch<'_, '_>,
     ) -> SearchResult {
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let r = searcher.search_threads_with_stop(
-            &mut self.inner,
-            depth,
-            time_limit_ms,
-            threads,
-            &stop,
-            on_iter,
-        );
+        let r = searcher.search_threads_with_stop(&mut self.inner, threads, req);
         SearchResult {
             best_move: r.best_move.map(|m| Move { inner: m }),
             score: r.score,

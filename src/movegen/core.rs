@@ -150,12 +150,8 @@ pub fn generate_pseudo_legal_moves(board: &Board) -> Vec<Move> {
 /// nodes the buffer already has capacity and nothing is allocated at all.
 pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
     moves.clear();
-    let color = board.side_to_move;
-    let c = color as usize;
-    let rt = ray_table();
-    let jt = jump_table();
-    let t = crate::attack::templates();
-
+    let (color, c) = (board.side_to_move, board.side_to_move as usize);
+    let (rt, jt, t) = (ray_table(), jump_table(), crate::attack::templates());
     for i in 0..board.piece_list_len[c] {
         let sq = board.piece_list[c][i] as usize;
         if sq == INVALID_SQ as usize {
@@ -165,16 +161,8 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
         if cell == EMPTY_CELL {
             continue;
         }
-        let pt = cell_piece(cell);
-        let start = moves.len();
+        let (pt, start) = (cell_piece(cell), moves.len());
         let tmpl = &t[(pt as usize).min(511)][color as usize];
-
-        // Fast path: pure jumps/steps/slides/area/igui.
-        //
-        // `fast_piece` can emit duplicate destinations when area steps overlap
-        // with regular jumps (both are flattened into `tmpl.jumps`), so the
-        // dedup pass is still required. With `Move: Copy` the compaction is a
-        // plain word copy — no `.clone()` per element.
         if tmpl.valid {
             crate::attack::fast_piece(
                 crate::attack::FastCtx {
@@ -187,81 +175,17 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
                 },
                 moves,
             );
-            dedup_piece_range(moves, start);
-            continue;
-        }
-
-        // Fallback: special pieces need the original movement logic.
-        let mv = pieces::movement(pt);
-
-        gen_slides(
-            SlideCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-                rt,
-            },
-            moves,
-        );
-        gen_jumps_fast(
-            JumpCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-                jt,
-            },
-            moves,
-        );
-
-        if mv.hook.is_some() {
-            gen_hooks(
-                SlideCtx {
+        } else {
+            let mv = pieces::movement(pt);
+            gen_special(
+                GenCtx {
                     board,
                     sq,
                     pt,
                     color,
                     mv,
                     rt,
-                },
-                moves,
-            );
-        }
-        if mv.area > 0 {
-            gen_area(
-                AreaCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                },
-                moves,
-            );
-        }
-        if !mv.range_capture.is_empty() {
-            gen_range_capture(
-                SlideCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                    rt,
-                },
-                moves,
-            );
-        }
-        if mv.igui {
-            gen_igui(
-                PieceCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
+                    jt,
                 },
                 moves,
             );
@@ -281,12 +205,8 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
 /// only — special pieces are rare on the board so the cost is negligible.
 pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
     moves.clear();
-    let color = board.side_to_move;
-    let c = color as usize;
-    let rt = ray_table();
-    let jt = jump_table();
-    let t = crate::attack::templates();
-
+    let (color, c) = (board.side_to_move, board.side_to_move as usize);
+    let (rt, jt, t) = (ray_table(), jump_table(), crate::attack::templates());
     for i in 0..board.piece_list_len[c] {
         let sq = board.piece_list[c][i] as usize;
         if sq == INVALID_SQ as usize {
@@ -296,10 +216,8 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
         if cell == EMPTY_CELL {
             continue;
         }
-        let pt = cell_piece(cell);
-        let start = moves.len();
+        let (pt, start) = (cell_piece(cell), moves.len());
         let tmpl = &t[(pt as usize).min(511)][color as usize];
-
         if tmpl.valid {
             crate::attack::fast_piece_quiets(
                 crate::attack::FastCtx {
@@ -312,101 +230,22 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
                 },
                 moves,
             );
-            continue;
-        }
-
-        // Fallback: special pieces — generate all moves, then compact quiets.
-        let mv = pieces::movement(pt);
-        gen_slides(
-            SlideCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-                rt,
-            },
-            moves,
-        );
-        gen_jumps_fast(
-            JumpCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-                jt,
-            },
-            moves,
-        );
-        if mv.hook.is_some() {
-            gen_hooks(
-                SlideCtx {
+        } else {
+            let mv = pieces::movement(pt);
+            gen_special_quiets(
+                GenCtx {
                     board,
                     sq,
                     pt,
                     color,
                     mv,
                     rt,
+                    jt,
                 },
                 moves,
             );
         }
-        if mv.area > 0 {
-            gen_area(
-                AreaCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                },
-                moves,
-            );
-        }
-        if !mv.range_capture.is_empty() {
-            gen_range_capture(
-                SlideCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                    rt,
-                },
-                moves,
-            );
-        }
-        if mv.igui {
-            gen_igui(
-                PieceCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                },
-                moves,
-            );
-        }
-        // Compact: keep only quiets (no landing/mid capture and no
-        // intermediate range captures). A range-capture move that lands on an
-        // empty square after flying over pieces has `caps_value != 0`; it is
-        // tactical and is searched in Stage 1. A pure range move to an empty
-        // square has `caps_value == 0` and must stay here: excluding every
-        // `range_cap` move used to hide all non-capturing Great General /
-        // Vice General / Flying General moves from the search.
-        // `Move` is Copy so this is a plain word copy, no clone.
-        let mut write = start;
-        for read in start..moves.len() {
-            let m = moves[read];
-            if m.captured_piece == 0 && m.mid_piece == 0 && m.caps_value == 0 {
-                if write != read {
-                    moves[write] = m;
-                }
-                write += 1;
-            }
-        }
-        moves.truncate(write);
+        dedup_piece_range(moves, start);
     }
 }
 
@@ -426,11 +265,8 @@ pub fn generate_legal_moves(board: &Board) -> Vec<Move> {
 /// never allocates).
 pub fn generate_pseudo_legal_captures_into(moves: &mut Vec<Move>, board: &Board) {
     moves.clear();
-    let color = board.side_to_move;
-    let c = color as usize;
-    let rt = ray_table();
-    let jt = jump_table();
-
+    let (color, c) = (board.side_to_move, board.side_to_move as usize);
+    let (rt, jt, t) = (ray_table(), jump_table(), crate::attack::templates());
     for i in 0..board.piece_list_len[c] {
         let sq = board.piece_list[c][i] as usize;
         if sq == INVALID_SQ as usize {
@@ -440,78 +276,34 @@ pub fn generate_pseudo_legal_captures_into(moves: &mut Vec<Move>, board: &Board)
         if cell == EMPTY_CELL {
             continue;
         }
-        let pt = cell_piece(cell);
-        let start = moves.len();
-        let mv = pieces::movement(pt);
-
-        gen_slides_captures(
-            SlideCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-                rt,
-            },
-            moves,
-        );
-        gen_jumps_captures(
-            JumpCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-                jt,
-            },
-            moves,
-        );
-
-        if mv.hook.is_some() {
-            gen_hooks_captures(
-                SlideCtx {
+        let (pt, start) = (cell_piece(cell), moves.len());
+        let tmpl = &t[(pt as usize).min(511)][color as usize];
+        if tmpl.valid {
+            crate::attack::fast_piece(
+                crate::attack::FastCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    tmpl,
+                    rt,
+                },
+                moves,
+            );
+            let first =
+                moves[start..].partition_point(|m| m.caps_value != 0 || m.captured_piece != 0);
+            moves.truncate(start + first);
+        } else {
+            let mv = pieces::movement(pt);
+            gen_special_captures(
+                GenCtx {
                     board,
                     sq,
                     pt,
                     color,
                     mv,
                     rt,
-                },
-                moves,
-            );
-        }
-        if mv.area > 0 {
-            gen_area_captures(
-                AreaCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                },
-                moves,
-            );
-        }
-        if !mv.range_capture.is_empty() {
-            gen_range_capture(
-                SlideCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                    rt,
-                },
-                moves,
-            );
-        }
-        if mv.igui {
-            gen_igui(
-                PieceCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
+                    jt,
                 },
                 moves,
             );
@@ -558,13 +350,199 @@ struct PieceCtx<'a> {
     pt: u16,
     color: u8,
 }
+
+#[derive(Clone, Copy)]
+struct GenCtx<'a> {
+    board: &'a Board,
+    sq: usize,
+    pt: u16,
+    color: u8,
+    mv: &'a Movement,
+    rt: &'a RayTable,
+    jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
+}
+
+fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
+    let GenCtx {
+        board,
+        sq,
+        pt,
+        color,
+        mv,
+        rt,
+        jt,
+    } = ctx;
+    let s = SlideCtx {
+        board,
+        sq,
+        pt,
+        color,
+        mv,
+        rt,
+    };
+    gen_slides(s, moves);
+    gen_jumps_fast(
+        JumpCtx {
+            board,
+            sq,
+            pt,
+            color,
+            mv,
+            jt,
+        },
+        moves,
+    );
+    if mv.hook.is_some() {
+        gen_hooks(s, moves);
+    }
+    if mv.area > 0 {
+        gen_area(
+            AreaCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+            },
+            moves,
+        );
+    }
+    if !mv.range_capture.is_empty() {
+        gen_range_capture(s, moves);
+    }
+    if mv.igui {
+        gen_igui(
+            PieceCtx {
+                board,
+                sq,
+                pt,
+                color,
+            },
+            moves,
+        );
+    }
+}
+
+fn gen_special_captures(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
+    let GenCtx {
+        board,
+        sq,
+        pt,
+        color,
+        mv,
+        rt,
+        jt,
+    } = ctx;
+    let s = SlideCtx {
+        board,
+        sq,
+        pt,
+        color,
+        mv,
+        rt,
+    };
+    gen_slides_captures(s, moves);
+    gen_jumps_captures(
+        JumpCtx {
+            board,
+            sq,
+            pt,
+            color,
+            mv,
+            jt,
+        },
+        moves,
+    );
+    if mv.hook.is_some() {
+        gen_hooks_captures(s, moves);
+    }
+    if mv.area > 0 {
+        gen_area_captures(
+            AreaCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+            },
+            moves,
+        );
+    }
+    if !mv.range_capture.is_empty() {
+        gen_range_capture(s, moves);
+    }
+    if mv.igui {
+        gen_igui(
+            PieceCtx {
+                board,
+                sq,
+                pt,
+                color,
+            },
+            moves,
+        );
+    }
+}
+
+fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
+    let GenCtx {
+        board,
+        sq,
+        pt,
+        color,
+        mv,
+        rt,
+        jt,
+    } = ctx;
+    let s = SlideCtx {
+        board,
+        sq,
+        pt,
+        color,
+        mv,
+        rt,
+    };
+    gen_slides(s, moves);
+    gen_jumps_fast(
+        JumpCtx {
+            board,
+            sq,
+            pt,
+            color,
+            mv,
+            jt,
+        },
+        moves,
+    );
+    if mv.hook.is_some() {
+        gen_hooks(s, moves);
+    }
+    if mv.area > 0 {
+        gen_area(
+            AreaCtx {
+                board,
+                sq,
+                pt,
+                color,
+                mv,
+            },
+            moves,
+        );
+    }
+    if mv.igui {
+        gen_igui(
+            PieceCtx {
+                board,
+                sq,
+                pt,
+                color,
+            },
+            moves,
+        );
+    }
+}
 fn gen_slides_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     for &(dir, max_range) in &mv.slides {
         let ray = rt.ray_for_color(sq, dir as usize, color);
         let limit = if max_range == 0 {
@@ -610,12 +588,7 @@ fn gen_slides_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
 }
 
 fn gen_jumps_captures(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let jt = ctx.jt;
+    let (board, sq, pt, color, mv, jt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.jt);
     if mv.jumps.is_empty() {
         return;
     }
@@ -632,9 +605,9 @@ fn gen_jumps_captures(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
                 AddMoveCtx {
                     from: sq as u16,
                     to: nsq,
-                    pt: pt,
-                    color: color,
-                    target: target,
+                    pt,
+                    color,
+                    target,
                 },
             );
         }
@@ -642,12 +615,7 @@ fn gen_jumps_captures(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
 }
 
 fn gen_hooks_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let dirs: &[usize] = match mv.hook {
         Some(HookType::Orthogonal) => &[N, E, S, W],
         Some(HookType::Diagonal) => &[NE, SE, SW, NW],
@@ -666,9 +634,9 @@ fn gen_hooks_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                         AddMoveCtx {
                             from: sq as u16,
                             to: mid_sq,
-                            pt: pt,
-                            color: color,
-                            target: target,
+                            pt,
+                            color,
+                            target,
                         },
                     );
                 }
@@ -704,8 +672,8 @@ fn gen_hooks_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                             AddMoveCtx {
                                 from: sq as u16,
                                 to: tsq,
-                                pt: pt,
-                                color: color,
+                                pt,
+                                color,
                                 target: t,
                             },
                         );
@@ -718,11 +686,7 @@ fn gen_hooks_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
 }
 
 fn gen_area_captures(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
+    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
     let r = sq_row(sq) as i32;
     let c = sq_col(sq) as i32;
 
@@ -745,8 +709,8 @@ fn gen_area_captures(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
                 AddMoveCtx {
                     from: sq as u16,
                     to: sq1 as u16,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: t1,
                 },
             );
@@ -865,12 +829,7 @@ pub fn add_move(moves: &mut Vec<Move>, ctx: AddMoveCtx) {
 }
 
 fn gen_slides(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     for &(dir, max_range) in &mv.slides {
         let ray = rt.ray_for_color(sq, dir as usize, color);
         let limit = if max_range == 0 {
@@ -914,12 +873,7 @@ fn gen_slides(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
 
 /// Fast jump generation using precomputed destination table.
 fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let jt = ctx.jt;
+    let (board, sq, pt, color, mv, jt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.jt);
     if mv.jumps.is_empty() {
         return;
     }
@@ -936,8 +890,8 @@ fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
                 AddMoveCtx {
                     from: sq as u16,
                     to: nsq,
-                    pt: pt,
-                    color: color,
+                    pt,
+                    color,
                     target: EMPTY_CELL,
                 },
             );
@@ -947,31 +901,43 @@ fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
                 AddMoveCtx {
                     from: sq as u16,
                     to: nsq,
-                    pt: pt,
-                    color: color,
-                    target: target,
+                    pt,
+                    color,
+                    target,
                 },
             );
         }
     }
 }
 
+fn hook_turn_dirs(mv: &Movement, d: usize) -> &'static [usize] {
+    match mv.hook {
+        Some(HookType::Orthogonal) => {
+            if d == N || d == S {
+                &HOOK_ORTHO_NS
+            } else {
+                &HOOK_ORTHO_EW
+            }
+        }
+        Some(HookType::Diagonal) => match d {
+            NE => &HOOK_TURN_NE,
+            SE => &HOOK_TURN_SE,
+            SW => &HOOK_TURN_SW,
+            NW => &HOOK_TURN_NW,
+            _ => &[],
+        },
+        None => &[],
+    }
+}
 fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let dirs: &[usize] = match mv.hook {
         Some(HookType::Orthogonal) => &[N, E, S, W],
         Some(HookType::Diagonal) => &[NE, SE, SW, NW],
         None => return,
     };
-
     for &d in dirs {
-        let ray = rt.ray_for_color(sq, d, color);
-        for &mid_sq in ray {
+        for &mid_sq in rt.ray_for_color(sq, d, color) {
             let mid = mid_sq as usize;
             let target = board.cells[mid];
             if target != EMPTY_CELL {
@@ -981,34 +947,16 @@ fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                         AddMoveCtx {
                             from: sq as u16,
                             to: mid_sq,
-                            pt: pt,
-                            color: color,
-                            target: target,
+                            pt,
+                            color,
+                            target,
                         },
                     );
                 }
                 break;
             }
-            let turn_dirs: &[usize] = match mv.hook {
-                Some(HookType::Orthogonal) => {
-                    if d == N || d == S {
-                        &HOOK_ORTHO_EW
-                    } else {
-                        &HOOK_ORTHO_NS
-                    }
-                }
-                Some(HookType::Diagonal) => match d {
-                    NE => &HOOK_TURN_NE,
-                    SE => &HOOK_TURN_SE,
-                    SW => &HOOK_TURN_SW,
-                    NW => &HOOK_TURN_NW,
-                    _ => &[],
-                },
-                None => &[],
-            };
-            for &td in turn_dirs {
-                let turn_ray = rt.ray_for_color(mid, td, color);
-                for &tsq in turn_ray {
+            for &td in hook_turn_dirs(mv, d) {
+                for &tsq in rt.ray_for_color(mid, td, color) {
                     let t = board.cells[tsq as usize];
                     if t == EMPTY_CELL {
                         add_move(
@@ -1016,24 +964,24 @@ fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                             AddMoveCtx {
                                 from: sq as u16,
                                 to: tsq,
-                                pt: pt,
-                                color: color,
+                                pt,
+                                color,
                                 target: EMPTY_CELL,
                             },
                         );
-                    } else if cell_color(t) != color {
-                        add_move(
-                            moves,
-                            AddMoveCtx {
-                                from: sq as u16,
-                                to: tsq,
-                                pt: pt,
-                                color: color,
-                                target: t,
-                            },
-                        );
-                        break;
                     } else {
+                        if cell_color(t) != color {
+                            add_move(
+                                moves,
+                                AddMoveCtx {
+                                    from: sq as u16,
+                                    to: tsq,
+                                    pt,
+                                    color,
+                                    target: t,
+                                },
+                            );
+                        }
                         break;
                     }
                 }
@@ -1043,11 +991,7 @@ fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
 }
 
 fn gen_area(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
+    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
     let r = sq_row(sq) as i32;
     let c = sq_col(sq) as i32;
 
@@ -1069,8 +1013,8 @@ fn gen_area(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
             AddMoveCtx {
                 from: sq as u16,
                 to: sq1 as u16,
-                pt: pt,
-                color: color,
+                pt,
+                color,
                 target: t1,
             },
         );
@@ -1215,12 +1159,7 @@ fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
 }
 
 pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
-    let mv = ctx.mv;
-    let rt = ctx.rt;
+    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let piece_rank = pieces::rank(pt);
     let from_in_zone = in_promo_zone(sq, color);
 
@@ -1283,10 +1222,7 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
 }
 
 fn gen_igui(ctx: PieceCtx<'_>, moves: &mut Vec<Move>) {
-    let board = ctx.board;
-    let sq = ctx.sq;
-    let pt = ctx.pt;
-    let color = ctx.color;
+    let (board, sq, pt, color) = (ctx.board, ctx.sq, ctx.pt, ctx.color);
     for d in 0..NUM_DIRS {
         if let Some(nsq) = step_sq(sq, d, color) {
             let target = board.cells[nsq];

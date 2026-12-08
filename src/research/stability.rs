@@ -38,12 +38,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     let mut searcher = crate::search::Searcher::new();
     let mut ladder: Vec<crate::search::IterInfo> = Vec::new();
+    let stop = std::sync::atomic::AtomicBool::new(false);
     let result = board.search_with_info(
         &mut searcher,
-        depth,
-        time_ms,
         1,
-        Some(&mut |it| ladder.push(it.clone())),
+        crate::search::StopSearch {
+            depth,
+            time_limit_ms: time_ms,
+            stop: &stop,
+            on_iter: Some(&mut |it: &crate::search::IterInfo| ladder.push(it.clone())),
+        },
     );
 
     print_ladder(&ladder, &result, &board, net.is_some());
@@ -145,12 +149,16 @@ mod tests {
         let mut board = crate::Board::initial();
         let mut searcher = crate::search::Searcher::new();
         let mut ladder: Vec<crate::search::IterInfo> = Vec::new();
+        let stop = std::sync::atomic::AtomicBool::new(false);
         let result = board.search_with_info(
             &mut searcher,
-            2,
-            0,
             1,
-            Some(&mut |it| ladder.push(it.clone())),
+            crate::search::StopSearch {
+                depth: 2,
+                time_limit_ms: 0,
+                stop: &stop,
+                on_iter: Some(&mut |it: &crate::search::IterInfo| ladder.push(it.clone())),
+            },
         );
         assert!(!ladder.is_empty(), "at least one iteration completes");
         assert!(ladder[0].depth >= 1);
