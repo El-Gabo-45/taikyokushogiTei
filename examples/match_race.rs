@@ -35,13 +35,17 @@
 //! Positional args:  games [depthA] [depthB] [`time_ms`] [`opening_plies`]
 //! Optional flags:   netA=PATH    side A uses this NNUE network (TKN1 file)
 //!                   netB=PATH    side B uses this NNUE network
+//!                   nodes=N      node budget per move for both sides
+//!                                (overrides the positional time limit, so
+//!                                results no longer depend on machine speed)
 //!                   sprt=elo0:elo1   run a GSPRT (alpha=0.05, beta=0.10)
 //!
 //! Examples:
 //!   # depth 3 vs depth 2, 100 games, Elo + CI every 10 games
 //!   cargo run --release --example `match_race` -- 100 3 2 2000 6
-//!   # SPRT test: is depth 3 >= +10 Elo over depth 2?
-//!   cargo run --release --example `match_race` -- 400 3 2 2000 6 sprt=0:10
+//!   # SPRT test: is depth 3 >= +50 Elo over depth 2?
+//!   cargo run --release --example `match_race` -- 400 3 2 0 6 nodes=100000 sprt=0:50
+//!   # Same, but with an exact node budget instead of a wall clock.
 //!   # handcrafted (A) vs NNUE (B)
 //!   cargo run --release --example `match_race` -- 100 3 3 2000 6 netB=nets/net.tkn
 //!   # two different networks head to head
@@ -49,7 +53,12 @@
 //!
 //! The game results are deterministic (seeded LCG), so a given invocation
 //! is reproducible. For publishable claims use the SPRT mode with standard
-//! bounds (elo0=0, elo1=10, alpha=0.05, beta=0.10) and many games.
+//! bounds (elo0=0, elo1=50, alpha=0.05, beta=0.10) and many games.
+//!
+//! Exit codes (for unattended loops):
+//!   0  H1 accepted / no SPRT requested (the normal match finished)
+//!   1  H0 accepted (the challenger is not stronger)
+//!   3  inconclusive: games exhausted before either bound was crossed
 
 use taikyokushogi::{Board, GameResult};
 
@@ -133,6 +142,7 @@ struct Config {
     name: &'static str,
     depth: u32,
     time_ms: u64,
+    nodes: u64,
     net: Option<std::sync::Arc<taikyokushogi::Network>>,
 }
 
@@ -183,7 +193,12 @@ fn play_game(game: usize, cfg_black: &Config, cfg_white: &Config, opening_plies:
             cfg_white
         };
         board.set_network(cfg.net.clone());
-        let r = board.search(cfg.depth, cfg.time_ms);
+        // A node budget is deterministic and machine-independent; a wall-clock
+        // limit is not. Set the per-move budget before every search because the
+        // default searcher is shared for the whole match.
+        taikyokushogi::search::set_node_limit(cfg.nodes);
+        let time_ms = if cfg.nodes > 0 { 0 } else { cfg.time_ms };
+        let r = board.search(cfg.depth, time_ms);
         match r.best_move {
             Some(m) => board.apply(&m),
             None => {
@@ -212,8 +227,14 @@ fn main() {
         }))
     };
     let mut sprt: Option<(f64, f64)> = None;
+    let mut nodes: u64 = 0;
     for a in &args {
-        if let Some(rest) = a.strip_prefix("sprt=") {
+        if let Some(rest) = a.strip_prefix("nodes=") {
+            nodes = rest.parse().unwrap_or_else(|_| {
+                eprintln!("error: invalid node budget `{rest}`");
+                std::process::exit(2);
+            });
+        } else if let Some(rest) = a.strip_prefix("sprt=") {
             let parts: Vec<&str> = rest.split(':').collect();
             if parts.len() == 2 {
                 sprt = Some((
@@ -236,26 +257,35 @@ fn main() {
         name: "A",
         depth: pos.get(1).copied().unwrap_or(3) as u32,
         time_ms: pos.get(3).copied().unwrap_or(2000),
+        nodes,
         net: net_a,
     };
     let cfg_b = Config {
         name: "B",
         depth: pos.get(2).copied().unwrap_or(2) as u32,
         time_ms: pos.get(3).copied().unwrap_or(2000),
+        nodes,
         net: net_b,
     };
     let opening_plies = pos.get(4).copied().unwrap_or(6) as usize;
     let (elo0, elo1) = sprt.unwrap_or((0.0, 10.0));
 
+    let limit = |cfg: &Config| {
+        if cfg.nodes > 0 {
+            format!("{} nodes", cfg.nodes)
+        } else {
+            format!("{}ms", cfg.time_ms)
+        }
+    };
     println!(
-        "match: {} games | A: d{}{} {}ms | B: d{}{} {}ms | {} opening plies{}",
+        "match: {} games | A: d{}{} {} | B: d{}{} {} | {} opening plies{}",
         games,
         cfg_a.depth,
         if cfg_a.net.is_some() { "+nnue" } else { "" },
-        cfg_a.time_ms,
+        limit(&cfg_a),
         cfg_b.depth,
         if cfg_b.net.is_some() { "+nnue" } else { "" },
-        cfg_b.time_ms,
+        limit(&cfg_b),
         opening_plies,
         sprt.map(|(e0, e1)| format!(" | SPRT [{e0},{e1}] a=0.05 b=0.10"))
             .unwrap_or_default(),
@@ -304,7 +334,7 @@ fn main() {
                             cfg_a.name, elo1
                         );
                         println!("final: {line}");
-                        return;
+                        std::process::exit(0);
                     }
                     if llr <= lower {
                         println!(
@@ -313,7 +343,7 @@ fn main() {
                             cfg_a.name, elo1
                         );
                         println!("final: {line}");
-                        return;
+                        std::process::exit(1);
                     }
                 }
                 None => println!("{line}"),
@@ -347,4 +377,8 @@ fn main() {
 For a publishable claim: use the sprt=elo0:elo1 mode with many games,"
     );
     println!("or run >= 1000 games and report the confidence interval.");
+    if sprt.is_some() {
+        println!("=== SPRT: INCONCLUSIVE — game budget exhausted before a bound was crossed ===");
+        std::process::exit(3);
+    }
 }

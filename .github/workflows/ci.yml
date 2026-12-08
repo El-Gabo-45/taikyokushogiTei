@@ -87,6 +87,17 @@ jobs:
       - name: Run library unit tests
         run: cargo test --features server --lib
 
+      # The golden bench hash is the cheap functional-regression gate: a
+      # mismatch means search behaviour changed (update `src/bench.rs` on
+      # purpose, never to make CI green).
+      - name: Search regression signature (golden bench hash)
+        run: cargo test --features server --lib bench::tests::bench_signature_is_stable
+
+      # Random legal games checking incremental Zobrist hash == full recompute,
+      # apply/undo restoration and TSFEN round-trips.
+      - name: Board invariants (fuzz)
+        run: cargo test --features server --test fuzz_invariants
+
       - name: Run documentation tests
         run: cargo test --features server --doc
 

@@ -128,7 +128,14 @@ pub(crate) fn king_mobility(board: &Board, color: u8) -> i32 {
     let zone = crate::bitboard::threat_zone_table().zone(king_sq as usize);
     let own = board.occupancy[color as usize].and_new(zone);
     let enemy = board.occupancy[1 - color as usize].and_new(zone);
-    let free = (zone.count() - own.count() - enemy.count()) as i32;
+    // `own` and `enemy` are disjoint and both subsets of `zone`, but a
+    // malformed/edge position (or a future occupancy bug) must not turn the
+    // difference into an unsigned underflow — that would wrap to a huge
+    // positive mobility and poison the evaluation.
+    let free = zone
+        .count()
+        .saturating_sub(own.count())
+        .saturating_sub(enemy.count()) as i32;
     free * params::KING_MOBILITY_WEIGHT
 }
 

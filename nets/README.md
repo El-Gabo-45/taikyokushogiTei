@@ -126,4 +126,8 @@ data, so this network only loads with that file. Games averaged 456 plies and
 rarely got below 480 pieces, so bucket 0 covers every position under 482
 pieces: endgames are under-represented. For a real strength test generate much
 more and deeper data, recalibrate (`make nnue-buckets`), retrain and run a
-long SPRT (`match_race … sprt=0:10`).
+long SPRT (`match_race … sprt=0:50` with a node budget, e.g.
+`… nodes=100000`). The iterative loop now does exactly this in its first
+generation via `--calibrate-first-gen` (self-play with the loop flags, then
+`calibrate_buckets.py --apply --force`, then training from scratch); that is
+how the current pipeline produces new bucket thresholds for new data.

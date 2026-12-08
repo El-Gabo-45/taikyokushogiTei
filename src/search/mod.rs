@@ -147,6 +147,15 @@ fn budget_exhausted(stop: &AtomicBool, deadline: Option<Instant>) -> bool {
     stop.load(Ordering::Relaxed) || deadline.is_some_and(|dl| Instant::now() >= dl)
 }
 
+/// Whether the node budget is exhausted (`0` = unlimited).
+///
+/// The node budget is exact, unlike the clock: a search that reaches it always
+/// stops part-way through an iteration. Callers must treat such a result as
+/// partial, exactly like a time-limited one.
+fn node_budget_exhausted(node_limit: u64, nodes: u64) -> bool {
+    node_limit != 0 && nodes >= node_limit
+}
+
 /// Report a completed iteration to the protocol callback and SMP master.
 fn report_iteration(
     state: &SearchState,
@@ -328,6 +337,22 @@ impl Searcher {
         self.tt.hashfull()
     }
 
+    /// Set a hard node budget for the following searches (`0` = unlimited).
+    ///
+    /// The counter is checked on every PVS/quiescence node, so a search stops
+    /// within a handful of nodes of the requested budget. This is what USI
+    /// `go nodes` and the difficulty presets use: reproducible games and
+    /// benchmarks instead of wall-clock-dependent ones.
+    pub fn set_node_limit(&mut self, nodes: u64) {
+        self.cfg.node_limit = nodes;
+    }
+
+    /// The hard node budget currently configured (`0` = unlimited).
+    #[must_use]
+    pub fn node_limit(&self) -> u64 {
+        self.cfg.node_limit
+    }
+
     /// Best root moves with their last-known scores from the most recent
     /// search run by this searcher (analysis/UI only).
     ///
@@ -411,7 +436,7 @@ impl Searcher {
     /// the last completed iteration (0 when none finished).
     // One arg over the clippy default: the per-iteration report callback is
     // orthogonal to the rest and the plain entry points pass a no-op.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn search_impl(
         &mut self,
         board: &mut Board,
@@ -433,8 +458,11 @@ impl Searcher {
         }
 
         for current_depth in 1..=depth {
-            // A cooperative stop or an expired deadline ends the deepening.
-            if budget_exhausted(stop, deadline) {
+            // A cooperative stop, an expired deadline or an exhausted node
+            // budget ends the deepening.
+            if budget_exhausted(stop, deadline)
+                || node_budget_exhausted(self.cfg.node_limit, state.nodes)
+            {
                 break;
             }
 
@@ -471,9 +499,14 @@ impl Searcher {
                 search_with_aspiration(&mut ctx, current_depth)
             };
 
-            // A time limit or cooperative stop can cut an iteration short; its
-            // partial result is kept only when no earlier iteration completed.
-            if budget_exhausted(stop, deadline) {
+            // A time limit, a cooperative stop or an exhausted node budget can
+            // cut an iteration short. A node limit *always* ends mid-iteration,
+            // so its partial score is a bound (not a real evaluation) and must
+            // be discarded exactly like a time-limited one. Keep it only when
+            // no earlier iteration completed.
+            if budget_exhausted(stop, deadline)
+                || node_budget_exhausted(self.cfg.node_limit, state.nodes)
+            {
                 if state.best.best_move.is_none() && result.best_move.is_some() {
                     state.best = result;
                 }
@@ -488,6 +521,16 @@ impl Searcher {
             state.last_depth = current_depth;
             state.hashfull = self.tt.hashfull();
             report_iteration(&state, current_depth, &result, on_iter, publish);
+        }
+
+        // A very small time budget (or a stop before the first iteration
+        // finishes) can leave `best_move` empty. Never report "no move" in a
+        // legal position: callers would forfeit or end the game. Fall back to
+        // the first legal move, which is deterministic and always playable.
+        if state.best.best_move.is_none() {
+            state.best.best_move = crate::movegen::generate_legal_moves(board)
+                .into_iter()
+                .next();
         }
 
         let elapsed = state.start.elapsed().as_millis() as u64;
@@ -582,6 +625,22 @@ pub fn hashfull() -> u16 {
     DEFAULT_SEARCHER.with(|s| s.borrow().hashfull())
 }
 
+/// Set the default (per-thread) searcher's hard node budget (`0` = unlimited).
+pub fn set_node_limit(nodes: u64) {
+    DEFAULT_SEARCHER.with(|s| s.borrow_mut().set_node_limit(nodes));
+}
+
+/// Drop the default (per-thread) searcher's learned state: TT, killers,
+/// history and cached root list. Call between self-play games so a game never
+/// starts with the transposition table of the previous one.
+pub fn clear_default_searcher() {
+    DEFAULT_SEARCHER.with(|s| {
+        let mut s = s.borrow_mut();
+        // `clear` takes `&mut self`; `RefMut` derefs to it.
+        s.clear();
+    });
+}
+
 /// Search `board` with the calling thread's default [`Searcher`] using Lazy
 /// SMP: `threads` workers (1 = plain [`search`], clamped to 1..=[`MAX_THREADS`])
 /// share the default searcher's transposition table.
@@ -652,6 +711,118 @@ mod tests {
         assert!(r.best_move.is_some(), "depth-4 search must return a move");
         assert!(r.nodes > 0);
         assert!(r.score.abs() < MATE_SCORE, "eval must not look like mate");
+    }
+
+    #[test]
+    fn node_limit_stops_the_search_near_the_budget() {
+        let mut board = crate::board::Board::new();
+        board.setup_initial();
+        let mut searcher = Searcher::new();
+        assert_eq!(searcher.node_limit(), 0, "unlimited by default");
+        searcher.set_node_limit(1_000);
+        assert_eq!(searcher.node_limit(), 1_000);
+        let r = searcher.search(&mut board, 12, 0);
+        assert!(
+            r.nodes >= 1_000,
+            "search must consume the whole budget, used {}",
+            r.nodes
+        );
+        assert!(
+            r.nodes < 1_000 + 256,
+            "node budget must stop within a few nodes, used {}",
+            r.nodes
+        );
+        assert!(
+            r.score.abs() < crate::eval::MATE_SCORE,
+            "an aborted iteration must not look like mate (score {})",
+            r.score
+        );
+        // Clearing the budget restores unlimited searching for the next call.
+        searcher.set_node_limit(0);
+        assert_eq!(searcher.node_limit(), 0);
+    }
+
+    #[test]
+    fn node_limit_discards_the_aborted_iteration() {
+        // A node budget always stops in the middle of an iteration, and the
+        // partial PVS score is only a bound. The reported result must come
+        // from the last *completed* iteration, not from the aborted one.
+        let mut board = crate::board::Board::new();
+        board.setup_initial();
+        let mut plain = Searcher::new();
+        let depth1 = plain.search(&mut board, 1, 0);
+        assert!(depth1.best_move.is_some(), "depth 1 must find a move");
+        assert!(depth1.nodes > 0);
+
+        let mut limited = Searcher::new();
+        // Enough for depth 1 to finish, then depth 2 exhausts immediately.
+        limited.set_node_limit(depth1.nodes + 1);
+        let cut = limited.search(&mut board, 6, 0);
+        assert_eq!(
+            cut.best_move, depth1.best_move,
+            "an aborted depth 2 must not replace the completed depth-1 move"
+        );
+        assert_eq!(
+            cut.score, depth1.score,
+            "an aborted depth 2 must not replace the completed depth-1 score"
+        );
+    }
+
+    #[test]
+    fn immediate_stop_still_returns_a_legal_move() {
+        // A very short time budget or an immediate `stop` used to leave
+        // `best_move == None`, which made match games end as draws and made
+        // the CLI print "bestmove none" in a legal position.
+        let mut board = crate::board::Board::new();
+        board.setup_initial();
+        let legal = crate::movegen::generate_legal_moves(&board);
+        let stop = AtomicBool::new(true);
+        let mut searcher = Searcher::new();
+        let r = searcher.search_with_stop(&mut board, 4, 0, &stop, None);
+        let Some(mv) = r.best_move else {
+            panic!("an immediate stop must still return a legal move");
+        };
+        assert!(legal.contains(&mv), "fallback move must be legal");
+    }
+
+    #[test]
+    fn tiny_node_budget_does_not_report_a_phantom_mate() {
+        let mut board = crate::board::Board::new();
+        board.setup_initial();
+        let mut searcher = Searcher::new();
+        // Exhausted inside the first root move: PVS aborts with its alpha
+        // sentinel, which used to surface as `score mate 1`.
+        searcher.set_node_limit(1);
+        let r = searcher.search(&mut board, 8, 0);
+        assert!(
+            r.best_move.is_some(),
+            "a node-limited search must still move"
+        );
+        assert!(
+            r.score.abs() < crate::eval::MATE_SCORE,
+            "aborted search must not report a phantom mate, got {}",
+            r.score
+        );
+    }
+
+    #[test]
+    fn skill_presets_are_monotone() {
+        assert_eq!(params::skill_node_limit(20), 0, "level 20 = unlimited");
+        let mut prev = 0;
+        for level in 0..20 {
+            let n = params::skill_node_limit(level);
+            assert!(
+                n >= prev,
+                "level {level} budget must not shrink as difficulty rises"
+            );
+            prev = n;
+            assert!(params::skill_depth_limit(level) >= 1);
+        }
+        assert!(
+            params::skill_node_limit(19) > params::skill_node_limit(0),
+            "the hardest sub-max level must search more than the easiest"
+        );
+        assert_eq!(params::skill_depth_limit(20), 32);
     }
 
     #[test]

@@ -12,13 +12,17 @@ labels whose scale does not match the engine.
 """
 
 import argparse
+import csv
 import time
+from pathlib import Path
 
+import bucket_lock
 import check_label_units
 import dataset
 import numpy as np
 import torch
-from arch import Arch
+import warm_start
+from arch import OUT_BUCKETS, Arch
 from export import export
 from features import feature_indices
 from model import TKNet
@@ -95,6 +99,27 @@ def device_check(model, arch, d, ids, batch, device):
         )
 
 
+def tactical_mask(d):
+    """Capture or promotion best moves, only present in TKD1 v2 files."""
+    return d.has_move & ((d.best_capture != 0) | (d.best_promo != 0))
+
+
+def bucket_ids(arch, d, ids):
+    lens = d.npieces[ids]
+    return np.array([arch.bucket(int(n)) for n in lens])
+
+
+def bucket_balanced_probabilities(arch, d, ids):
+    """Per-sample draw probability that gives every output bucket equal mass."""
+    buckets = bucket_ids(arch, d, ids)
+    counts = np.bincount(buckets, minlength=OUT_BUCKETS).astype(np.float64)
+    weights = np.zeros(len(ids), dtype=np.float64)
+    for k in range(OUT_BUCKETS):
+        sel = buckets == k
+        weights[sel] = 1.0 / counts[k] if counts[k] else 0.0
+    return weights / weights.sum() if weights.sum() else None
+
+
 def evaluate_loss(model, arch, d, ids, lam, sc, batch, device: str | torch.device = "cpu"):
     model.eval()
     tot, n = 0.0, 0
@@ -127,6 +152,21 @@ def main():
     ap.add_argument("--allow-clip", action="store_true")
     ap.add_argument("--checkpoint", default=None, help="save the float model here after every epoch")
     ap.add_argument("--checkpoint-best", default=None, help="save the best-validation state here")
+    ap.add_argument("--init", default=None,
+                    help="warm-start the weights from a TKN1 network or a PyTorch checkpoint")
+    ap.add_argument("--resume", default=None,
+                    help="resume weights + optimizer + scheduler from a --save-state checkpoint")
+    ap.add_argument("--save-state", default=None,
+                    help="save a resumable state (model, optimizer, scheduler, epoch) after every epoch")
+    ap.add_argument("--keep-tactical", action="store_true",
+                    help="keep capture/promotion best moves (TKD1 v2); default drops them")
+    ap.add_argument("--no-dedup", action="store_true",
+                    help="keep duplicate positions (TKD1 v2 stores a Zobrist hash)")
+    ap.add_argument("--bucket-balance", action="store_true",
+                    help="oversample rare piece-count buckets while training")
+    ap.add_argument("--log-csv", default=None, help="append epoch loss rows to this CSV file")
+    ap.add_argument("--no-bucket-lock", action="store_true",
+                    help="skip the rules/nnue_buckets.lock.json architecture check")
     ap.add_argument("--device", default="auto", choices=["cpu", "cuda", "mps", "auto"],
                     help="training device (auto = cuda, then Apple MPS, then cpu)")
     ap.add_argument("--device-check", action="store_true",
@@ -139,6 +179,10 @@ def main():
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     arch = Arch()
+    if not args.no_bucket_lock:
+        # Bucket thresholds are part of the architecture hash: a stale lock
+        # means every warm start is invalid, so refuse before hours of training.
+        bucket_lock.check(arch)
 
     d = dataset.load(args.data)
     print(f"loaded {len(d)} samples ({int(d.npieces.mean())} pieces on average)")
@@ -146,10 +190,28 @@ def main():
         ok, slope, corr = check_label_units.check(d)
         if not ok:
             raise SystemExit("unit gate failed: labels are not on the engine's scale (see check_label_units.py)")
-    keep = np.abs(d.score) < args.max_abs_score
-    d = d.subset(keep)
+
+    # TKD1 v2 stores the searched best move and a Zobrist hash. Drop tactical
+    # labels (noisy as static-eval targets) and duplicate positions before the
+    # game split so validation never sees a near-copy of a training position.
+    if not args.keep_tactical and d.has_move.any():
+        tact = tactical_mask(d)
+        d = d.subset(~tact)
+        print(f"{int(tact.sum())} tactical samples dropped (capture/promotion best moves)")
+    if not args.no_dedup:
+        before = len(d)
+        d = d.subset(d.dedup_mask())
+        if len(d) != before:
+            print(f"{before - len(d)} duplicate positions dropped")
+
+    d = d.subset(np.abs(d.score) < args.max_abs_score)
+    if len(d) == 0:
+        raise SystemExit(
+            "no samples left after filtering "
+            "(try --keep-tactical, --no-dedup or a higher --max-abs-score)"
+        )
     sc = args.scale or auto_scale(d.score)
-    print(f"{len(d)} samples after dropping mate-like scores; sigmoid scale SC = {sc:.0f}")
+    print(f"{len(d)} samples after filtering; sigmoid scale SC = {sc:.0f}")
 
     # ── Split by game, not by position ──────────────────────────────
     # Positions from the same game are highly correlated. Splitting by
@@ -167,9 +229,11 @@ def main():
 
     val_ids = np.flatnonzero(val_mask)
     train_ids = np.flatnonzero(train_mask)
+    if len(train_ids) == 0:
+        raise SystemExit(
+            "the game split left no training samples (generate data from more than one game)"
+        )
     model = TKNet(arch)
-    if not args.no_material_init:
-        model.init_material(arch.class_values)
     model.to(device)
     special = {id(model.psqt.weight), id(model.fc2_b)}
     opt = torch.optim.Adam([
@@ -179,16 +243,61 @@ def main():
     ])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.epochs))
 
-    if args.device_check:
-        device_check(model, arch, d, train_ids, args.batch, device)
-
+    start_epoch = 0
     best_val = float("inf")
     best_epoch = 0
     best_state = None
+    init_meta = {}
+    if args.resume:
+        init_meta = warm_start.restore_training(model, args.resume, arch, opt, sched)
+        # `--epochs` is the total budget; resuming with a larger value extends
+        # the cosine schedule instead of pinning it to the old T_max.
+        sched.T_max = max(1, args.epochs)
+        start_epoch = warm_start.count_epoch(init_meta)
+        best_val = float(init_meta.get("best_val", best_val))
+        best_epoch = int(init_meta.get("best_epoch", 0) or 0)
+        saved_best = init_meta.get("best_model")
+        if isinstance(saved_best, dict):
+            best_state = {k: v.detach().cpu() for k, v in saved_best.items()}
+        else:
+            # Older checkpoints have no saved best model: let the remaining
+            # epochs decide what to export.
+            best_val, best_epoch = float("inf"), start_epoch
+        print(f"resumed {args.resume} at epoch {start_epoch} (best val {best_val:.5f})")
+    elif args.init:
+        init_meta = warm_start.load_weights(model, args.init, arch)
+        print(f"warm-started weights from {args.init} ({init_meta['source']})")
+    elif not args.no_material_init:
+        model.init_material(arch.class_values)
+
+    if args.device_check:
+        device_check(model, arch, d, train_ids, args.batch, device)
+
+    balance = None
+    if args.bucket_balance:
+        balance = bucket_balanced_probabilities(arch, d, train_ids)
+        if balance is None:
+            print("bucket balance: no samples, disabled")
+        else:
+            print("bucket balance: enabled (rare piece counts oversampled)")
+
+    csv_writer = None
+    if args.log_csv:
+        path = Path(args.log_csv)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = not path.exists()
+        fh = path.open("a", newline="", encoding="utf-8")
+        csv_writer = csv.writer(fh)
+        if new:
+            csv_writer.writerow(["epoch", "train", "val", "lr", "seconds"])
+        fh.flush()
 
     t0 = time.time()
-    for ep in range(args.epochs):
-        perm = rng.permutation(train_ids)
+    for ep in range(start_epoch, args.epochs):
+        if balance is None:
+            perm = rng.permutation(train_ids)
+        else:
+            perm = rng.choice(train_ids, size=len(train_ids), replace=True, p=balance)
         run, cnt = 0.0, 0
         for s in range(0, len(perm), args.batch):
             b = perm[s:s + args.batch]
@@ -201,9 +310,15 @@ def main():
             opt.step()
             model.clamp_to_quant_range()
             run, cnt = run + loss.item() * len(b), cnt + len(b)
+        lr_used = sched.get_last_lr()[0]
         sched.step()
         val = evaluate_loss(model, arch, d, val_ids, args.lam, sc, args.batch, device)
-        print(f"epoch {ep + 1}/{args.epochs}  train {run / cnt:.5f}  val {val:.5f}  ({time.time() - t0:.0f}s)")
+        elapsed = time.time() - t0
+        print(f"epoch {ep + 1}/{args.epochs}  train {run / cnt:.5f}  val {val:.5f}  ({elapsed:.0f}s)")
+        if csv_writer is not None:
+            csv_writer.writerow([ep + 1, f"{run / cnt:.6f}", f"{val:.6f}",
+                                 f"{lr_used:.6g}", f"{elapsed:.1f}"])
+            fh.flush()
         if args.checkpoint:
             # Keep checkpoints device-agnostic so they can be resumed anywhere.
             torch.save({k: v.detach().cpu() for k, v in model.state_dict().items()}, args.checkpoint)
@@ -212,6 +327,22 @@ def main():
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             if args.checkpoint_best:
                 torch.save(best_state, args.checkpoint_best)
+        if args.save_state:
+            # Full resumable state: weights, optimizer moments, LR schedule and
+            # which epoch/validation result the run reached.
+            torch.save({
+                "model": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+                "optimizer": opt.state_dict(),
+                "scheduler": sched.state_dict(),
+                "epoch": ep + 1,
+                "best_val": best_val,
+                "best_epoch": best_epoch,
+                "best_model": best_state,
+                "arch_hash": arch.arch_hash().hex(),
+            }, args.save_state)
+
+    if csv_writer is not None:
+        fh.close()
 
     # Export the BEST validation state, not the last epoch: later epochs can
     # overfit and validate strictly worse, and the TKN file is what ships.

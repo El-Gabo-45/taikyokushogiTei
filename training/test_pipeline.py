@@ -51,7 +51,13 @@ def as_data(positions, stm):
         sq=np.concatenate([p[0] for p in positions]), pt=np.concatenate([p[1] for p in positions]),
         color=np.concatenate([p[2] for p in positions]), off=np.concatenate([[0], np.cumsum(lens)]),
         stm=np.asarray(stm), result=z, score=z, classic=z, ply=z,
-        game_id=np.arange(len(positions), dtype=np.int64))
+        game_id=np.arange(len(positions), dtype=np.int64),
+        best_from=-np.ones(len(positions), dtype=np.int32),
+        best_to=-np.ones(len(positions), dtype=np.int32),
+        best_promo=np.zeros(len(positions), dtype=np.int8),
+        best_capture=np.zeros(len(positions), dtype=np.int8),
+        hash=np.zeros(len(positions), dtype=np.uint64),
+        has_move=np.zeros(len(positions), dtype=bool))
 
 
 class FeatureTests(unittest.TestCase):
@@ -174,6 +180,268 @@ class DatasetTests(unittest.TestCase):
     def test_auto_scale_maps_median_to_75_percent(self):
         s = auto_scale(np.array([-30000, 30000, 30000, -30000, 30000]))
         self.assertAlmostEqual(1 / (1 + np.exp(-30000 / s)), 0.75, places=2)
+
+    def test_v2_roundtrip_and_dedup(self):
+        import struct
+
+        def record(pieces, hash, capture=0, promo=0):
+            return (struct.pack("<BbiiHIHHBBQH", 1, 0, 1234, 5678, 9, 3,
+                                10, 11, promo, capture, hash, len(pieces))
+                    + b"".join(struct.pack("<HH", sq, pt | (color << 9))
+                               for sq, pt, color in pieces))
+
+        # A real Zobrist hash is an unsigned 64-bit value; the second one
+        # overflows int64 on purpose (the reader used to reject it).
+        high = 0xFEDC_BA98_7654_3210
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "samples_000.bin"
+            body = record([(1, 2, 0), (3, 4, 1)], 111)
+            body += record([(5, 6, 0)], high, capture=1)
+            body += record([(7, 8, 1)], 111)  # duplicate position
+            p.write_bytes(b"TKD1" + struct.pack("<HH", 2, 0) + body)
+            data = dataset.load([d])
+            self.assertEqual(len(data), 3)
+            self.assertTrue(data.has_move.all())
+            self.assertEqual(data.best_from.tolist()[1], 10)
+            self.assertEqual(int(data.best_capture[1]), 1)
+            self.assertEqual(data.hash.tolist()[:2], [111, high])
+            self.assertEqual(data.dedup_mask().tolist(), [True, True, False])
+
+    def test_multi_directory_game_ids_do_not_collide(self):
+        import struct
+
+        def record(game_id, hash):
+            return (struct.pack("<BbiiHIHHBBQH", 1, 0, 1234, 5678, 9, game_id,
+                                10, 11, 0, 0, hash, 1)
+                    + struct.pack("<HH", 1, 2))
+
+        # Each self-play output directory reserves its own id range, so the
+        # same id can appear in two generation directories. Loading both for
+        # training must remap them to disjoint ranges (otherwise the by-game
+        # split mixes unrelated games).
+        with tempfile.TemporaryDirectory() as d:
+            first = Path(d) / "gen_0000" / "data"
+            second = Path(d) / "gen_0001" / "data"
+            for path, hash in ((first, 101), (second, 202)):
+                path.mkdir(parents=True)
+                (path / "samples_000.bin").write_bytes(
+                    b"TKD1" + struct.pack("<HH", 2, 0) + record(3, hash)
+                )
+            data = dataset.load([first, second])
+            self.assertEqual(len(data), 2)
+            self.assertEqual(len(set(data.game_id.tolist())), 2)
+            # Files from one directory still share the run's id space.
+            (first / "samples_001.bin").write_bytes(
+                b"TKD1" + struct.pack("<HH", 2, 0) + record(4, 303)
+            )
+            data = dataset.load([first])
+            self.assertEqual(sorted(data.game_id.tolist()), [3, 4])
+
+    def test_v1_is_still_readable(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "samples_000.bin"
+            rec = struct.pack("<BbiiHIH", 0, 1, 500, 400, 2, 7, 1) + struct.pack("<HH", 5, 3)
+            p.write_bytes(b"TKD1" + struct.pack("<HH", 1, 0) + rec)
+            data = dataset.load([d])
+            self.assertEqual(len(data), 1)
+            self.assertFalse(bool(data.has_move[0]))
+            self.assertEqual(int(data.hash[0]), 0)
+            self.assertTrue(data.dedup_mask().all())
+
+
+class WarmStartTests(unittest.TestCase):
+    def test_tkn_dequantises_to_the_same_weights(self):
+        import warm_start
+
+        torch.manual_seed(2)
+        model = TKNet(ARCH)
+        net, rep = quantize(model)
+        self.assertFalse(any(rep.values()), rep)
+        state = warm_start.tkn_to_state(ARCH, net)
+        other = TKNet(ARCH)
+        other.load_state_dict(state, strict=True)
+        for (name, a), (_, b) in zip(model.state_dict().items(), other.state_dict().items(), strict=True):
+            np.testing.assert_allclose(a.detach().numpy(), b.detach().numpy(),
+                                       atol=1.0 / 16.0, err_msg=name)
+
+    def test_load_tkn_weights(self):
+        import warm_start
+
+        torch.manual_seed(3)
+        model = TKNet(ARCH)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "n.tkn"
+            net, _ = quantize(model)
+            tkn.write(p, ARCH, net)
+            target = TKNet(ARCH)
+            extra = warm_start.load_weights(target, p, ARCH)
+            self.assertEqual(extra["source"], "tkn")
+            np.testing.assert_allclose(
+                target.fc2_b.detach().numpy(), model.fc2_b.detach().numpy(),
+                atol=1.0 / 16.0,
+            )
+
+    def test_resume_restores_optimizer_and_epoch(self):
+        import warm_start
+
+        model = TKNet(ARCH)
+        opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=4)
+        opt.zero_grad()
+        model.fc2_b.sum().backward()
+        opt.step()
+        sched.step()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state.pt"
+            torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(),
+                        "scheduler": sched.state_dict(), "epoch": 2,
+                        "best_val": 0.25, "best_epoch": 1}, p)
+            fresh = TKNet(ARCH)
+            fresh_opt = torch.optim.Adam(fresh.parameters(), lr=1e-3)
+            fresh_sched = torch.optim.lr_scheduler.CosineAnnealingLR(fresh_opt, T_max=4)
+            extra = warm_start.restore_training(fresh, p, ARCH, fresh_opt, fresh_sched)
+            self.assertEqual(warm_start.count_epoch(extra), 2)
+            self.assertAlmostEqual(float(extra["best_val"]), 0.25)
+            self.assertEqual(fresh_sched.last_epoch, sched.last_epoch)
+            np.testing.assert_allclose(fresh.fc2_b.detach().numpy(), model.fc2_b.detach().numpy())
+
+
+class BucketLockTests(unittest.TestCase):
+    def test_freeze_and_mismatch(self):
+        import bucket_lock
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lock.json"
+            bucket_lock.freeze(ARCH, path)
+            self.assertTrue(bucket_lock.check(ARCH, path, strict=True))
+            locked = path.read_text()
+            bad = locked.replace(str(ARCH.thresholds[0]), str(ARCH.thresholds[0] + 1), 1)
+            path.write_text(bad)
+            with self.assertRaises(SystemExit):
+                bucket_lock.check(ARCH, path, strict=True)
+
+    def test_committed_lock_matches_arch(self):
+        import bucket_lock
+
+        self.assertTrue(bucket_lock.check(ARCH, strict=True))
+
+
+class LoopTests(unittest.TestCase):
+    def test_prune_keeps_the_newest_dirs(self):
+        import tempfile
+
+        import nnue_loop
+
+        with tempfile.TemporaryDirectory() as d:
+            for g in range(5):
+                nnue_loop.generation_dir(d, g).mkdir()
+            (Path(d) / "gen_bad").mkdir()
+            nnue_loop.prune_generations(d, 2)
+            names = [p.name for p in nnue_loop.generation_dirs(d)]
+            self.assertEqual(names, ["gen_0003", "gen_0004"])
+            self.assertTrue((Path(d) / "gen_bad").exists())
+
+    def test_training_window_uses_the_newest_generations(self):
+        import tempfile
+
+        import nnue_loop
+
+        with tempfile.TemporaryDirectory() as d:
+            for g in range(5):
+                (nnue_loop.generation_dir(d, g) / "data").mkdir(parents=True)
+            current = nnue_loop.generation_dir(d, 4)
+            dirs = nnue_loop.training_data_dirs(d, current, 3)
+            # Newest first, so dataset.load keeps a fresh duplicate label.
+            self.assertEqual([p.parent.name for p in dirs],
+                             ["gen_0004", "gen_0003", "gen_0002"])
+            self.assertEqual(len(nnue_loop.training_data_dirs(d, current, 0)), 5)
+
+    def test_baseline_must_be_a_raw_tkn1_network(self):
+        import tempfile
+
+        import nnue_loop
+
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "teacher.tkn"
+            fake.write_text("winner\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                nnue_loop.validate_baseline(fake)
+            with self.assertRaises(SystemExit):
+                nnue_loop.validate_baseline(Path(d) / "missing.tkn")
+            real = Path(d) / "real.tkn"
+            real.write_bytes(b"TKN1" + b"\x00" * 16)
+            nnue_loop.validate_baseline(real)
+
+    def test_sprt_exit_codes(self):
+        import nnue_loop
+
+        self.assertEqual(nnue_loop.sprt_verdict(0), "accepted")
+        self.assertEqual(nnue_loop.sprt_verdict(1), "rejected")
+        self.assertEqual(nnue_loop.sprt_verdict(3), "inconclusive")
+        self.assertTrue(nnue_loop.sprt_verdict(2).startswith("error"))
+
+    def test_commands_include_warm_start_and_diversity(self):
+        from argparse import Namespace
+
+        import nnue_loop
+
+        args = Namespace(cargo="cargo", python="python", games=10, depth=3,
+                         max_moves=500, workers=2, time_ms=100, nodes=100_000,
+                         opening_plies=6, seed=4, adjudicate=False,
+                         adjudicate_margin=200_000, adjudicate_plies=8,
+                         diversity_plies=12, top_k=3, temperature=150.0,
+                         epochs=2, device="cpu", warm_lr=5e-4, train_window=2,
+                         bucket_balance=True, sprt_games=50, sprt_elo0=0.0,
+                         sprt_elo1=10.0, sprt_nodes=None)
+        data = Path("/tmp/gen/data")
+        sp = nnue_loop.selfplay_command(args, 2, data, "best.tkn")
+        self.assertIn("--seed", sp)
+        self.assertEqual(sp[sp.index("--seed") + 1], "6")
+        self.assertEqual(sp[sp.index("--diversity-plies") + 1], "12")
+        self.assertEqual(sp[sp.index("--adjudicate-margin") + 1], "200000")
+        self.assertEqual(sp[sp.index("--nodes") + 1], "100000")
+        # The clock is disabled so the node budget is the only limit.
+        self.assertEqual(sp[10], "0")
+        self.assertEqual(sp[sp.index("--net") + 1], "best.tkn")
+
+        dirs = [Path("/tmp/gen_0001/data"), data]
+        tr = nnue_loop.train_command(args, 2, dirs, Path("ch.tkn"), Path("s.pt"), "best.tkn")
+        self.assertIn("--init", tr)
+        self.assertEqual(tr[tr.index("--init") + 1], "best.tkn")
+        self.assertEqual(tr[2:4], [str(d) for d in dirs])
+        # A warm start uses the smaller rate instead of train.py's 2e-3.
+        self.assertEqual(tr[tr.index("--lr") + 1], "0.0005")
+        self.assertIn("--bucket-balance", tr)
+        cold = nnue_loop.train_command(args, 0, data, Path("ch.tkn"), Path("s.pt"), None)
+        self.assertNotIn("--lr", cold)
+        self.assertNotIn("--init", cold)
+        gate = nnue_loop.sprt_command(args, "ch.tkn", "best.tkn")
+        # match_race's SPRT is one-sided for A: the challenger must be A, so
+        # exit 0 (H1 accepted) means "promote the challenger".
+        self.assertIn("netA=ch.tkn", gate)
+        self.assertIn("netB=best.tkn", gate)
+        self.assertIn("sprt=0.0:10.0", gate)
+        # By default the gate uses the same reproducible node budget as the
+        # self-play data, not the wall clock.
+        self.assertEqual(gate[9], "0")
+        self.assertIn("nodes=100000", gate)
+        args.sprt_nodes = 0
+        clock_gate = nnue_loop.sprt_command(args, "ch.tkn", "best.tkn")
+        self.assertEqual(clock_gate[9], "100")
+        self.assertFalse(any(g.startswith("nodes=") for g in clock_gate))
+
+    def test_calibration_only_comes_from_generation_zero(self):
+        from argparse import Namespace
+
+        import nnue_loop
+
+        args = Namespace(python="python")
+        cmd = nnue_loop.calibrate_command(args, Path("/tmp/gen/data"))
+        self.assertEqual(cmd[1:3], [str(nnue_loop.ROOT / "training" / "calibrate_buckets.py"),
+                                    "/tmp/gen/data"])
+        self.assertEqual(cmd[-2:], ["--apply", "--force"])
 
 
 if __name__ == "__main__":

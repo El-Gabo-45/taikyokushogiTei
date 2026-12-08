@@ -206,10 +206,14 @@ directory is **not committed** to git (it's a local build artifact).
 
 Typical NNUE workflow (details and quality gates in `docs/NNUE.md`):
 
-1. `selfplay … --out data --opening-plies 8` writes `TKD1` samples.
+1. `selfplay … --out data --opening-plies 8` writes `TKD1` v2 samples
+   (v1 remains readable).
 2. `training/check_label_units.py` (unit gate) and
-   `training/calibrate_buckets.py` (output-bucket thresholds).
-3. `training/train.py` trains and exports a `TKN1` v2 file.
+   `training/calibrate_buckets.py` (output-bucket thresholds, frozen in
+   `rules/nnue_buckets.lock.json`).
+3. `training/train.py` trains and exports a `TKN1` v2 file; `--init` warm
+   starts from the previous network and `training/nnue_loop.py` automates
+   self-play → train → SPRT → promote.
 4. `nnue dump-positions` + `training/parity_gate.py` prove Rust == Python.
 5. `Network::load(path)` and `board.set_network(Some(net))` (CLI: `--net PATH`).
 
@@ -356,4 +360,4 @@ and doc-tests) and runs with `cargo test`.
 | CLI flags and REPL commands | **Stable** | Documented in `cli.rs` and `--help` |
 | TSFEN format | **Stable** | Round-trip guaranteed for all legal positions |
 | `.tkn` network file format | **Stable** | TKN1 v2, defined in `src/eval/nnue/format.rs` and `docs/NNUE.md` |
-| `.bin` training sample format | **Stable** | `TKD1` v1, sparse records, matches `training/dataset.py` |
+| `.bin` training sample format | **Stable** | `TKD1` v2 writer, v1 still readable, sparse records, matches `training/dataset.py` |

@@ -69,5 +69,9 @@ ignore = ["E501"]
 # ── Pyright (type checking for training/) ─────────────────────
 [tool.pyright]
 include = ["training"]
+# The scripts add training/ and deploy/ to sys.path at runtime; tell pyright
+# the same so `import arch`, `import bucket_lock` and `import tk_regmodel`
+# resolve during type checking.
+extraPaths = ["training", "deploy"]
 typeCheckingMode = "basic"
 pythonVersion = "3.11"

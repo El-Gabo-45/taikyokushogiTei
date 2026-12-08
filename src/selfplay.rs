@@ -46,6 +46,58 @@ pub struct SelfPlayConfig {
     pub seed: u64,
     /// NNUE network used by the searches (`None` = hand-crafted evaluator).
     pub net: Option<Arc<crate::eval::nnue::Network>>,
+    /// Hard node budget per searched move (`0` = unlimited). Node-limited
+    /// self-play is reproducible across machines; the wall-clock limit is not.
+    pub node_limit: u64,
+    /// Declare a win when one side has led the material score by at least
+    /// [`SelfPlayConfig::adjudicate_margin`] for
+    /// [`SelfPlayConfig::adjudicate_plies`] consecutive plies. Off by default
+    /// (games run to a royal capture, drawn at `max_moves`).
+    pub adjudicate: bool,
+    /// Material lead that triggers adjudication, in internal units
+    /// (pawn = 500). Ignored when `adjudicate` is false.
+    ///
+    /// The default is deliberately large (`200_000` = 400 pawns): a single
+    /// Taikyoku capture can be worth more than a chess-sized 30-pawn margin,
+    /// and a small margin would end games before they produce any endgame
+    /// positions.
+    pub adjudicate_margin: i32,
+    /// Consecutive plies a side must hold the material lead before the game
+    /// is adjudicated.
+    pub adjudicate_plies: u32,
+    /// Declare a draw when the material score stays within this band
+    /// (absolute, internal units) for `adjudicate_draw_plies` consecutive
+    /// plies. `0` disables draw adjudication.
+    pub adjudicate_draw_margin: i32,
+    /// Consecutive plies the material score must stay inside
+    /// [`SelfPlayConfig::adjudicate_draw_margin`] to award a draw.
+    pub adjudicate_draw_plies: u32,
+    /// Declare a win when the search score (from Black's point of view)
+    /// exceeds this margin for `adjudicate_score_plies` consecutive plies.
+    /// `0` disables score adjudication; it is noisier than material.
+    pub adjudicate_score_margin: i32,
+    /// Consecutive plies the score adjudication margin must hold.
+    pub adjudicate_score_plies: u32,
+    /// Sample among the top-`top_k` root moves for the first
+    /// `diversity_plies` searched plies (not opening plies). `top_k <= 1`
+    /// disables it and always plays the best move.
+    pub top_k: usize,
+    /// Softmax temperature for [`SelfPlayConfig::top_k`] sampling (higher =
+    /// flatter). `0` means greedy (first candidate).
+    pub temperature: f64,
+    /// Number of searched plies (after the random opening) that use
+    /// top-k sampling. `0` disables diversity sampling.
+    pub diversity_plies: u32,
+    /// Drop duplicate positions by Zobrist hash before writing them.
+    pub dedup: bool,
+    /// Skip writing training samples whose best move is tactical (capture,
+    /// igui, range capture or promotion) or whose score is mate-like
+    /// (`|score| >= max_abs_score`). Off by default: the move is stored in
+    /// TKD1 v2, so `train.py` applies the same filter later without losing
+    /// the raw dataset.
+    pub filter_tactical: bool,
+    /// Absolute score at or above which a label is considered mate-like.
+    pub max_abs_score: i32,
 }
 
 impl Default for SelfPlayConfig {
@@ -62,6 +114,22 @@ impl Default for SelfPlayConfig {
             opening_plies: 8,
             seed: 1,
             net: None,
+            node_limit: 0,
+            adjudicate: false,
+            adjudicate_margin: 200_000,
+            adjudicate_plies: 8,
+            adjudicate_draw_margin: 0,
+            adjudicate_draw_plies: 0,
+            adjudicate_score_margin: 0,
+            adjudicate_score_plies: 0,
+            top_k: 1,
+            temperature: 1.0,
+            diversity_plies: 0,
+            dedup: true,
+            // Keep every position by default: TKD1 v2 stores the move, so the
+            // trainer can drop tactical labels later without losing the data.
+            filter_tactical: false,
+            max_abs_score: 100_000,
         }
     }
 }
@@ -96,10 +164,20 @@ pub struct TrainingSample {
     pub classic_eval: i32,
     /// Ply number within the game (0 = initial position).
     pub ply: u16,
+    /// Zobrist hash of the position, used to drop duplicate samples.
+    pub hash: u64,
+    /// Search best move (TKD1 v2): from/to square, promotion and capture
+    /// flags. Readers of v1 files see `has_move = false` instead.
+    pub best_from: u16,
+    pub best_to: u16,
+    pub best_promo: u8,
+    pub best_capture: u8,
 }
 
-/// File header of the training-sample format "TKD1": magic, u16 version, u16 reserved.
-pub const SAMPLE_FILE_HEADER: [u8; 8] = *b"TKD1\x01\x00\x00\x00";
+/// File header of the training-sample format "TKD1": magic, u16 version, u16
+/// reserved. Version 2 appends the best move and the position hash to every
+/// record; v1 files remain readable by the trainer and the GPU reader.
+pub const SAMPLE_FILE_HEADER: [u8; 8] = *b"TKD1\x02\x00\x00\x00";
 
 /// Per-directory state file that reserves the next free game id. Without it,
 /// every selfplay run would restart ids at 0: the sample writer avoids file
@@ -140,8 +218,10 @@ fn max_db_game_id(db_path: &str) -> u64 {
 }
 
 impl TrainingSample {
-    /// Append the sparse little-endian record to `out`:
-    /// `u8 stm | i8 result | i32 score | i32 classic_eval | u16 ply | u32 game_id | u16 n | n * (u16 sq, u16 piece|color<<9)`.
+    /// Append the sparse little-endian TKD1 v2 record to `out`:
+    /// `u8 stm | i8 result | i32 score | i32 classic_eval | u16 ply |
+    ///  u32 game_id | u16 best_from | u16 best_to | u8 best_promo |
+    ///  u8 best_capture | u64 hash | u16 n | n * (u16 sq, u16 piece|color<<9)`.
     pub fn encode_into(&self, out: &mut Vec<u8>) {
         let n = self.board.iter().filter(|&&c| c != 0).count() as u16;
         out.push(self.side_to_move);
@@ -150,6 +230,11 @@ impl TrainingSample {
         out.extend_from_slice(&self.classic_eval.to_le_bytes());
         out.extend_from_slice(&self.ply.to_le_bytes());
         out.extend_from_slice(&self.game_id.to_le_bytes());
+        out.extend_from_slice(&self.best_from.to_le_bytes());
+        out.extend_from_slice(&self.best_to.to_le_bytes());
+        out.push(self.best_promo);
+        out.push(self.best_capture);
+        out.extend_from_slice(&self.hash.to_le_bytes());
         out.extend_from_slice(&n.to_le_bytes());
         for (sq, &c) in self.board.iter().enumerate() {
             if c != 0 {
@@ -170,6 +255,36 @@ impl SplitMix {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
+}
+
+/// Pick an index with probability proportional to `exp(score / temperature)`.
+///
+/// `temperature <= 0` (or fewer than two candidates) is greedy. The
+/// subtraction of the maximum score keeps the exponentials in range for
+/// mate-sized labels (`|score|` up to ~1e6).
+fn sample_softmax(scores: &[i32], temperature: f64, rng: &mut SplitMix) -> usize {
+    if scores.len() <= 1 || temperature <= 0.0 {
+        return 0;
+    }
+    let max = f64::from(*scores.iter().max().unwrap_or(&0));
+    let mut total = 0.0;
+    let mut weights = Vec::with_capacity(scores.len());
+    for &score in scores {
+        let w = ((f64::from(score) - max) / temperature).exp();
+        total += w;
+        weights.push(w);
+    }
+    if total <= 0.0 || !total.is_finite() {
+        return 0;
+    }
+    let mut draw = (rng.next() as f64 / u64::MAX as f64) * total;
+    for (i, w) in weights.iter().enumerate() {
+        draw -= w;
+        if draw <= 0.0 {
+            return i;
+        }
+    }
+    weights.len() - 1
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +362,16 @@ struct SelfPlayWorker {
     game_tx: Sender<GameRecord>,
 }
 
+/// Everything a training sample needs besides the board itself.
+#[derive(Clone, Copy)]
+struct SampleMeta<'a> {
+    game_id: u64,
+    side: u8,
+    score: i32,
+    move_count: u32,
+    best: &'a crate::types::Move,
+}
+
 impl SelfPlayWorker {
     /// Label every sample with the game result from its side's perspective.
     fn label_samples(samples: &mut [TrainingSample], result_val: i8) {
@@ -260,21 +385,25 @@ impl SelfPlayWorker {
     }
 
     /// Encode the current board as a training sample (piece+color per square).
-    fn make_sample(
-        board: &mut Board,
-        game_id: u64,
-        side: u8,
-        score: i32,
-        move_count: u32,
-    ) -> TrainingSample {
+    fn make_sample(board: &mut Board, meta: SampleMeta<'_>) -> TrainingSample {
         let mut sample = TrainingSample {
-            game_id: game_id as u32,
+            game_id: meta.game_id as u32,
             board: [0; 1296],
-            side_to_move: side,
+            side_to_move: meta.side,
             result: 0,
-            score,
+            score: meta.score,
             classic_eval: classic_eval(board),
-            ply: move_count as u16,
+            ply: meta.move_count as u16,
+            hash: board.hash,
+            best_from: meta.best.from_sq,
+            best_to: meta.best.to_sq,
+            best_promo: u8::from(meta.best.promotion),
+            best_capture: u8::from(
+                meta.best.captured_piece != 0
+                    || meta.best.range_cap
+                    || meta.best.mid_piece != 0
+                    || meta.best.is_igui,
+            ),
         };
         for sq in 0..1296 {
             let cell = board.cells[sq];
@@ -300,21 +429,60 @@ impl SelfPlayWorker {
             Some((*m, 0, 0, 0))
         } else {
             let r = search(board, config.depth, config.time_limit_ms);
-            r.best_move.map(|m| (m, r.score, r.nodes, r.time_ms))
+            let best = r.best_move?;
+            let searched_ply = move_count.saturating_sub(config.opening_plies);
+            if config.top_k <= 1
+                || config.diversity_plies == 0
+                || searched_ply >= config.diversity_plies
+            {
+                return Some((best, r.score, r.nodes, r.time_ms));
+            }
+            // Diversity sampling: the first searched plies may choose any of
+            // the top-k root moves, weighted by their score. This keeps the
+            // games from collapsing to the same line under a new network
+            // while still preferring good moves.
+            let candidates = crate::search::root_candidates(config.top_k);
+            if candidates.len() <= 1 {
+                return Some((best, r.score, r.nodes, r.time_ms));
+            }
+            let scores: Vec<i32> = candidates.iter().map(|(_, s)| *s).collect();
+            let idx = sample_softmax(&scores, config.temperature, rng);
+            let (mv, _) = candidates[idx];
+            // The label belongs to the *position*, so it is the score of the
+            // fully searched root move (`r.score`). A non-best candidate's
+            // score is only a fail-low bound and would poison the dataset.
+            Some((mv, r.score, r.nodes, r.time_ms))
         }
     }
 
+    #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     fn play_one_game(&mut self, game_id: u64) -> GameOutcome {
         let mut board = Board::new();
         board.setup_initial();
         board.set_network(self.config.net.clone());
+        // Each game starts from a clean searcher: the previous game's TT,
+        // killers and history describe a position that no longer exists, and
+        // reusing them both wastes time and leaks information into the labels.
+        crate::search::clear_default_searcher();
+        crate::search::set_node_limit(self.config.node_limit);
         let mut rng = SplitMix(self.config.seed ^ game_id.wrapping_mul(0xD1B5_4A32_D192_ED03));
         let start = std::time::Instant::now();
 
         let mut move_count = 0u32;
         let mut game_samples: Vec<TrainingSample> = Vec::new();
         let mut game_moves: Vec<GameMove> = Vec::new();
+        let mut seen_hashes = std::collections::HashSet::new();
         let result_val: i8;
+        // Consecutive plies the same side has held a decisive material lead.
+        let mut adjudicate_run = 0u32;
+        let mut adjudicate_sign = 0i8;
+        let adjudicate_plies = self.config.adjudicate_plies.max(1);
+        // Consecutive plies the material score stayed near equality.
+        let mut draw_run = 0u32;
+        // Consecutive plies the search score favoured the same side.
+        let mut score_run = 0u32;
+        let mut score_sign = 0i8;
+        let score_plies = self.config.adjudicate_score_plies.max(1);
 
         loop {
             let terminal = board.game_result();
@@ -356,9 +524,31 @@ impl SelfPlayWorker {
             });
 
             if !in_opening {
-                game_samples.push(Self::make_sample(
-                    &mut board, game_id, side, score, move_count,
-                ));
+                let tactical = best_move.captured_piece != 0
+                    || best_move.range_cap
+                    || best_move.mid_piece != 0
+                    || best_move.is_igui
+                    || best_move.promotion;
+                let near_mate =
+                    self.config.max_abs_score > 0 && score.abs() >= self.config.max_abs_score;
+                let filtered = self.config.filter_tactical && (tactical || near_mate);
+                if !filtered {
+                    let sample = Self::make_sample(
+                        &mut board,
+                        SampleMeta {
+                            game_id,
+                            side,
+                            score,
+                            move_count,
+                            best: &best_move,
+                        },
+                    );
+                    // Positions can repeat inside one game (especially early
+                    // shuttling); keep the first occurrence only.
+                    if !self.config.dedup || seen_hashes.insert(sample.hash) {
+                        game_samples.push(sample);
+                    }
+                }
             }
 
             board.apply_move(&best_move);
@@ -368,8 +558,68 @@ impl SelfPlayWorker {
             self.stats
                 .total_time_ms
                 .fetch_add(time_ms, Ordering::Relaxed);
+
+            if self.config.adjudicate {
+                let mat = board.material_score;
+                let sign = if mat >= self.config.adjudicate_margin {
+                    1
+                } else if mat <= -self.config.adjudicate_margin {
+                    -1
+                } else {
+                    0
+                };
+                if sign != 0 && sign == adjudicate_sign {
+                    adjudicate_run += 1;
+                } else {
+                    adjudicate_sign = sign;
+                    adjudicate_run = u32::from(sign != 0);
+                }
+                if sign != 0 && adjudicate_run >= adjudicate_plies {
+                    result_val = sign;
+                    break;
+                }
+
+                // Score-based adjudication uses the search score from Black's
+                // point of view, so it works the same for both colours.
+                if !in_opening && self.config.adjudicate_score_margin > 0 {
+                    let black_score = if side == BLACK { score } else { -score };
+                    let score_side = if black_score >= self.config.adjudicate_score_margin {
+                        1i8
+                    } else if black_score <= -self.config.adjudicate_score_margin {
+                        -1i8
+                    } else {
+                        0i8
+                    };
+                    if score_side != 0 && score_side == score_sign {
+                        score_run += 1;
+                    } else {
+                        score_sign = score_side;
+                        score_run = u32::from(score_side != 0);
+                    }
+                    if score_side != 0 && score_run >= score_plies {
+                        result_val = score_side;
+                        break;
+                    }
+                }
+
+                // Stalemate by material: both sides have shuffled within a
+                // small band for long enough that the game is going nowhere.
+                if self.config.adjudicate_draw_margin > 0 && self.config.adjudicate_draw_plies > 0 {
+                    if mat.abs() <= self.config.adjudicate_draw_margin {
+                        draw_run += 1;
+                    } else {
+                        draw_run = 0;
+                    }
+                    if draw_run >= self.config.adjudicate_draw_plies {
+                        result_val = 0;
+                        break;
+                    }
+                }
+            }
         }
 
+        // The node budget belongs to this game; the next one sets its own.
+        crate::search::set_node_limit(0);
         Self::label_samples(&mut game_samples, result_val);
 
         let record = GameRecord {
@@ -489,8 +739,10 @@ impl SelfPlayCoordinator {
 
         let output_dir = config.output_dir.clone();
         let save_interval = config.save_interval;
-        let writer_handle =
-            std::thread::spawn(move || Self::writer_loop(&sample_rx, &output_dir, save_interval));
+        let dedup = config.dedup;
+        let writer_handle = std::thread::spawn(move || {
+            Self::writer_loop(&sample_rx, &output_dir, save_interval, dedup)
+        });
 
         let db_handle = if let Some(db_path) = &config.sqlite_path {
             let db_path = db_path.clone();
@@ -518,6 +770,7 @@ impl SelfPlayCoordinator {
         rx: &Receiver<TrainingSample>,
         output_dir: &str,
         save_interval: usize,
+        dedup: bool,
     ) -> Result<(), String> {
         // Create output dir, propagating errors instead of silencing them.
         std::fs::create_dir_all(output_dir)
@@ -527,9 +780,15 @@ impl SelfPlayCoordinator {
         // from a previous selfplay run in the same output_dir.
         let mut file_count = Self::next_free_index(output_dir);
         let mut buffer: Vec<TrainingSample> = Vec::new();
+        let mut seen_hashes = std::collections::HashSet::new();
         let mut last_print = std::time::Instant::now();
         let mut total_saved = 0u64;
         while let Ok(sample) = rx.recv() {
+            // Dedup across games as well: the same opening position can be
+            // produced by several games and would otherwise up-weight it.
+            if dedup && sample.hash != 0 && !seen_hashes.insert(sample.hash) {
+                continue;
+            }
             buffer.push(sample);
             if buffer.len() >= save_interval {
                 let filename = format!("{output_dir}/samples_{file_count:06}.bin");
@@ -788,6 +1047,58 @@ mod tests {
         assert_eq!(cfg.max_moves, 500);
         assert!(cfg.depth >= 2);
         assert!(cfg.time_limit_ms > 0);
+        // A chess-sized 30-pawn margin is smaller than one big Taikyoku
+        // capture and would end most games before any endgame appears.
+        assert!(cfg.adjudicate_margin >= 100_000);
+    }
+
+    #[test]
+    fn diversity_keeps_the_position_search_score_as_the_label() {
+        // When diversity sampling picks a non-best root move, that move's
+        // score is a fail-low bound, not the position's value. The stored
+        // label must stay the fully searched root score.
+        let mut board = Board::new();
+        board.setup_initial();
+        let cfg = SelfPlayConfig {
+            depth: 2,
+            time_limit_ms: 0,
+            node_limit: 2_000,
+            opening_plies: 0,
+            top_k: 3,
+            diversity_plies: 8,
+            temperature: 1e9, // flat: sample a candidate almost uniformly
+            ..SelfPlayConfig::default()
+        };
+
+        let mut found_non_best = false;
+        for seed in 1..=64u64 {
+            crate::search::clear_default_searcher();
+            crate::search::set_node_limit(cfg.node_limit);
+            let mut rng = SplitMix(seed);
+            let (played, label, _, _) =
+                SelfPlayWorker::pick_move(&mut board, &cfg, &mut rng, 0).expect("legal position");
+            crate::search::set_node_limit(0);
+
+            // Repeat the identical search from a clean state: `label` must be
+            // that root score, not the sampled candidate's bound.
+            crate::search::clear_default_searcher();
+            crate::search::set_node_limit(cfg.node_limit);
+            let searched = crate::search::search(&mut board, cfg.depth, cfg.time_limit_ms);
+            crate::search::set_node_limit(0);
+
+            assert_eq!(
+                label, searched.score,
+                "a sampled move must not change the position label"
+            );
+            if Some(played) != searched.best_move {
+                found_non_best = true;
+                break;
+            }
+        }
+        assert!(
+            found_non_best,
+            "flat softmax over three candidates should sample a non-best move"
+        );
     }
 
     #[test]
@@ -827,6 +1138,22 @@ mod tests {
             opening_plies: 1,
             seed: 1,
             net: None,
+            node_limit: 0,
+            adjudicate: false,
+            adjudicate_margin: 200_000,
+            adjudicate_plies: 8,
+            adjudicate_draw_margin: 0,
+            adjudicate_draw_plies: 0,
+            adjudicate_score_margin: 0,
+            adjudicate_score_plies: 0,
+            top_k: 1,
+            temperature: 1.0,
+            diversity_plies: 0,
+            dedup: true,
+            // These tests exercise ids/writer plumbing on 6-ply games; keep
+            // every searched ply so a random capture does not empty the set.
+            filter_tactical: false,
+            max_abs_score: 100_000,
         }
     }
 

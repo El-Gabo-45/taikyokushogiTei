@@ -99,9 +99,15 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// True once the configured node budget is exhausted (0 = unlimited).
+    #[inline]
+    pub(crate) fn node_limit_reached(&self) -> bool {
+        self.cfg.node_limit != 0 && *self.nodes >= self.cfg.node_limit
+    }
+
     #[inline]
     pub(crate) fn past_deadline(&self) -> bool {
-        if self.stop.load(Ordering::Relaxed) {
+        if self.stop.load(Ordering::Relaxed) || self.node_limit_reached() {
             return true;
         }
         self.deadline.is_some_and(|dl| Instant::now() >= dl)
@@ -302,11 +308,18 @@ impl Ctx<'_> {
     }
 
     /// Entry point kept free of state plumbing (see `Ctx`).
+    #[allow(clippy::too_many_lines)]
     pub fn run(&mut self, depth: u32, alpha: i32, beta: i32) -> i32 {
         // Every caller (full window, null-window probe, aspiration) maintains
         // beta > alpha; the flag logic in the TT store relies on this invariant.
         debug_assert!(beta > alpha, "pvs requires beta > alpha");
         *self.nodes += 1;
+
+        // A node budget is exact (checked on every node); the clock stays on
+        // the cheap every-64-nodes schedule below.
+        if self.node_limit_reached() {
+            return alpha;
+        }
 
         // Time check: a node on this 1296-square board costs ~150-200us, so the
         // deadline is polled every 64 nodes (~10-15ms of real time). The bitwise

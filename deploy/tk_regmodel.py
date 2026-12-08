@@ -21,12 +21,12 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def register(model_path, run_id):
+def register(model_path, run_id, manifest_path="models/manifest.json"):
     model = Path(model_path)
     if not model.exists():
         print(f"✗ model not found: {model}", file=sys.stderr)
         sys.exit(1)
-    manifest = Path("models/manifest.json")
+    manifest = Path(manifest_path)
     manifest.parent.mkdir(parents=True, exist_ok=True)
     entries = []
     if manifest.exists():
@@ -48,8 +48,9 @@ def main():
     ap = argparse.ArgumentParser(description="Register trained models.")
     ap.add_argument("model", help="model file to register")
     ap.add_argument("--run", default="unknown", help="training run id")
+    ap.add_argument("--manifest", default="models/manifest.json", help="manifest JSON file")
     args = ap.parse_args()
-    register(args.model, args.run)
+    register(args.model, args.run, manifest_path=args.manifest)
 
 
 if __name__ == "__main__":

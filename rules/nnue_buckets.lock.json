@@ -1,0 +1,13 @@
+{
+  "thresholds_pieces": [
+    420,
+    460,
+    489,
+    517,
+    547,
+    585,
+    631
+  ],
+  "num_classes": 27,
+  "arch_hash": "6cb45dfaf377e41a8059ced390e61d85a7937926ac65fed2a5132730bac6d514"
+}

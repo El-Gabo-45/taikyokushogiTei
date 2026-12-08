@@ -356,9 +356,12 @@ Errors are JSON (`{"ok": false, "error": "..."}`) with real HTTP status codes:
   bits.
 - **CORS validation** — a malformed `TAIKYOKU_CORS_ORIGIN` aborts startup
   instead of silently falling back to the permissive mirror policy.
-- **Search bounds** — `depth` and `movetime` on `/api/ai-move` and `/api/search`
-  are clamped to `MAX_DEPTH` (12) / `MAX_TIME_MS` (120 s), and searches run on
-  `spawn_blocking` so a long think never blocks the async executor.
+- **Search bounds** — `depth`, `movetime` and the optional `nodes` budget on
+  `/api/ai-move` and `/api/search` are clamped to `MAX_DEPTH` (12) /
+  `MAX_TIME_MS` (120 s) / `MAX_NODES` (50 M), and searches run on
+  `spawn_blocking` so a long think never blocks the async executor. The
+  optional `skill` field (0–20, 20 = full strength) applies the shared
+  difficulty presets; explicit `depth`/`nodes` always take precedence.
 - **Search concurrency cap** — at most `MAX_CONCURRENT_SEARCHES` (4) searches
   run at once across all games/sessions, guarded by a shared `tokio::Semaphore`.
   Callers wait up to 2 s for a slot; if all slots stay busy they get

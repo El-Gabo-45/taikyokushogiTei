@@ -50,6 +50,8 @@ println!("{}: value={} area={} igui={}",
 
 // Own a Searcher to keep tables warm across moves and to size the TT:
 let mut searcher = taikyokushogi::search::Searcher::new();
+// Exact node budget for reproducible searches/games (0 = unlimited):
+searcher.set_node_limit(50_000);
 let r = board.search_with(&mut searcher, 4, 0);
 ```
 
@@ -95,7 +97,8 @@ prints it next to `compiler_info()`.
 | ---- | ------- |
 | `search(board, depth, ms)` | Single-threaded alpha-beta with the default per-thread `Searcher` |
 | `search_threads(board, depth, ms, threads)` | Same with Lazy SMP workers (1 = plain search, clamped to 1..=64) |
-| `Searcher` | Caller-owned engine: TT, heuristics, scratch pool, root cache; `new()`, `with_config(cfg)`, `share_tt()`, `clear()`, `set_hash_mb(mb)`, `hash_mb()`, `config()`, `search()`, `search_with_stop()`, `search_threads()` |
+| `Searcher` | Caller-owned engine: TT, heuristics, scratch pool, root cache; `new()`, `with_config(cfg)`, `share_tt()`, `clear()`, `set_hash_mb(mb)`, `hash_mb()`, `set_node_limit(n)`, `node_limit()`, `config()`, `search()`, `search_with_stop()`, `search_threads()` |
+| `search::params::skill_node_limit` / `skill_depth_limit` | Difficulty presets shared by the USI front-end and the HTTP API (`SkillLevel`/`skill`) |
 | `IterInfo` | Per-iteration snapshot (`depth`, `score`, `nodes`, `time_ms`, `best_move`) for `search_with_stop`'s callback |
 | `SearchConfig` | Technique on/off switches: `production()` (all on), `minimal()` (none), `classic()` (TT+ordering+reductions, no pruning) |
 | `DEFAULT_THREADS` / `MAX_THREADS` | 1 / 64 |
@@ -133,7 +136,7 @@ crate-internal.
 | `src/wasm.rs` | WebAssembly bindings (feature `wasm`) |
 | `src/debugging/` | Search/eval introspection utilities (`eval_debug/`, `search_debug/`) |
 | `src/research/` | Research toolkit (audit-2 kit): `ablate`, `critical`, `multipv`, `pieces`, `stability`, `tree` |
-| `src/nnue_main.rs` | NNUE tool: classes, verify, random-net, dump-positions, explain, bench (bin `nnue`) |
+| `src/nnue_main.rs` | NNUE tool dispatch (bin `nnue`): classes, gen-classes, info, verify, random-net, export, gpu, gpu-train, dump-positions, explain, bench, multipv, tree, stability, critical, pieces, ablate (full set printed by the binary with no args) |
 | `src/python.rs` | PyO3 Python bindings (feature-gated) |
 | `src/server/` | axum router, REST handlers, JSON types (`src/main.rs` is the thin launcher) |
 | `src/cli.rs` | Interactive CLI REPL + one-shot commands |

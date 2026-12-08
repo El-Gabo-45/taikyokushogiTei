@@ -479,6 +479,13 @@ pub(crate) fn search_root_window(
             best_move = Some(m);
             best_score = s;
         }
+    } else if best_score.abs() > MATE_SCORE {
+        // A budget/stop expiry inside the first root move makes PVS return its
+        // alpha abort value; negamax then flips `-MATE_SCORE - 1` into the
+        // impossible `+MATE_SCORE + 1`. Real mate scores are strictly inside
+        // ±MATE_SCORE, so report the static fallback instead of a phantom mate
+        // (which the USI front-end would print as `score mate N`).
+        best_score = evaluate(board);
     }
     make_result(best_move, best_score, *nodes, start)
 }
@@ -508,6 +515,7 @@ fn search_root_moves(
     for rank in 0..root.moves.len() {
         if deadline.is_some_and(|dl| Instant::now() >= dl)
             || stop.load(std::sync::atomic::Ordering::Relaxed)
+            || (cfg.node_limit != 0 && *nodes >= cfg.node_limit)
         {
             break;
         }

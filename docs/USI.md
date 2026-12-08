@@ -53,7 +53,7 @@ with the engine's own position format (documented in full in the
 | `infinite`, bare `go` | search until `stop` |
 | `ponder`, `ponderhit`, `stop` | honored per the USI spec; the engine never announces a `ponder` move (reply prediction on a 500+ branching factor is a coin toss) and `stop` during pondering suppresses `bestmove` |
 | `searchmoves <mv>...` | **root-move restriction** (Stockfish-style): only the listed moves are searched; must be the last `go` keyword. Illegal tokens are ignored. Useful to compare candidates in a 500-move branch. |
-| `nodes <N>` | not implemented: answered with `info string` + unlimited search |
+| `nodes <N>` | hard node budget: the search stops within a few nodes of `N`, so node-limited games are reproducible across machines (0 = unlimited). The `SkillLevel` option uses the same mechanism. |
 | `mate` | normal search — the variant has no checks, so "mating" is the forced capture of the last royal piece (reported as `score mate <n>`) |
 
 ## Options
@@ -63,6 +63,8 @@ with the engine's own position format (documented in full in the
 | `Threads` | 1 | Lazy SMP workers (1–64) |
 | `Hash` | adaptive | transposition table in MiB (32 MiB default on i686/ARMv7; 64 MiB on Android ARM64; memory-adaptive 256 MiB maximum on desktop). |
 | `DepthLimit` | 0 | cap the search depth (0 = the time budget decides) |
+| `MultiPV` | 1 | report the top `N` root moves as `info ... multipv K` lines after the search (1–10) |
+| `SkillLevel` | 20 | difficulty preset 0–20 (20 = full strength). Lower levels cap both depth and nodes; explicit `go depth`/`go nodes` always win |
 | `NetworkFile` | `TAIKYOKU_NET` | NNUE network path (`.tkn` / `.tkn.zst`) or `none` for the hand-crafted evaluator |
 | `Ponder` | false | accepted for GUI compatibility (see `go ponder` above) |
 
