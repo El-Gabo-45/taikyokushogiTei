@@ -13,7 +13,9 @@ use burn::prelude::*;
 use burn::tensor::Distribution;
 use burn::tensor::{Int, Tensor, TensorData};
 use serde_json::Value;
-use std::path::Path;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 /// Backend used for training: autodiff over `burn::backend::Wgpu`.
 pub type TrainBackend = burn::backend::Autodiff<burn::backend::Wgpu>;
@@ -28,11 +30,59 @@ const REC_V2: usize = REC_V1 + 2 + 2 + 1 + 1 + 8;
 /// One (square, piece type, color) entry of a TKD1 sample.
 type PieceEntry = (u16, u16, u8);
 
+#[derive(Clone)]
 struct Sample {
     stm: u8,
     result: i8,
     score: i32,
     pieces: Vec<PieceEntry>, // square, piece type, color
+}
+
+#[derive(Clone, Debug)]
+pub struct TrainConfig {
+    pub data: PathBuf,
+    pub out: PathBuf,
+    pub epochs: usize,
+    pub batch: usize,
+    pub max_samples: usize,
+    pub lr: f64,
+    pub lambda: f32,
+    pub scale: Option<f32>,
+    pub seed: u64,
+    pub max_abs_score: i32,
+    pub val_fraction: f32,
+    pub init: Option<PathBuf>,
+    pub checkpoint: Option<PathBuf>,
+    pub checkpoint_best: Option<PathBuf>,
+    pub log_csv: Option<PathBuf>,
+    pub bucket_balance: bool,
+    pub device_check: bool,
+    pub verbose: bool,
+}
+
+impl TrainConfig {
+    pub fn new(data: impl Into<PathBuf>, out: impl Into<PathBuf>) -> Self {
+        Self {
+            data: data.into(),
+            out: out.into(),
+            epochs: 2,
+            batch: 512,
+            max_samples: 0,
+            lr: 2e-3,
+            lambda: 0.7,
+            scale: None,
+            seed: 1,
+            max_abs_score: 100_000,
+            val_fraction: 0.05,
+            init: None,
+            checkpoint: None,
+            checkpoint_best: None,
+            log_csv: None,
+            bucket_balance: false,
+            device_check: false,
+            verbose: false,
+        }
+    }
 }
 
 fn read_u16(b: &[u8], p: usize) -> u16 {
@@ -42,10 +92,9 @@ fn read_u32(b: &[u8], p: usize) -> u32 {
     u32::from_le_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]])
 }
 
-/// Errors on a missing/unreadable directory or a malformed TKD1 file.
 type SampleList = Vec<Sample>;
 
-fn read_samples(dir: &Path) -> Result<SampleList, String> {
+fn read_samples(dir: &Path, max_abs_score: i32) -> Result<SampleList, String> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
         .filter_map(Result::ok)
@@ -60,6 +109,7 @@ fn read_samples(dir: &Path) -> Result<SampleList, String> {
         return Err(format!("no samples_*.bin in {}", dir.display()));
     }
     let mut out = Vec::new();
+    let mut dropped_score = 0usize;
     for path in files {
         let buf = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if buf.len() < 8 || &buf[..4] != MAGIC {
@@ -96,6 +146,10 @@ fn read_samples(dir: &Path) -> Result<SampleList, String> {
                 ));
             }
             p += 4 * n;
+            if score.abs() > max_abs_score {
+                dropped_score += 1;
+                continue;
+            }
             out.push(Sample {
                 stm,
                 result,
@@ -104,10 +158,13 @@ fn read_samples(dir: &Path) -> Result<SampleList, String> {
             });
         }
     }
+    if dropped_score > 0 {
+        println!("filtered {dropped_score} samples with |score| > {max_abs_score}");
+    }
     Ok(out)
 }
 
-/// Architecture constants from the single source of truth.
+#[derive(Clone)]
 struct ArchInfo {
     classes: usize,
     class_map: Vec<u8>,
@@ -146,7 +203,99 @@ fn bucket_of(npieces: usize, thresholds: &[u16]) -> usize {
         .count()
 }
 
-/// Dense feature vectors for both perspectives, plus metadata.
+fn auto_scale(scores: &[i32]) -> f32 {
+    let mut v: Vec<f32> = scores.iter().map(|&s| (s as f32).abs()).collect();
+    if v.is_empty() {
+        return 20_000.0;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let mid = v.len() / 2;
+    let median = if v.len() % 2 == 0 {
+        f32::midpoint(v[mid - 1], v[mid])
+    } else {
+        v[mid]
+    };
+    (median / 0.693_147_2).clamp(500.0, 100_000.0)
+}
+
+#[derive(Clone, Copy)]
+struct Lcg(u64);
+impl Lcg {
+    fn next_u32(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (self.0 >> 32) as u32
+    }
+    fn next_f32(&mut self) -> f32 {
+        (self.next_u32() as f32) / (u32::MAX as f32)
+    }
+}
+
+fn shuffle<T>(items: &mut [T], rng: &mut Lcg) {
+    let mut i = items.len();
+    while i > 1 {
+        i -= 1;
+        let j = (rng.next_u32() as usize) % (i + 1);
+        items.swap(i, j);
+    }
+}
+
+fn sample_indices(indices: &[usize], weights: &[f32], n: usize, rng: &mut Lcg) -> Vec<usize> {
+    if indices.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let total: f32 = weights.iter().sum();
+    if !total.is_finite() || total <= 0.0 {
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            out.push(indices[(rng.next_u32() as usize) % indices.len()]);
+        }
+        return out;
+    }
+    let mut cum = Vec::with_capacity(weights.len());
+    let mut acc = 0.0f32;
+    for &w in weights {
+        acc += w;
+        cum.push(acc);
+    }
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let r = rng.next_f32() * total;
+        let mut lo = 0usize;
+        let mut hi = cum.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if r <= cum[mid] {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        let idx = lo.min(indices.len() - 1);
+        out.push(indices[idx]);
+    }
+    out
+}
+
+fn bucket_balanced_indices(
+    samples: &[Sample],
+    indices: &[usize],
+    arch: &ArchInfo,
+    n: usize,
+    rng: &mut Lcg,
+) -> Vec<usize> {
+    let mut counts = vec![0usize; arch.thresholds.len() + 1];
+    for &i in indices {
+        counts[bucket_of(samples[i].pieces.len(), &arch.thresholds)] += 1;
+    }
+    let mut weights = Vec::with_capacity(indices.len());
+    for &i in indices {
+        let b = bucket_of(samples[i].pieces.len(), &arch.thresholds);
+        let c = counts[b].max(1);
+        weights.push(1.0 / c as f32);
+    }
+    sample_indices(indices, &weights, n, rng)
+}
+
 struct Batch {
     x0: Vec<f32>,
     x1: Vec<f32>,
@@ -155,22 +304,17 @@ struct Batch {
     target: Vec<f32>,
 }
 
-/// Dense features for one batch.
-///
-/// Batches are built one at a time: a single 512-sample batch already occupies
-/// ~286 MB at 69,984 dimensions, so precomputing every batch of a real dataset
-/// would need hundreds of gigabytes. Building on demand keeps memory constant
-/// and lets `gpu-train` use the whole corpus instead of a small cap.
-fn make_batch(samples: &[Sample], arch: &ArchInfo, lam: f32, sc: f32) -> Batch {
+fn make_batch(samples: &[Sample], ids: &[usize], arch: &ArchInfo, lam: f32, sc: f32) -> Batch {
     let dims = arch.classes * 2 * 1296;
-    let b = samples.len();
+    let b = ids.len();
     let (mut x0, mut x1) = (vec![0.0; dims * b], vec![0.0; dims * b]);
     let (mut stm, mut bucket, mut target) = (
         Vec::with_capacity(b),
         Vec::with_capacity(b),
         Vec::with_capacity(b),
     );
-    for (i, s) in samples.iter().enumerate() {
+    for (i, &sid) in ids.iter().enumerate() {
+        let s = &samples[sid];
         for &(sq, pt, color) in &s.pieces {
             let class = arch.class_map.get(pt as usize).copied().unwrap_or(0) as usize;
             for (p, dst) in [(0usize, &mut x0), (1usize, &mut x1)] {
@@ -179,7 +323,7 @@ fn make_batch(samples: &[Sample], arch: &ArchInfo, lam: f32, sc: f32) -> Batch {
                 } else {
                     sq as usize
                 };
-                let plane = if color as usize == p {
+                let plane = if usize::from(color) == p {
                     class
                 } else {
                     arch.classes + class
@@ -190,10 +334,10 @@ fn make_batch(samples: &[Sample], arch: &ArchInfo, lam: f32, sc: f32) -> Batch {
                 }
             }
         }
-        stm.push(s.stm as i64);
+        stm.push(i64::from(s.stm));
         bucket.push(bucket_of(s.pieces.len(), &arch.thresholds) as i64);
-        let sig = 1.0 / (1.0 + (-s.score as f32 / sc).exp());
-        let res = f32::midpoint(s.result as f32, 1.0);
+        let sig = 1.0 / (1.0 + (-(s.score as f32) / sc).exp());
+        let res = f32::midpoint(f32::from(s.result), 1.0);
         target.push(lam * sig + (1.0 - lam) * res);
     }
     Batch {
@@ -205,7 +349,6 @@ fn make_batch(samples: &[Sample], arch: &ArchInfo, lam: f32, sc: f32) -> Batch {
     }
 }
 
-/// NNUE model in burn, architecture-compatible with TKN1 v2.
 #[derive(Module, Debug)]
 struct NnueModel<B: Backend> {
     ft: Param<Tensor<B, 2>>,
@@ -220,7 +363,7 @@ struct NnueModel<B: Backend> {
 }
 
 impl<B: Backend> NnueModel<B> {
-    fn init(device: &B::Device, dims: usize, _classes: usize) -> Self {
+    fn init(device: &B::Device, dims: usize) -> Self {
         let normal = Distribution::Normal(0.0, 0.05);
         let t = |shape: [usize; 2], d| {
             Param::initialized(ParamId::new(), Tensor::<B, 2>::random(shape, d, device))
@@ -241,9 +384,6 @@ impl<B: Backend> NnueModel<B> {
         }
     }
 
-    #[allow(clippy::needless_pass_by_value)]
-    // Tensors are consumed by matmul/broadcast ops below; keeping them owned
-    // avoids an extra clone on every forward pass of the training loop.
     fn forward(
         &self,
         x0: Tensor<B, 2>,
@@ -291,7 +431,6 @@ impl<B: Backend> NnueModel<B> {
             .gather(1, bucket.clone().reshape([b, 1]))
             .squeeze::<1>();
         let p1 = x1
-            .clone()
             .matmul(self.psqt.val())
             .gather(1, bucket.reshape([b, 1]))
             .squeeze::<1>();
@@ -305,7 +444,6 @@ impl<B: Backend> NnueModel<B> {
     }
 }
 
-/// Device of the Wgpu autodiff backend.
 type Dev = <TrainBackend as burn::tensor::backend::BackendTypes>::Device;
 
 fn param1(data: Vec<f32>, shape: [usize; 1], device: &Dev) -> Param<Tensor<TrainBackend, 1>> {
@@ -333,20 +471,14 @@ fn deq_i16(v: &[i16], scale: f32) -> Vec<f32> {
     v.iter().map(|&x| f32::from(x) / scale).collect()
 }
 fn deq_i32(v: &[i32], scale: f32) -> Vec<f32> {
-    #[allow(clippy::cast_precision_loss)]
-    v.iter().map(|&x| x as f32 / scale).collect()
+    v.iter()
+        .map(|&x| (x as f64 / f64::from(scale)) as f32)
+        .collect()
 }
 fn deq_i8(v: &[i8], scale: f32) -> Vec<f32> {
     v.iter().map(|&x| f32::from(x) / scale).collect()
 }
 
-/// Initialise the float model from an existing TKN1 network (warm start).
-///
-/// The integer weights are divided by the same fixed-point scales that
-/// [`quantize`] applies, so the exported file round-trips almost exactly.
-#[allow(clippy::type_complexity)]
-// The return type nests the generic model type with the autodiff backend; it
-// is stable across this module and does not deserve an alias.
 fn warm_start(
     mut model: NnueModel<TrainBackend>,
     net: &Network,
@@ -384,132 +516,283 @@ fn warm_start(
     Ok(model)
 }
 
+fn tensor_batch(
+    batch: Batch,
+    dims: usize,
+    device: &Dev,
+) -> (
+    Tensor<TrainBackend, 2>,
+    Tensor<TrainBackend, 2>,
+    Tensor<TrainBackend, 1, Int>,
+    Tensor<TrainBackend, 1, Int>,
+    Tensor<TrainBackend, 1>,
+    usize,
+) {
+    let b = batch.target.len();
+    let x0 = Tensor::<TrainBackend, 2>::from_data(TensorData::new(batch.x0, [b, dims]), device);
+    let x1 = Tensor::<TrainBackend, 2>::from_data(TensorData::new(batch.x1, [b, dims]), device);
+    let stm = Tensor::<TrainBackend, 1, Int>::from_data(TensorData::new(batch.stm, [b]), device);
+    let bucket =
+        Tensor::<TrainBackend, 1, Int>::from_data(TensorData::new(batch.bucket, [b]), device);
+    let target = Tensor::<TrainBackend, 1>::from_data(TensorData::new(batch.target, [b]), device);
+    (x0, x1, stm, bucket, target, b)
+}
+
+fn loss_value(loss: &Tensor<TrainBackend, 1>) -> f64 {
+    let ld = loss.clone().into_data().convert::<f64>();
+    ld.as_slice().unwrap_or(&[]).first().copied().unwrap_or(0.0)
+}
+
+fn forward_loss(
+    model: &NnueModel<TrainBackend>,
+    samples: &[Sample],
+    ids: &[usize],
+    arch: &ArchInfo,
+    cfg: &TrainConfig,
+    sc: f32,
+    dims: usize,
+    device: &Dev,
+) -> Tensor<TrainBackend, 1> {
+    let batch = make_batch(samples, ids, arch, cfg.lambda, sc);
+    let (x0, x1, stm, bucket, target, _b) = tensor_batch(batch, dims, device);
+    let pred = model.forward(x0, x1, stm, bucket);
+    pred.sub(target).powf_scalar(2.0).mean()
+}
+
+fn eval_mse(
+    model: &NnueModel<TrainBackend>,
+    samples: &[Sample],
+    ids: &[usize],
+    arch: &ArchInfo,
+    cfg: &TrainConfig,
+    sc: f32,
+    dims: usize,
+    device: &Dev,
+) -> f64 {
+    if ids.is_empty() {
+        return 0.0;
+    }
+    let mut sum = 0.0f64;
+    let mut n = 0usize;
+    for chunk in ids.chunks(cfg.batch.max(1)) {
+        let loss = forward_loss(model, samples, chunk, arch, cfg, sc, dims, device);
+        sum += loss_value(&loss);
+        n += 1;
+    }
+    sum / n.max(1) as f64
+}
+
+fn append_csv(path: &Path, epoch: usize, train_mse: f64, val_mse: f64) -> Result<(), String> {
+    let exists = path.exists();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    if !exists {
+        writeln!(f, "epoch,train_mse,val_mse").map_err(|e| e.to_string())?;
+    }
+    writeln!(f, "{epoch},{train_mse:.8},{val_mse:.8}").map_err(|e| e.to_string())
+}
+
+fn save_checkpoint(
+    path: &Path,
+    model: &NnueModel<TrainBackend>,
+    arch: &ArchInfo,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    let net = quantize(model, arch);
+    net.save(path)
+        .map_err(|e| format!("cannot save {}: {e}", path.display()))
+}
+
+fn device_check(
+    model: &NnueModel<TrainBackend>,
+    samples: &[Sample],
+    ids: &[usize],
+    arch: &ArchInfo,
+    cfg: &TrainConfig,
+    sc: f32,
+    dims: usize,
+    device: &Dev,
+) -> Result<(), String> {
+    let take = ids.len().min(cfg.batch.max(32));
+    if take < 2 {
+        return Err("need >= 2 samples for --device-check".to_owned());
+    }
+    let batch_ids: Vec<usize> = ids[..take].to_vec();
+    let loss = forward_loss(model, samples, &batch_ids, arch, cfg, sc, dims, device);
+    let v = loss_value(&loss);
+    if !v.is_finite() {
+        return Err(format!("device-check forward loss is not finite: {v}"));
+    }
+    let grads = loss.backward();
+    let _params = GradientsParams::from_grads(grads, model);
+    println!("device-check OK: forward+backward finite (loss={v:.6}, batch={take})");
+    Ok(())
+}
+
+fn make_train_order(
+    samples: &[Sample],
+    train_ids: &[usize],
+    arch: &ArchInfo,
+    cfg: &TrainConfig,
+    rng: &mut Lcg,
+) -> Vec<usize> {
+    if cfg.bucket_balance {
+        let n = train_ids.len();
+        bucket_balanced_indices(samples, train_ids, arch, n, rng)
+    } else {
+        let mut order = train_ids.to_vec();
+        shuffle(&mut order, rng);
+        order
+    }
+}
+
 /// Train a network on TKD1 data using the GPU, then save raw TKN1.
 ///
-/// `init` warm-starts from a TKN1 network (dequantised to float) instead of
-/// random weights; it must use the same architecture hash. `verbose` prints
-/// the loss of every batch so training runs can be debugged without touching
-/// the code.
-///
-/// # Panics
-///
-/// Panics when the searcher device has no default or tensor data cannot be read.
 /// # Errors
 ///
 /// Returns a message for unreadable data, bad architecture or a failed save.
-#[allow(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity
-)]
-// One argument over the default: the six training knobs are passed verbatim
-// from the CLI and bundling them in a struct would add indirection.
-#[allow(clippy::type_complexity)]
-// The return type nests the generic model type with the autodiff backend; it
-// is stable across this module and does not deserve an alias.
-pub fn run(
-    data: &Path,
-    out: &Path,
-    epochs: usize,
-    batch_size: usize,
-    max_samples: usize,
-    lr: f32,
-    init: Option<&Path>,
-    verbose: bool,
-) -> Result<(), String> {
+pub fn run(cfg: &TrainConfig) -> Result<(), String> {
     let arch = read_arch()?;
-    let samples = read_samples(data)?;
+    let mut samples = read_samples(&cfg.data, cfg.max_abs_score)?;
     if samples.len() < 32 {
         return Err(format!("only {} samples; need >= 32", samples.len()));
     }
     let dims = arch.classes * 2 * 1296;
-    let sc = 20_000.0f32;
-    // `max_samples == 0` uses the whole dataset. Batches are built on demand
-    // (see `make_batch`), so the full corpus fits in memory even though one
-    // 512-sample batch of dense features is ~286 MB.
-    let used = if max_samples == 0 {
-        samples.len()
-    } else {
-        samples.len().min(max_samples.max(32))
-    };
-    let samples = &samples[..used];
+    let mut rng = Lcg(cfg.seed);
+
+    // Optional deterministic downsample.
+    shuffle(&mut samples, &mut rng);
+    if cfg.max_samples > 0 && samples.len() > cfg.max_samples.max(32) {
+        samples.truncate(cfg.max_samples.max(32));
+    }
+
+    let sc = cfg.scale.unwrap_or_else(|| {
+        let scores: Vec<i32> = samples.iter().map(|s| s.score).collect();
+        auto_scale(&scores)
+    });
+
+    // Deterministic train/val split.
+    let mut ids: Vec<usize> = (0..samples.len()).collect();
+    shuffle(&mut ids, &mut rng);
+    let mut val_n = ((ids.len() as f32) * cfg.val_fraction.clamp(0.0, 0.5)).round() as usize;
+    if ids.len() >= 64 && val_n == 0 && cfg.val_fraction > 0.0 {
+        val_n = 1;
+    }
+    if val_n >= ids.len() {
+        val_n = ids.len() / 10;
+    }
+    let val_ids = ids[..val_n].to_vec();
+    let train_ids = ids[val_n..].to_vec();
+    if train_ids.is_empty() {
+        return Err("no training samples after validation split".to_owned());
+    }
+
     println!(
-        "training on {} samples ({} batches/epoch, batch={})",
+        "training on {} samples (train={}, val={}, batch={}, buckets={}, scale={sc:.1}, lambda={})",
         samples.len(),
-        samples.len().div_ceil(batch_size),
-        batch_size
+        train_ids.len(),
+        val_ids.len(),
+        cfg.batch,
+        arch.thresholds.len() + 1,
+        cfg.lambda
     );
+
     let device = <TrainBackend as burn::tensor::backend::BackendTypes>::Device::default();
-    let mut model: NnueModel<TrainBackend> = NnueModel::init(&device, dims, arch.classes);
-    if let Some(path) = init {
+    let mut model: NnueModel<TrainBackend> = NnueModel::init(&device, dims);
+    if let Some(path) = &cfg.init {
         let net =
             Network::load(path).map_err(|e| format!("cannot load {}: {e}", path.display()))?;
         model = warm_start(model, &net, dims, &device)?;
         println!("warm start: initialized weights from {}", path.display());
     }
+
+    if cfg.device_check {
+        device_check(&model, &samples, &train_ids, &arch, cfg, sc, dims, &device)?;
+    }
+
     let mut optim = AdamConfig::new().init::<TrainBackend, NnueModel<TrainBackend>>();
     let mut prev_epoch_mse: Option<f64> = None;
+    let mut best_val = f64::INFINITY;
 
-    for epoch in 0..epochs {
-        let mut loss_sum = 0.0;
+    for epoch in 0..cfg.epochs {
+        let order = make_train_order(&samples, &train_ids, &arch, cfg, &mut rng);
+        let mut loss_sum = 0.0f64;
         let mut batch_count = 0usize;
         let mut non_finite = 0usize;
-        for chunk in samples.chunks(batch_size) {
-            let batch = make_batch(chunk, &arch, 0.7, sc);
-            let b = batch.x0.len() / dims;
-            let x0 =
-                Tensor::<TrainBackend, 2>::from_data(TensorData::new(batch.x0, [b, dims]), &device);
-            let x1 =
-                Tensor::<TrainBackend, 2>::from_data(TensorData::new(batch.x1, [b, dims]), &device);
-            let stm =
-                Tensor::<TrainBackend, 1, Int>::from_data(TensorData::new(batch.stm, [b]), &device);
-            let bucket = Tensor::<TrainBackend, 1, Int>::from_data(
-                TensorData::new(batch.bucket, [b]),
-                &device,
-            );
-            let target =
-                Tensor::<TrainBackend, 1>::from_data(TensorData::new(batch.target, [b]), &device);
-            let pred = model.forward(x0, x1, stm, bucket);
-            let loss = pred.sub(target).powf_scalar(2.0).sum();
-            let ld = loss.clone().into_data().convert::<f64>();
-            let batch_loss: f64 = ld.as_slice().unwrap_or(&[]).first().copied().unwrap_or(0.0);
+        for (step, chunk) in order.chunks(cfg.batch.max(1)).enumerate() {
+            let loss = forward_loss(&model, &samples, chunk, &arch, cfg, sc, dims, &device);
+            let batch_loss = loss_value(&loss);
             if !batch_loss.is_finite() {
                 non_finite += 1;
             }
             loss_sum += batch_loss;
-            if verbose {
+            if cfg.verbose {
                 println!(
-                    "  epoch {}/{epochs} batch {batch_count}: loss {batch_loss:.6}",
-                    epoch + 1
+                    "  epoch {}/{ } batch {step}: loss {batch_loss:.6}",
+                    epoch + 1,
+                    cfg.epochs
                 );
             }
             let grads = loss.backward();
             let params = GradientsParams::from_grads(grads, &model);
-            model = optim.step(lr as f64, model, params);
+            model = optim.step(cfg.lr, model, params);
             batch_count += 1;
         }
-        let mse = loss_sum / batch_count.max(1) as f64;
-        println!("epoch {}/{}: mse={mse:.5}", epoch + 1, epochs);
+
+        let train_mse = loss_sum / batch_count.max(1) as f64;
+        let val_mse = eval_mse(&model, &samples, &val_ids, &arch, cfg, sc, dims, &device);
+        println!(
+            "epoch {}/{}: train_mse={train_mse:.6} val_mse={val_mse:.6}",
+            epoch + 1,
+            cfg.epochs
+        );
+
+        if let Some(csv) = &cfg.log_csv {
+            append_csv(csv, epoch + 1, train_mse, val_mse)?;
+        }
+        if let Some(path) = &cfg.checkpoint {
+            save_checkpoint(path, &model, &arch)?;
+        }
+        if val_mse.is_finite() && val_mse < best_val {
+            best_val = val_mse;
+            if let Some(path) = &cfg.checkpoint_best {
+                save_checkpoint(path, &model, &arch)?;
+            }
+        }
+
         if non_finite > 0 {
             eprintln!(
                 "warning: {non_finite}/{batch_count} batches produced non-finite loss; training is unstable (try a lower lr)"
             );
         }
-        if let Some(prev) = prev_epoch_mse
-            && (mse - prev).abs() < f64::EPSILON
-        {
-            eprintln!(
-                "warning: epoch loss did not change ({mse:.5}); training may have stalled (try --debug, a different lr, or --init)"
-            );
+        if let Some(prev) = prev_epoch_mse {
+            if (train_mse - prev).abs() < f64::EPSILON {
+                eprintln!(
+                    "warning: epoch loss did not change ({train_mse:.6}); training may have stalled (try --debug, a different lr, or --init)"
+                );
+            }
         }
-        prev_epoch_mse = Some(mse);
+        prev_epoch_mse = Some(train_mse);
     }
 
-    // Quantise the trained float weights and write a standard TKN1 v2 file.
     let net = quantize(&model, &arch);
-    net.save(out)
-        .map_err(|e| format!("cannot save {}: {e}", out.display()))?;
-    println!("wrote {} (TKN1 v2, trained on GPU)", out.display());
+    net.save(&cfg.out)
+        .map_err(|e| format!("cannot save {}: {e}", cfg.out.display()))?;
+    println!("wrote {} (TKN1 v2, trained on GPU)", cfg.out.display());
     Ok(())
 }
 
@@ -525,15 +808,13 @@ fn qi16(v: f32, scale: f32) -> i16 {
     (v * scale).round().clamp(-32767.0, 32767.0) as i16
 }
 fn qi32(v: f32, scale: f32) -> i32 {
-    (v * scale)
-        .round()
-        .clamp(-(i32::MAX as f32), i32::MAX as f32) as i32
+    let max = i32::MAX as f64;
+    (f64::from(v) * f64::from(scale)).round().clamp(-max, max) as i32
 }
 fn qi8(v: f32, scale: f32) -> i8 {
     (v * scale).round().clamp(-127.0, 127.0) as i8
 }
 
-/// Quantise the trained float weights into a standard TKN1 v2 `Network`.
 fn quantize(model: &NnueModel<TrainBackend>, arch: &ArchInfo) -> Network {
     let ft = to_vec(model.ft.val())
         .iter()
