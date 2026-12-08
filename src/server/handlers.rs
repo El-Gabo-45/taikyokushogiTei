@@ -218,10 +218,8 @@ pub async fn get_config(State(app): State<Arc<crate::server::AppState>>) -> Json
     })
 }
 
-/// Public runtime diagnostics for support bundles and the web debug panel.
-#[allow(clippy::too_many_lines)]
-pub async fn get_debug() -> Json<DebugResponse> {
-    let compiled_features = [
+fn compiled_simd_features() -> Vec<&'static str> {
+    [
         ("sse4.1", cfg!(target_feature = "sse4.1")),
         ("sse3", cfg!(target_feature = "sse3")),
         ("sse4.2", cfg!(target_feature = "sse4.2")),
@@ -242,56 +240,63 @@ pub async fn get_debug() -> Json<DebugResponse> {
     ]
     .into_iter()
     .filter_map(|(feature, enabled)| enabled.then_some(feature))
-    .collect();
-    let runtime_features = {
-        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
-        {
-            [
-                ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
-                ("sse3", std::is_x86_feature_detected!("sse3")),
-                ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
-                ("popcnt", std::is_x86_feature_detected!("popcnt")),
-                ("bmi1", std::is_x86_feature_detected!("bmi1")),
-                ("bmi2", std::is_x86_feature_detected!("bmi2")),
-                ("fma", std::is_x86_feature_detected!("fma")),
-                ("aes", std::is_x86_feature_detected!("aes")),
-                ("sha", std::is_x86_feature_detected!("sha")),
-                ("crc32", std::is_x86_feature_detected!("sse4.2")),
-                ("avx", std::is_x86_feature_detected!("avx")),
-                ("avx2", std::is_x86_feature_detected!("avx2")),
-                ("avx512f", std::is_x86_feature_detected!("avx512f")),
-            ]
-            .into_iter()
-            .filter_map(|(feature, enabled)| enabled.then_some(feature))
-            .collect::<Vec<&'static str>>()
-        }
-        #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
-        {
-            [
-                ("neon", crate::simd::neon()),
-                ("crc32", crate::simd::crc32()),
-                ("aes", crate::simd::arm_feature("aes")),
-                ("sha1", crate::simd::arm_feature("sha1")),
-                ("sha2", crate::simd::arm_feature("sha2")),
-                ("sve", crate::simd::arm_feature("sve")),
-                ("sve2", crate::simd::arm_feature("sve2")),
-                ("sme", crate::simd::arm_feature("sme")),
-                ("sme-fp16", crate::simd::arm_feature("sme-fp16")),
-            ]
-            .into_iter()
-            .filter_map(|(feature, enabled)| enabled.then_some(feature))
-            .collect::<Vec<&'static str>>()
-        }
-        #[cfg(not(any(
-            target_arch = "x86_64",
-            target_arch = "x86",
-            target_arch = "aarch64",
-            target_arch = "arm"
-        )))]
-        {
-            Vec::new()
-        }
-    };
+    .collect()
+}
+
+fn runtime_simd_features() -> Vec<&'static str> {
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    {
+        [
+            ("sse4.1", std::is_x86_feature_detected!("sse4.1")),
+            ("sse3", std::is_x86_feature_detected!("sse3")),
+            ("sse4.2", std::is_x86_feature_detected!("sse4.2")),
+            ("popcnt", std::is_x86_feature_detected!("popcnt")),
+            ("bmi1", std::is_x86_feature_detected!("bmi1")),
+            ("bmi2", std::is_x86_feature_detected!("bmi2")),
+            ("fma", std::is_x86_feature_detected!("fma")),
+            ("aes", std::is_x86_feature_detected!("aes")),
+            ("sha", std::is_x86_feature_detected!("sha")),
+            ("crc32", std::is_x86_feature_detected!("sse4.2")),
+            ("avx", std::is_x86_feature_detected!("avx")),
+            ("avx2", std::is_x86_feature_detected!("avx2")),
+            ("avx512f", std::is_x86_feature_detected!("avx512f")),
+        ]
+        .into_iter()
+        .filter_map(|(feature, enabled)| enabled.then_some(feature))
+        .collect()
+    }
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    {
+        [
+            ("neon", crate::simd::neon()),
+            ("crc32", crate::simd::crc32()),
+            ("aes", crate::simd::arm_feature("aes")),
+            ("sha1", crate::simd::arm_feature("sha1")),
+            ("sha2", crate::simd::arm_feature("sha2")),
+            ("sve", crate::simd::arm_feature("sve")),
+            ("sve2", crate::simd::arm_feature("sve2")),
+            ("sme", crate::simd::arm_feature("sme")),
+            ("sme-fp16", crate::simd::arm_feature("sme-fp16")),
+        ]
+        .into_iter()
+        .filter_map(|(feature, enabled)| enabled.then_some(feature))
+        .collect()
+    }
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        target_arch = "x86",
+        target_arch = "aarch64",
+        target_arch = "arm"
+    )))]
+    {
+        Vec::new()
+    }
+}
+
+/// Public runtime diagnostics for support bundles and the web debug panel.
+pub async fn get_debug() -> Json<DebugResponse> {
+    let compiled_features = compiled_simd_features();
+    let runtime_features = runtime_simd_features();
     Json(DebugResponse {
         ok: true,
         version: crate::VERSION,

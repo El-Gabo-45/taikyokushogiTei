@@ -101,16 +101,26 @@ fn skill_depth_limit(level: u32) -> u32 {
     params::skill_depth_limit(level)
 }
 
-/// Render one `info ... multipv K` line for analysis output.
-#[allow(clippy::too_many_arguments)]
-fn format_multipv(
+#[derive(Clone, Copy)]
+struct MultiPvInfo<'a> {
     depth: u32,
     nodes: u64,
     time_ms: u64,
     rank: usize,
     score: i32,
-    mv: &crate::types::Move,
-) -> String {
+    mv: &'a crate::types::Move,
+}
+
+/// Render one `info ... multipv K` line for analysis output.
+fn format_multipv(info: MultiPvInfo<'_>) -> String {
+    let MultiPvInfo {
+        depth,
+        nodes,
+        time_ms,
+        rank,
+        score,
+        mv,
+    } = info;
     let mut line = format!("info depth {depth} multipv {rank} nodes {nodes} time {time_ms}");
     if score.abs() >= crate::MATE_SCORE - MATE_PLIES_BOUND {
         let plies = (crate::MATE_SCORE - score.abs()).max(1);
@@ -878,14 +888,14 @@ impl UsiEngine {
                         for (rank, (mv, score)) in
                             searcher.root_candidates(multipv).into_iter().enumerate()
                         {
-                            sink_main.send(&format_multipv(
-                                final_depth,
-                                final_nodes,
-                                final_time,
-                                rank + 1,
+                            sink_main.send(&format_multipv(MultiPvInfo {
+                                depth: final_depth,
+                                nodes: final_nodes,
+                                time_ms: final_time,
+                                rank: rank + 1,
                                 score,
-                                &mv,
-                            ));
+                                mv: &mv,
+                            }));
                         }
                     }
                     match &result.best_move {
@@ -991,39 +1001,35 @@ pub fn run() {
 // ============================================================
 
 #[cfg(test)]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
 
     /// Sink that records every line (shared with search threads).
+    type SinkBuf = Arc<Mutex<Vec<String>>>;
     #[derive(Clone, Default)]
-    struct VecSink(Arc<Mutex<Vec<String>>>);
+    struct VecSink(SinkBuf);
 
     impl UsiSink for VecSink {
         fn send(&self, line: &str) {
             self.0
                 .lock()
-                .expect("mutex must not be poisoned")
+                .unwrap_or_else(|e| panic!("mutex must not be poisoned: {e}"))
                 .push(line.to_string());
         }
     }
 
     impl VecSink {
         fn lines(&self) -> Vec<String> {
-            self.0.lock().expect("mutex must not be poisoned").clone()
+            self.0
+                .lock()
+                .unwrap_or_else(|e| panic!("mutex must not be poisoned: {e}"))
+                .clone()
         }
         fn last(&self) -> String {
             self.0
                 .lock()
-                .expect("mutex must not be poisoned")
+                .unwrap_or_else(|e| panic!("mutex must not be poisoned: {e}"))
                 .last()
                 .cloned()
                 .unwrap_or_default()
@@ -1306,10 +1312,9 @@ mod tests {
             lines.iter().any(|l| l.starts_with("info depth 1 ")),
             "per-iteration info expected: {lines:?}"
         );
-        let best = lines
-            .iter()
-            .find(|l| l.starts_with("bestmove "))
-            .expect("must have bestmove in output");
+        let Some(best) = lines.iter().find(|l| l.starts_with("bestmove ")) else {
+            panic!("must have bestmove in output");
+        };
         let token = best.strip_prefix("bestmove ").unwrap_or("").trim();
         let board = Board::initial();
         assert!(parse_move(&board, token).is_ok(), "`{token}` must be legal");
@@ -1320,14 +1325,12 @@ mod tests {
         let (mut e, _sink) = engine();
         let tsfen = Board::initial().to_tsfen();
         // A quiet (non-capturing) move so the piece counts are unchanged.
-        let mv = Board::initial()
-            .legal_moves()
-            .into_iter()
-            .find(|m| {
-                let r = m.raw();
-                r.captured_piece == 0 && r.caps_value == 0 && r.mid_piece == 0
-            })
-            .expect("the initial position must have a quiet move");
+        let Some(mv) = Board::initial().legal_moves().into_iter().find(|m| {
+            let r = m.raw();
+            r.captured_piece == 0 && r.caps_value == 0 && r.mid_piece == 0
+        }) else {
+            panic!("the initial position must have a quiet move");
+        };
         let token = usi_move_str(mv.raw());
         e.handle(&format!("position sfen {tsfen} moves {token}"));
         // One applied move: the side to move flipped (Black started), the
@@ -1474,16 +1477,15 @@ mod tests {
         e.handle(&format!("go depth 1 searchmoves {a} {b}"));
         e.wait_search();
         let lines = sink.lines();
-        let best = lines
-            .iter()
-            .find(|l| l.starts_with("bestmove "))
-            .expect("bestmove");
-        let picked = best
-            .strip_prefix("bestmove ")
-            .unwrap()
-            .split_whitespace()
-            .next()
-            .unwrap();
+        let Some(best) = lines.iter().find(|l| l.starts_with("bestmove ")) else {
+            panic!("bestmove");
+        };
+        let Some(rest) = best.strip_prefix("bestmove ") else {
+            panic!("bestmove prefix");
+        };
+        let Some(picked) = rest.split_whitespace().next() else {
+            panic!("bestmove token");
+        };
         assert!(
             picked == a || picked == b,
             "bestmove {picked} must be one of {a}/{b}"
