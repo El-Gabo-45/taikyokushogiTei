@@ -134,6 +134,28 @@ else
 fi
 python3 deploy/tk_doclinks.py
 
+# 7b) Sync documentation versions to match Cargo.toml (source of truth).
+#     This keeps docs/STRENGTH.md and docs/LIBRARY.md in lockstep with the
+#     crate version so a release never ships stale doc references.
+step "sync docs versions with Cargo.toml"
+DOCS_CUR="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+DOCS_MM="$(printf '%s' "$DOCS_CUR" | cut -d. -f1-2)"
+DOCS_TODAY="$(date +%F)"
+
+if [ -f docs/STRENGTH.md ]; then
+    # Intro paragraph: "measured with engine version `X.Y.Z` on YYYY-MM-DD"
+    sed -i "s/engine version \`[0-9]*\.[0-9]*\.[0-9]*\`/engine version \`$DOCS_CUR\`/" docs/STRENGTH.md
+    sed -i "s/on [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}/on $DOCS_TODAY/" docs/STRENGTH.md
+    # Elo-report header: "Ladder measured YYYY-MM-DD (X.Y.Z)"
+    sed -i "s/Ladder measured [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\} ([0-9]*\.[0-9]*\.[0-9]*)/Ladder measured $DOCS_TODAY ($DOCS_CUR)/" docs/STRENGTH.md
+    echo "    docs/STRENGTH.md synced to $DOCS_CUR ($DOCS_TODAY)"
+fi
+
+if [ -f docs/LIBRARY.md ]; then
+    sed -i 's/taikyokushogi = "[0-9]*\.[0-9]*"/taikyokushogi = "'"$DOCS_MM"'"/' docs/LIBRARY.md
+    echo "    docs/LIBRARY.md synced to $DOCS_MM"
+fi
+
 # 8) Web gates, same as the CI 'web-build' job (plus eslint, which CI omits).
 if [ -d web/node_modules ]; then
     step "web: vitest + tsc + vite build + eslint"
