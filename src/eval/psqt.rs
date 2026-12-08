@@ -21,7 +21,6 @@
 //! maintains incremental PSQT scores this way.
 
 #![allow(dead_code)] // utility/debug API kept intentionally
-use crate::eval::families::Family;
 use crate::eval::families::family_value_fast;
 use crate::eval::zones::Zone;
 use crate::pieces;
@@ -41,23 +40,12 @@ pub fn psqt_value(pt: u16, sq: usize, color: u8) -> i32 {
     // blend from families.rs).
     let mut score = family_value_fast(pt);
 
-    // Zone bonus (same logic as zones.rs::zone_family_bonus).
+    // Zone bonus — same function `zones.rs::zone_score` uses, so the
+    // incremental PSQT and the debug decomposition cannot drift apart.
     let rank = (sq / BOARD_SIZE) as u8;
     let zone = Zone::from_rank(rank, color);
     let fam_enum = crate::eval::families::classify_fast(pt);
-    let base = zone.bonus();
-    let zone_bonus = match fam_enum {
-        Family::Royal => 0,
-        Family::RangeCap
-        | Family::Lion
-        | Family::Eagle
-        | Family::Dragon
-        | Family::Demon
-        | Family::Special => base * 2,
-        Family::Standard | Family::Slider | Family::Hook => base,
-        Family::Stepper | Family::Pawn | Family::Other => base / 2,
-    };
-    score += zone_bonus;
+    score += crate::eval::zones::zone_family_bonus(zone, fam_enum);
 
     // Optional centrality + royal-proximity bonuses from Tomatene. Folded
     // into the PSQT (no extra scan at search time) but off by default so the

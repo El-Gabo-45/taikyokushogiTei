@@ -92,8 +92,12 @@ impl Family {
 
 /// Per-family value weight.  The engine's raw `pieces::value` is a baseline;
 /// the family weight acts as a multiplier / strategic bias.
+///
+/// Indexed directly by `Family as usize`, so the entries are in enum order.
+/// (The table used to start with an unused dummy entry while still being
+/// indexed by `Family as usize`, shifting every family onto its neighbour's
+/// weight: royals read 0, `Other` read 60 instead of 15, etc.)
 pub const FAMILY_WEIGHT: &[i32] = &[
-    0,   // unused index 0
     100, // Royal
     90,  // RangeCap
     85,  // Lion
@@ -345,5 +349,17 @@ mod tests {
         assert_eq!(classify_fast(u16::MAX), Family::Other);
         assert_eq!(family_value_fast((PIECE_TYPE_COUNT + 1) as u16), 0);
         assert_eq!(family_value_fast(u16::MAX), 0);
+    }
+
+    /// `FAMILY_WEIGHT` must be indexed directly by the `Family` enum. A dummy
+    /// entry at index 0 used to shift every family onto its neighbour's weight
+    /// (royals read 0, `Other` read 60 instead of 15).
+    #[test]
+    fn family_weight_is_indexed_by_the_enum() {
+        assert_eq!(FAMILY_WEIGHT.len(), Family::Other as usize + 1);
+        assert_eq!(FAMILY_WEIGHT[Family::Royal as usize], 100);
+        assert_eq!(FAMILY_WEIGHT[Family::RangeCap as usize], 90);
+        assert_eq!(FAMILY_WEIGHT[Family::Pawn as usize], 10);
+        assert_eq!(FAMILY_WEIGHT[Family::Other as usize], 15);
     }
 }
