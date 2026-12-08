@@ -176,7 +176,17 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
         // dedup pass is still required. With `Move: Copy` the compaction is a
         // plain word copy — no `.clone()` per element.
         if tmpl.valid {
-            crate::attack::fast_piece(board, sq, pt, color, tmpl, rt, moves);
+            crate::attack::fast_piece(
+                crate::attack::FastCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    tmpl,
+                    rt,
+                },
+                moves,
+            );
             dedup_piece_range(moves, start);
             continue;
         }
@@ -234,7 +244,17 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
         let tmpl = &t[(pt as usize).min(511)][color as usize];
 
         if tmpl.valid {
-            crate::attack::fast_piece_quiets(board, sq, pt, color, tmpl, rt, moves);
+            crate::attack::fast_piece_quiets(
+                crate::attack::FastCtx {
+                    board,
+                    sq,
+                    pt,
+                    color,
+                    tmpl,
+                    rt,
+                },
+                moves,
+            );
             continue;
         }
 

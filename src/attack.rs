@@ -200,13 +200,42 @@ impl CaptureGen<'_> {
         let mv = pieces::movement(pt);
         let rt = ray_table();
         if mv.hook.is_some() {
-            gen_hook_captures(self.board, sq, pt, color, mv, rt, self.moves);
+            gen_hook_captures(
+                CapCtx {
+                    board: self.board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                self.moves,
+            );
         }
         if !mv.range_capture.is_empty() {
-            gen_range_capture_captures(self.board, sq, pt, color, mv, rt, self.moves);
+            gen_range_capture_captures(
+                CapCtx {
+                    board: self.board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                    rt,
+                },
+                self.moves,
+            );
         }
         if mv.area >= 2 {
-            gen_lion_captures(self.board, sq, pt, color, mv, self.moves);
+            gen_lion_captures(
+                AreaCtx {
+                    board: self.board,
+                    sq,
+                    pt,
+                    color,
+                    mv,
+                },
+                self.moves,
+            );
         }
         crate::movegen::dedup_piece_range(self.moves, start);
     }
@@ -226,20 +255,31 @@ impl CaptureGen<'_> {
             let nsq = (nr as usize) * BOARD_SIZE + (nc as usize);
             let target = self.board.cells[nsq];
             if target != EMPTY_CELL && cell_color(target) != color {
-                push_move(self.moves, sq as u16, nsq as u16, pt, color, target);
+                push_move(
+                    self.moves,
+                    PushCtx {
+                        from: sq as u16,
+                        to: nsq as u16,
+                        pt: pt,
+                        color: color,
+                        target: target,
+                    },
+                );
             }
         }
 
         // Sliders: walk rays (occupancy-dependent blocking).
         for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
             walk_ray_captures(
-                self.board,
-                ray_table(),
-                sq,
-                pt,
-                color,
-                dir as usize,
-                max_range,
+                RayCtx {
+                    board: self.board,
+                    rt: ray_table(),
+                    sq,
+                    pt,
+                    color,
+                    dir: dir as usize,
+                    max_range,
+                },
                 self.moves,
             );
         }
@@ -250,7 +290,16 @@ impl CaptureGen<'_> {
                 if let Some(nsq) = step_sq(sq, d, color) {
                     let target = self.board.cells[nsq];
                     if target != EMPTY_CELL && cell_color(target) != color {
-                        push_move_igui(self.moves, sq as u16, nsq, pt, color, target);
+                        push_move_igui(
+                            self.moves,
+                            IguiPushCtx {
+                                from: sq as u16,
+                                victim_sq: nsq,
+                                pt: pt,
+                                color: color,
+                                target: target,
+                            },
+                        );
                     }
                 }
             }
@@ -291,18 +340,72 @@ pub fn generate_captures_bb_into(moves: &mut Vec<crate::types::Move>, board: &Bo
 }
 
 /// Generate hook-move captures (orthogonal or diagonal hook movers).
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_hook_captures(
-    board: &Board,
+
+#[derive(Clone, Copy)]
+struct CapCtx<'a> {
+    board: &'a Board,
     sq: usize,
     pt: u16,
     color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<crate::types::Move>,
-) {
+    mv: &'a Movement,
+    rt: &'a RayTable,
+}
+
+#[derive(Clone, Copy)]
+struct AreaCtx<'a> {
+    board: &'a Board,
+    sq: usize,
+    pt: u16,
+    color: u8,
+    mv: &'a Movement,
+}
+
+#[derive(Clone, Copy)]
+struct RayCtx<'a> {
+    board: &'a Board,
+    rt: &'a RayTable,
+    sq: usize,
+    pt: u16,
+    color: u8,
+    dir: usize,
+    max_range: u8,
+}
+
+#[derive(Clone, Copy)]
+pub struct FastCtx<'a> {
+    pub board: &'a Board,
+    pub sq: usize,
+    pub pt: u16,
+    pub color: u8,
+    pub tmpl: &'a Template,
+    pub rt: &'a RayTable,
+}
+
+#[derive(Clone, Copy)]
+struct PushCtx {
+    from: u16,
+    to: u16,
+    pt: u16,
+    color: u8,
+    target: Cell,
+}
+
+#[derive(Clone, Copy)]
+struct IguiPushCtx {
+    from: u16,
+    victim_sq: usize,
+    pt: u16,
+    color: u8,
+    target: Cell,
+}
+
+fn gen_hook_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     let dirs: &[usize] = match mv.hook {
         Some(HookType::Orthogonal) => &[N, E, S, W],
         Some(HookType::Diagonal) => &[NE, SE, SW, NW],
@@ -315,7 +418,16 @@ fn gen_hook_captures(
             let target = board.cells[mid];
             if target != EMPTY_CELL {
                 if cell_color(target) != color {
-                    push_move(moves, sq as u16, mid_sq, pt, color, target);
+                    push_move(
+                        moves,
+                        PushCtx {
+                            from: sq as u16,
+                            to: mid_sq,
+                            pt: pt,
+                            color: color,
+                            target: target,
+                        },
+                    );
                 }
                 break;
             }
@@ -344,7 +456,16 @@ fn gen_hook_captures(
                         continue;
                     }
                     if cell_color(t) != color {
-                        push_move(moves, sq as u16, tsq, pt, color, t);
+                        push_move(
+                            moves,
+                            PushCtx {
+                                from: sq as u16,
+                                to: tsq,
+                                pt: pt,
+                                color: color,
+                                target: t,
+                            },
+                        );
                         break;
                     }
                     break;
@@ -362,18 +483,13 @@ fn gen_hook_captures(
 /// `range_caps`: None here), silently diverging from the generator's intent.
 /// Pure movement to an empty square with no captures is left to the quiet
 /// stage, which indexes these moves by `caps_value == 0`.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_range_capture_captures(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    rt: &RayTable,
-    moves: &mut Vec<crate::types::Move>,
-) {
+fn gen_range_capture_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
+    let rt = ctx.rt;
     // Reuse the canonical generator so promotion variants and `caps_value`
     // stay identical to the full move list. The old copy here skipped every
     // empty square (hiding capture-to-empty sweeps, the most common Great
@@ -399,17 +515,12 @@ fn gen_range_capture_captures(
 /// Generate lion area captures — the radius-1 and radius-2 moves, including
 /// mid-captures (capture a piece on the way to a second target). This
 /// eliminates the slow fallback to movegen for lions.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn gen_lion_captures(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &Movement,
-    moves: &mut Vec<crate::types::Move>,
-) {
+fn gen_lion_captures(ctx: AreaCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let mv = ctx.mv;
     let r = sq_row(sq) as i32;
     let c = sq_col(sq) as i32;
 
@@ -428,7 +539,16 @@ fn gen_lion_captures(
 
         // Direct capture at first step (if enemy).
         if t1 != EMPTY_CELL && cell_color(t1) != color {
-            push_move(moves, sq as u16, sq1 as u16, pt, color, t1);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: sq1 as u16,
+                    pt: pt,
+                    color: color,
+                    target: t1,
+                },
+            );
         }
 
         if mv.area >= 2 {
@@ -461,7 +581,16 @@ fn gen_lion_captures(
                     crate::movegen::push_move_raw(moves, m);
                 } else if t2 != EMPTY_CELL && cell_color(t2) != color {
                     // Direct capture at second step (path empty).
-                    push_move(moves, sq as u16, sq2 as u16, pt, color, t2);
+                    push_move(
+                        moves,
+                        PushCtx {
+                            from: sq as u16,
+                            to: sq2 as u16,
+                            pt: pt,
+                            color: color,
+                            target: t2,
+                        },
+                    );
                 }
             }
         }
@@ -474,19 +603,14 @@ fn can_promote(pt: u16) -> bool {
 }
 
 #[inline]
-// Hot movegen path: the eight scalars are passed by value on purpose; a
-// parameters struct would add indirection without helping readability.
-#[allow(clippy::too_many_arguments)]
-fn walk_ray_captures(
-    board: &Board,
-    rt: &RayTable,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    dir: usize,
-    max_range: u8,
-    moves: &mut Vec<crate::types::Move>,
-) {
+fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let rt = ctx.rt;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let dir = ctx.dir;
+    let max_range = ctx.max_range;
     let ray = rt.ray_for_color(sq, dir, color);
     let limit = if max_range == 0 {
         ray.len()
@@ -499,10 +623,28 @@ fn walk_ray_captures(
         if target == EMPTY_CELL {
             // Non-capturing promotion: only include if entering promo zone.
             if in_promo_zone(rsq, color) && can_promote(pt) {
-                push_move(moves, sq as u16, rsq as u16, pt, color, EMPTY_CELL);
+                push_move(
+                    moves,
+                    PushCtx {
+                        from: sq as u16,
+                        to: rsq as u16,
+                        pt: pt,
+                        color: color,
+                        target: EMPTY_CELL,
+                    },
+                );
             }
         } else if cell_color(target) != color {
-            push_move(moves, sq as u16, rsq as u16, pt, color, target);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: rsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: target,
+                },
+            );
             break;
         } else {
             break;
@@ -512,18 +654,13 @@ fn walk_ray_captures(
 
 /// Fast path for a single non-special piece. Generates jump/step/slide/area/
 /// igui moves into `moves` using the flat template `tmpl`.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub fn fast_piece(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    tmpl: &Template,
-    rt: &RayTable,
-    moves: &mut Vec<crate::types::Move>,
-) {
+pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let tmpl = ctx.tmpl;
+    let rt = ctx.rt;
     let sq_r = sq_row(sq) as i32;
     let sq_c = sq_col(sq) as i32;
 
@@ -536,14 +673,43 @@ pub fn fast_piece(
         let nsq = (nr as usize) * BOARD_SIZE + (nc as usize);
         let target = board.cells[nsq];
         if target == EMPTY_CELL {
-            push_move(moves, sq as u16, nsq as u16, pt, color, EMPTY_CELL);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: nsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: EMPTY_CELL,
+                },
+            );
         } else if cell_color(target) != color {
-            push_move(moves, sq as u16, nsq as u16, pt, color, target);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: nsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: target,
+                },
+            );
         }
     }
 
     for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
-        walk_ray(board, rt, sq, pt, color, dir as usize, max_range, moves);
+        walk_ray(
+            RayCtx {
+                board,
+                rt,
+                sq,
+                pt,
+                color,
+                dir: dir as usize,
+                max_range,
+            },
+            moves,
+        );
     }
 
     if tmpl.has_igui {
@@ -551,7 +717,16 @@ pub fn fast_piece(
             if let Some(nsq) = step_sq(sq, d, color) {
                 let target = board.cells[nsq];
                 if target != EMPTY_CELL && cell_color(target) != color {
-                    push_move_igui(moves, sq as u16, nsq, pt, color, target);
+                    push_move_igui(
+                        moves,
+                        IguiPushCtx {
+                            from: sq as u16,
+                            victim_sq: nsq,
+                            pt: pt,
+                            color: color,
+                            target: target,
+                        },
+                    );
                 }
             }
         }
@@ -559,50 +734,36 @@ pub fn fast_piece(
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn push_move(
-    moves: &mut Vec<crate::types::Move>,
-    from: u16,
-    to: u16,
-    pt: u16,
-    color: u8,
-    target: Cell,
-) {
+fn push_move(moves: &mut Vec<crate::types::Move>, ctx: PushCtx) {
+    let from = ctx.from;
+    let to = ctx.to;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let target = ctx.target;
     // Delegate to the shared move builder so promotion variants are
     // generated identically in the fast and slow paths.
     crate::movegen::add_move(moves, from, to, pt, color, target);
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-fn push_move_igui(
-    moves: &mut Vec<crate::types::Move>,
-    from: u16,
-    victim_sq: usize,
-    pt: u16,
-    color: u8,
-    target: Cell,
-) {
+fn push_move_igui(moves: &mut Vec<crate::types::Move>, ctx: IguiPushCtx) {
+    let from = ctx.from;
+    let victim_sq = ctx.victim_sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let target = ctx.target;
     crate::movegen::add_igui_move(moves, from as usize, victim_sq, pt, color, target);
 }
 
 #[inline]
-// Hot movegen path: see walk_ray_captures for why the signature stays flat.
-#[allow(clippy::too_many_arguments)]
-fn walk_ray(
-    board: &Board,
-    rt: &RayTable,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    dir: usize,
-    max_range: u8,
-    moves: &mut Vec<crate::types::Move>,
-) {
+fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let rt = ctx.rt;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let dir = ctx.dir;
+    let max_range = ctx.max_range;
     let ray = rt.ray_for_color(sq, dir, color);
     let limit = if max_range == 0 {
         ray.len()
@@ -613,9 +774,27 @@ fn walk_ray(
         let rsq = rsq_raw as usize;
         let target = board.cells[rsq];
         if target == EMPTY_CELL {
-            push_move(moves, sq as u16, rsq as u16, pt, color, EMPTY_CELL);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: rsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: EMPTY_CELL,
+                },
+            );
         } else if cell_color(target) != color {
-            push_move(moves, sq as u16, rsq as u16, pt, color, target);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: rsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: target,
+                },
+            );
             break;
         } else {
             break;
@@ -626,18 +805,14 @@ fn walk_ray(
 /// Like [`walk_ray`] but only emits non-capturing (quiet) moves: stops at the
 /// first occupied square of either color, never emits captures.
 #[inline]
-// Hot movegen path: see walk_ray_captures for why the signature stays flat.
-#[allow(clippy::too_many_arguments)]
-fn walk_ray_quiets(
-    board: &Board,
-    rt: &RayTable,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    dir: usize,
-    max_range: u8,
-    moves: &mut Vec<crate::types::Move>,
-) {
+fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let rt = ctx.rt;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let dir = ctx.dir;
+    let max_range = ctx.max_range;
     let ray = rt.ray_for_color(sq, dir, color);
     let limit = if max_range == 0 {
         ray.len()
@@ -648,7 +823,16 @@ fn walk_ray_quiets(
         let rsq = rsq_raw as usize;
         let target = board.cells[rsq];
         if target == EMPTY_CELL {
-            push_move(moves, sq as u16, rsq as u16, pt, color, EMPTY_CELL);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: rsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: EMPTY_CELL,
+                },
+            );
         } else {
             // Occupied square (friendly or enemy) blocks a quiet slide.
             break;
@@ -661,18 +845,13 @@ fn walk_ray_quiets(
 /// Like [`fast_piece`] but never emits captures — used by the search's quiet
 /// stage (Stage 2) so it does not regenerate captures already searched in
 /// Stage 1.
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub fn fast_piece_quiets(
-    board: &Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    tmpl: &Template,
-    rt: &RayTable,
-    moves: &mut Vec<crate::types::Move>,
-) {
+pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
+    let board = ctx.board;
+    let sq = ctx.sq;
+    let pt = ctx.pt;
+    let color = ctx.color;
+    let tmpl = ctx.tmpl;
+    let rt = ctx.rt;
     let sq_r = sq_row(sq) as i32;
     let sq_c = sq_col(sq) as i32;
 
@@ -686,13 +865,33 @@ pub fn fast_piece_quiets(
         let nsq = (nr as usize) * BOARD_SIZE + (nc as usize);
         let target = board.cells[nsq];
         if target == EMPTY_CELL {
-            push_move(moves, sq as u16, nsq as u16, pt, color, EMPTY_CELL);
+            push_move(
+                moves,
+                PushCtx {
+                    from: sq as u16,
+                    to: nsq as u16,
+                    pt: pt,
+                    color: color,
+                    target: EMPTY_CELL,
+                },
+            );
         }
     }
 
     // Sliders: walk rays, stop at first occupancy.
     for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
-        walk_ray_quiets(board, rt, sq, pt, color, dir as usize, max_range, moves);
+        walk_ray_quiets(
+            RayCtx {
+                board,
+                rt,
+                sq,
+                pt,
+                color,
+                dir: dir as usize,
+                max_range,
+            },
+            moves,
+        );
     }
 
     // Igui is capture-only: nothing to emit for quiets.
