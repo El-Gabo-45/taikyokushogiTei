@@ -991,43 +991,20 @@ fn no_moves_outcome(game: &Arc<Mutex<ServerGameState>>) -> Result<Json<MoveRespo
 ///
 /// Returns a JSON error on a terminal position, a failed search, or when the
 /// board changed while the AI was thinking.
-#[allow(clippy::too_many_lines)]
-pub async fn post_ai_move(
-    State(app): State<Arc<crate::server::AppState>>,
-    SessionGame(game): SessionGame,
-    Json(body): Json<AiMoveBody>,
+fn apply_ai_outcome(
+    app: &Arc<crate::server::AppState>,
+    game: &Arc<Mutex<crate::server::GameState>>,
+    outcome: &SearchOutcome,
+    snapshot_version: u64,
+    depth: u32,
 ) -> Result<Json<MoveResponse>, ApiError> {
-    let (depth, time_limit, nodes_limit) =
-        search_plan(body.depth, body.time_limit, body.nodes, body.skill);
-
-    let (snapshot, snapshot_version) = snapshot_for_search(&game)?;
-    let outcome = execute_search(
-        snapshot,
-        depth,
-        time_limit,
-        nodes_limit,
-        app.search_permits.clone(),
-        app.logs.clone(),
-    )
-    .await?;
-
-    if outcome.no_moves {
-        return no_moves_outcome(&game);
-    }
-
     let Some(mv) = outcome.best_move else {
         return Err(ApiError::conflict("Search task failed"));
     };
     let (fr, fc, tr, tc, promotion, mid_sq) = coords_of(&mv);
-
     let mut state = game
         .lock()
         .unwrap_or_else(|e| panic!("game mutex should not be poisoned: {e}"));
-
-    // ── CONCURRENCY GUARD ──
-    // If another request changed the board while the AI was thinking
-    // (new game, undo, load, another move), the snapshot is stale: discard
-    // the move instead of applying something invalid.
     if state.version != snapshot_version {
         return Ok(failed_move_response(
             "Board changed while computing AI move",
@@ -1036,16 +1013,13 @@ pub async fn post_ai_move(
     if state.game_over {
         return Ok(failed_move_response("Game is over"));
     }
-    // Sanity check: the AI's move must belong to the side to move.
     let stm = state.board.side_to_move();
     let piece_at_from = state.board.get(fr, fc);
     if !piece_at_from.is_some_and(|p| p.color == stm) {
         return Ok(failed_move_response("AI move is not for the side to move"));
     }
-
     let piece = piece_at_from.map_or("?".into(), |p| p.abbrev().to_string());
     let side = stm.to_string();
-
     if let Err(e) = state
         .board
         .apply_by_coord((fr, fc), (tr, tc), promotion, mid_sq)
@@ -1069,13 +1043,10 @@ pub async fn post_ai_move(
     if state.board.game_result().is_some() {
         state.game_over = true;
     }
-
-    // Notify SSE subscribers of the AI move.
     crate::server::broadcast_sse(
-        &app,
-        &crate::server::sse_event(&app, &state, "ai-move", "AI move applied"),
+        app,
+        &crate::server::sse_event(app, &state, "ai-move", "AI move applied"),
     );
-
     let resp = crate::server::board_to_response(&state);
     Ok(Json(MoveResponse {
         ok: true,
@@ -1093,6 +1064,36 @@ pub async fn post_ai_move(
             hashfull: outcome.hashfull,
         }),
     }))
+}
+
+/// # Panics
+///
+/// Panics if the game mutex is poisoned.
+/// # Errors
+///
+/// Returns a JSON error on a terminal position, a failed search, or when the
+/// board changed while the AI was thinking.
+pub async fn post_ai_move(
+    State(app): State<Arc<crate::server::AppState>>,
+    SessionGame(game): SessionGame,
+    Json(body): Json<AiMoveBody>,
+) -> Result<Json<MoveResponse>, ApiError> {
+    let (depth, time_limit, nodes_limit) =
+        search_plan(body.depth, body.time_limit, body.nodes, body.skill);
+    let (snapshot, snapshot_version) = snapshot_for_search(&game)?;
+    let outcome = execute_search(
+        snapshot,
+        depth,
+        time_limit,
+        nodes_limit,
+        app.search_permits.clone(),
+        app.logs.clone(),
+    )
+    .await?;
+    if outcome.no_moves {
+        return no_moves_outcome(&game);
+    }
+    apply_ai_outcome(&app, &game, &outcome, snapshot_version, depth)
 }
 
 // ============================================================
