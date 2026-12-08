@@ -26,7 +26,7 @@ use crate::eval::families::family_value_fast;
 use crate::eval::zones::Zone;
 use crate::pieces;
 use crate::search::params;
-use crate::types::{BLACK, BOARD_SIZE, EMPTY_CELL, NUM_SQUARES, cell_piece};
+use crate::types::{BOARD_SIZE, EMPTY_CELL, NUM_SQUARES, cell_piece};
 use std::sync::OnceLock;
 
 /// Precomputed PSQT tensor: [`piece_type`][square][color].
@@ -123,34 +123,3 @@ pub fn psqt_score(board: &crate::board::Board) -> i32 {
     score
 }
 
-/// Get the PSQT delta for a piece moving from `from` to `to`, including
-/// captures and promotions. Used for incremental updates.
-#[inline]
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub fn psqt_delta(
-    from: usize,
-    to: usize,
-    pt: u16,
-    color: u8,
-    promoted_pt: Option<u16>,
-    captured_pt: u16,
-    captured_sq: usize,
-) -> i32 {
-    let sign: i32 = if color == BLACK { 1 } else { -1 };
-
-    // Remove piece from origin
-    let mut delta = -sign * psqt(pt, from, color);
-
-    // Add piece at destination (possibly promoted)
-    let final_pt = promoted_pt.unwrap_or(pt);
-    delta += sign * psqt(final_pt, to, color);
-
-    // Remove captured piece (at destination or elsewhere, e.g. range caps)
-    if captured_pt != 0 {
-        delta += -sign * psqt(captured_pt, captured_sq, 1 - color);
-    }
-
-    delta
-}
