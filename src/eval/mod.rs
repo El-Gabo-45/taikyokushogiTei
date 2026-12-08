@@ -99,33 +99,34 @@ pub fn evaluate(board: &Board) -> i32 {
 }
 
 /// Simple king safety: penalize if the king has no friendly pieces nearby.
-/// Uses the precomputed threat-zone bitboard for O(1) defender counting.
+/// Uses the precomputed radius-3 box around the king — only genuinely nearby
+/// pieces count as defenders (the old full-ray zone counted pieces on the far
+/// side of the board).
 pub(crate) fn king_safety(board: &Board, color: u8) -> i32 {
     let king_sq = board.king_square(color);
     if king_sq == INVALID_SQ || (king_sq as usize) >= NUM_SQUARES {
         return 0;
     }
 
-    // Intersect the precomputed threat zone (8 rays + radius-3 box) with
-    // friendly occupancy — one AND + popcount instead of walking every
-    // friendly piece.
-    let zone = crate::bitboard::threat_zone_table().zone(king_sq as usize);
+    // Intersect the king's radius-3 box with friendly occupancy — one AND +
+    // popcount instead of walking every friendly piece.
+    let zone = crate::bitboard::king_defender_zone_table().zone(king_sq as usize);
     let friendly = board.occupancy[color as usize].and_new(zone);
     let defenders = friendly.count() as i32;
 
     defenders * params::KING_SAFETY_DEFENDER_WEIGHT
 }
 
-/// King mobility: how many threat-zone squares around the king are free
-/// (unoccupied by either side) — a cheap stand-in for the king's escape
-/// squares / mobility, computed with the precomputed threat-zone bitboard
-/// (O(1), no move generation).
+/// King mobility: how many squares in the king's radius-2 box are free
+/// (unoccupied by either side). The king moves at most two squares (`Q2`), so
+/// squares farther away are not escape squares; the old full-ray zone counted
+/// squares thirty ranks away as mobility.
 pub(crate) fn king_mobility(board: &Board, color: u8) -> i32 {
     let king_sq = board.king_square(color);
     if king_sq == INVALID_SQ || (king_sq as usize) >= NUM_SQUARES {
         return 0;
     }
-    let zone = crate::bitboard::threat_zone_table().zone(king_sq as usize);
+    let zone = crate::bitboard::king_mobility_zone_table().zone(king_sq as usize);
     let own = board.occupancy[color as usize].and_new(zone);
     let enemy = board.occupancy[1 - color as usize].and_new(zone);
     // `own` and `enemy` are disjoint and both subsets of `zone`, but a
@@ -144,8 +145,9 @@ mod tests {
     use super::{Board, INVALID_SQ, NUM_SQUARES, WHITE, evaluate, king_mobility, king_safety};
     use crate::types::{BLACK, EMPTY_CELL, cell_color, sq_col, sq_row};
 
-    /// The bitboard path must count exactly the friendly pieces that lie on
-    /// one of the king's eight rays or in its radius-3 box.
+    /// The bitboard path must count exactly the friendly pieces inside the
+    /// king's radius-3 box. Pieces farther away — including ones on the same
+    /// rank/file/diagonal — are not defenders.
     #[test]
     fn king_safety_matches_a_brute_force_scan() {
         let mut board = Board::new();
@@ -166,14 +168,23 @@ mod tests {
                 if dr == 0 && dc == 0 {
                     continue;
                 }
-                let on_ray = dr == 0 || dc == 0 || dr.abs() == dc.abs();
-                let near = dr.abs() <= 3 && dc.abs() <= 3;
-                if on_ray || near {
+                if dr.abs() <= 3 && dc.abs() <= 3 {
                     expected += 1;
                 }
             }
             assert_eq!(king_safety(&board, color), expected * 5, "color {color}");
         }
+    }
+
+    /// The hand-crafted eval must be exactly zero on the mirror-symmetric
+    /// start position. Before the zone/royal-center fixes it returned -4 for
+    /// Black, because the royal-center term used an off-centre (17,17) point
+    /// and the zone mapping was inverted.
+    #[test]
+    fn initial_position_is_exactly_symmetric() {
+        let mut board = Board::new();
+        board.setup_initial();
+        assert_eq!(evaluate(&board), 0);
     }
 
     /// Without a king on the board there is no mobility to score.
@@ -184,16 +195,42 @@ mod tests {
         assert_eq!(king_mobility(&board, WHITE), 0);
     }
 
-    /// On the symmetric initial board both royals have the same (positive)
-    /// mobility, and it is a real escape-square count, not a constant.
+    /// King mobility must equal the number of empty squares in the king's
+    /// radius-2 box (the king moves `Q2`). On the packed initial board that is
+    /// legitimately zero: every square within two ranks/files is occupied.
     #[test]
-    fn king_mobility_is_symmetric_and_positive_on_the_initial_board() {
+    fn king_mobility_counts_free_squares_in_the_king_box() {
         let mut board = Board::new();
         board.setup_initial();
-        assert!(
-            king_mobility(&board, BLACK) > 0,
-            "black must have king mobility on the initial board"
-        );
+
+        for color in [BLACK, WHITE] {
+            let king = board.king_square(color) as usize;
+            if king == INVALID_SQ as usize || king >= NUM_SQUARES {
+                continue;
+            }
+            let (kr, kc) = (sq_row(king) as i32, sq_col(king) as i32);
+            let mut expected = 0;
+            for dr in -2i32..=2 {
+                for dc in -2i32..=2 {
+                    if dr == 0 && dc == 0 {
+                        continue;
+                    }
+                    let (r, c) = (kr + dr, kc + dc);
+                    if !(0..36).contains(&r) || !(0..36).contains(&c) {
+                        continue;
+                    }
+                    if board.cells[r as usize * 36 + c as usize] == EMPTY_CELL {
+                        expected += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                king_mobility(&board, color),
+                expected * crate::search::params::KING_MOBILITY_WEIGHT,
+                "color {color}"
+            );
+        }
+
         assert_eq!(
             king_mobility(&board, BLACK),
             king_mobility(&board, WHITE),

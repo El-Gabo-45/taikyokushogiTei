@@ -122,4 +122,3 @@ pub fn psqt_score(board: &crate::board::Board) -> i32 {
     }
     score
 }
-

@@ -1,13 +1,13 @@
 {
   "thresholds_pieces": [
-    482,
-    509,
-    530,
-    550,
-    569,
-    592,
-    625
+    420,
+    460,
+    489,
+    517,
+    547,
+    585,
+    631
   ],
   "num_classes": 27,
-  "arch_hash": "7152ece7bb928d10d6dc98e257c527a0af1c36c94b0193d3f7276524de93eea8"
+  "arch_hash": "6cb45dfaf377e41a8059ced390e61d85a7937926ac65fed2a5132730bac6d514"
 }

@@ -47,7 +47,7 @@ never mixed, which matters when two evaluators alternate in one process
 CLI: `taikyokushogi-cli --net nets/tk.tkn …` or `setoption net <path|none>`.
 `--net`/`setoption net` also accept a zstd-compressed `.tkn.zst`. Self-play:
 `selfplay … --net nets/tk.tkn`. Head to head:
-`cargo run --release --example match_race -- 200 3 3 2000 6 netA=a.tkn netB=b.tkn sprt=0:10`.
+`cargo run --release --example match_race -- 400 3 3 0 6 nodes=100000 netA=a.tkn netB=b.tkn sprt=0:50`.
 Web server: `TAIKYOKU_NET=nets/tk.tkn cargo run --release --features server
 --bin taikyokushogi-server` (`none` disables it).
 
@@ -240,7 +240,7 @@ command is the hand-crafted counterpart — see
 ## Workflow
 
 ```text
-make nnue-data      # self-play (games, depth, workers, time, --opening-plies, --net)
+make nnue-data      # self-play (games, depth, workers, time, --opening-plies, --net; the loop uses --nodes instead of time)
 make nnue-gates     # bucket lock + unit gate on the data
 make nnue-buckets   # calibrate thresholds once; changing them needs BUCKET_FORCE=1
 make nnue-train     # train + export nets/tk.tkn (GPU when available)
@@ -258,15 +258,49 @@ make nnue-smoke     # full pipeline on 20 tiny games: data -> gate -> GPU train 
 promotion in a loop, keeping the newest `--keep` generation directories:
 
 ```bash
-make nnue-loop LOOP_GENS=5 LOOP_GAMES=200 LOOP_KEEP=3
+# Moderate first run (~130k samples): recalibrate buckets from generation 0
+# data, train from scratch, promote without a gate (no incumbent).
+make nnue-loop LOOP_WORK=gens/test LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=400 LOOP_WORKERS=6 LOOP_CALIBRATE=1 LOOP_BASELINE= \
+    LOOP_EPOCHS=2 LOOP_NO_REGISTER=1 NET=nets/tk-test.tkn
+
+# Second iteration (~1.3M samples): warm start from the first network.
+make nnue-loop LOOP_WORK=gens/1m LOOP_GENS=1 LOOP_KEEP=1 \
+    LOOP_GAMES=4000 LOOP_WORKERS=6 LOOP_TRAIN_WINDOW=0 LOOP_EPOCHS=6 \
+    LOOP_BASELINE=nets/tk-test.tkn \
+    LOOP_SPRT_GAMES=400 LOOP_SPRT_ELO1=50 LOOP_SPRT_NODES=50000 \
+    NET=nets/tk-1m.tkn
+
 python3 training/nnue_loop.py --generations 1 --dry-run   # print commands
 ```
 
-Self-play uses the current best network (diversity/adjudication enabled),
-training starts from its weights, and the challenger replaces `--out-net`
-only when `match_race` accepts H1 (exit 0). Promotions are registered in
-`models/manifest.json`; `gens/loop_state.json` makes the loop resumable.
-Exit codes are `0` accepted, `1` rejected and `3` inconclusive (kept).
+Self-play uses the current best network (diversity/adjudication enabled) and a
+reproducible per-move node budget (`--nodes`, default 100000) rather than a
+wall-clock limit. The SPRT gate uses the same node budget by default
+(`--sprt-nodes 0` switches it back to the clock). Training reads the newest
+`--train-window` generation directories (default 3) and warm-starts from the
+incumbent with a smaller `--warm-lr` (default 5e-4). The challenger replaces
+`--out-net` only when `match_race` accepts H1 (exit 0); the gate defaults to
+400 games at `0:50` Elo because the high draw rate makes `0:10` at 200 games
+almost always inconclusive. Inconclusive (exit 3) keeps the incumbent.
+Promotions are registered in `models/manifest.json`; `gens/loop_state.json`
+makes the loop resumable.
+
+`--calibrate-first-gen` recalibrates the output buckets from the first
+generation's data (matching the loop's adjudication/node flags) before
+training. It changes the architecture hash, so it refuses to combine with a
+baseline and requires a fresh work directory / `--out-net`. It writes the new
+thresholds to `rules/nnue_arch.json` and re-freezes
+`rules/nnue_buckets.lock.json`; commit both with the first network trained from
+that architecture. `make nnue-loop` uses `NNUE_BASELINE` automatically when
+that file exists; pass `LOOP_BASELINE=` to force a from-scratch run.
+
+Sizing: roughly 330 samples per game with the loop flags (a measured 4,000-game
+run produced 1,315,366 samples at 336.9 plies/game), so 400 games ≈ 130k
+samples and 4000 games ≈ 1.3M. On a 6-worker machine phase 1 (400 games) took
+about 34 minutes end to end, but phase 2 (4,000 games) needed about 11 hours of
+self-play — budget for roughly double the naive linear estimate, since machine
+load and time budgets vary.
 
 ### Training on a GPU
 
@@ -326,19 +360,38 @@ cargo build --release --features gpu-wgpu --bin nnue
 It reads TKD1 samples, trains the full TKN1 "S" architecture (feature
 transformer, PSQT and the three dense layers) in f32 on the GPU, quantises the
 weights and writes a standard TKN1 v2 file that `Network::load` can use. The
-fifth positional argument is a sample cap (`0` = every sample); the quick
-smoke run keeps `GPU_SAMPLES=2048` so memory stays bounded, and a real run can
-pass `0`. The PyTorch pipeline above (`--device cuda|mps`) remains the
-production path for large runs.
+fifth positional argument is a sample cap (`0` = every sample); batches are
+built one at a time, so a real run can pass `0` over millions of samples. The
+optional sixth positional argument is a TKN1 network to warm-start from
+(required to have the same architecture hash); `make nnue-gpu-train` exposes
+it as `GPU_INIT=nets/old.tkn`. The quick smoke run keeps `GPU_SAMPLES=2048`
+only so it finishes in seconds. The PyTorch pipeline above
+(`--device cuda|mps`) remains the production path where CUDA/MPS is available
+and offers the label gates and checkpoint resume. Pass `--debug` to print
+the loss of every batch while training (handy while debugging a run; it does
+not change the training itself).
 
-(or run the commands in the `Makefile` by hand). Details:
+Measured on the reference machine for this pipeline — **AMD Radeon RX 570
+(RADV POLARIS10)** through Vulkan, **8 GB VRAM**, 8-core CPU — training on
+1,315,366 samples with batch 512 keeps the whole TKD1 corpus in **system RAM
+(~4.6 GB)** plus one dense batch (~0.3 GB), and uses **~1.4 GB of VRAM**.
+Budget at least 8 GB of system RAM for a million-sample corpus (16 GB is
+comfortable); the next batch is built on one CPU core while the GPU trains, so
+a free core matters more than CPU clock. A larger `--batch` grows both the
+transient host buffer (286 MB at 512 × 69,984 f32) and VRAM use.
+
+The steps below apply to both trainers (or run the `Makefile` commands by
+hand). Details:
 
 1. **Data.** `selfplay N depth max_moves workers time_ms --out DIR --opening-plies 8 --seed S [--net F]`.
    The engine is deterministic, so without `--opening-plies` every game is
    identical; the first plies are random legal moves and are not recorded.
    `--diversity-plies N --top-k K --temperature T` samples among the best
-   `K` root moves for the first `N` searched plies, and `--adjudicate*` ends
-   clearly decided games early instead of playing to the move cap. Describe
+   `K` root moves for the first `N` searched plies (the stored label remains
+   the root search score, not a sampled candidate's fail-low bound), and
+   `--adjudicate*` ends clearly decided games early instead of playing to the
+   move cap (the default material margin is 200,000 = 400 pawns, since a
+   single Taikyoku capture can exceed a chess-sized margin). Describe
    the data: files are `TKD1` **v2** (see `training/dataset.py`): per position the
    side to move, result, search score, hand-crafted eval, ply, game id, the
    searched best move, a Zobrist hash and the piece list. v1 files remain
@@ -409,8 +462,8 @@ complying with its share-alike terms. The attribution notice is:
   scores slightly better than the hand-crafted eval (MSE 0.0077 vs 0.0081) but
   in 90 games at depth 2 it neither won nor lost against it (6-6-78 pooled), and
   the match harness showed a small A/B position bias. Train on far more and
-  deeper data and run a long SPRT (`match_race … sprt=0:10`) before claiming
-  anything.
+  deeper data and run a long SPRT (`match_race … sprt=0:50` with a node budget,
+  e.g. `… nodes=100000`) before claiming anything.
 * Evaluation cost (release build, one core, measured with
   `cargo run --release --example nnue_speed`): about **0.5–0.9 µs** per
   `evaluate()` with an up-to-date accumulator (≈0.53 µs for

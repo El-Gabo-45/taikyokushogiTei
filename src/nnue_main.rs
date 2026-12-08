@@ -548,25 +548,119 @@ fn main() {
         // GPU training through burn's Wgpu backend (Vulkan/Metal/DX12).
         #[cfg(feature = "gpu-wgpu")]
         Some("gpu-train") => {
-            let data = rest.first().unwrap_or_else(|| {
-                die("usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all]")
-            });
-            let out = rest
-                .get(1)
-                .unwrap_or_else(|| die("usage: nnue gpu-train <data-dir> <out.tkn>"));
-            let epochs = rest.get(2).and_then(|v| v.parse().ok()).unwrap_or(2usize);
-            let batch = rest.get(3).and_then(|v| v.parse().ok()).unwrap_or(512usize);
-            // 0 = train on every sample in the directory.
-            let max_samples = rest.get(4).and_then(|v| v.parse().ok()).unwrap_or(0usize);
-            taikyokushogi::gpu_train::run(
-                std::path::Path::new(data),
-                std::path::Path::new(out),
-                epochs,
-                batch,
-                max_samples,
-                2e-3,
-            )
-            .unwrap_or_else(|e| die(e));
+            let usage = "usage: nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn] [--debug] [--lr N] [--lambda N] [--scale N] [--seed N] [--max-abs-score N] [--val-fraction N] [--checkpoint PATH] [--checkpoint-best PATH] [--log-csv PATH] [--bucket-balance] [--device-check]";
+            let data = rest.first().unwrap_or_else(|| die(usage));
+            let out = rest.get(1).unwrap_or_else(|| die(usage));
+            let mut cfg = taikyokushogi::gpu_train::TrainConfig::new(data, out);
+            // Positional compat: <data> <out> [epochs] [batch] [samples] [init]
+            if let Some(v) = rest.get(2).filter(|v| !v.starts_with("--")) {
+                if let Ok(n) = v.parse() {
+                    cfg.epochs = n;
+                }
+            }
+            if let Some(v) = rest.get(3).filter(|v| !v.starts_with("--")) {
+                if let Ok(n) = v.parse() {
+                    cfg.batch = n;
+                }
+            }
+            if let Some(v) = rest.get(4).filter(|v| !v.starts_with("--")) {
+                if let Ok(n) = v.parse() {
+                    cfg.max_samples = n;
+                }
+            }
+            if let Some(v) = rest.get(5).filter(|v| !v.starts_with("--")) {
+                cfg.init = Some(std::path::PathBuf::from(v));
+            }
+            // Flags override positionals.
+            let mut i = 2usize;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--debug" => cfg.verbose = true,
+                    "--bucket-balance" => cfg.bucket_balance = true,
+                    "--device-check" => cfg.device_check = true,
+                    "--lr" => {
+                        i += 1;
+                        cfg.lr = rest.get(i).and_then(|v| v.parse().ok()).unwrap_or(cfg.lr);
+                    }
+                    "--lambda" => {
+                        i += 1;
+                        cfg.lambda = rest
+                            .get(i)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(cfg.lambda);
+                    }
+                    "--scale" => {
+                        i += 1;
+                        cfg.scale = rest.get(i).and_then(|v| v.parse().ok());
+                    }
+                    "--seed" => {
+                        i += 1;
+                        cfg.seed = rest.get(i).and_then(|v| v.parse().ok()).unwrap_or(cfg.seed);
+                    }
+                    "--max-abs-score" => {
+                        i += 1;
+                        cfg.max_abs_score = rest
+                            .get(i)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(cfg.max_abs_score);
+                    }
+                    "--val-fraction" => {
+                        i += 1;
+                        cfg.val_fraction = rest
+                            .get(i)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(cfg.val_fraction);
+                    }
+                    "--epochs" => {
+                        i += 1;
+                        cfg.epochs = rest
+                            .get(i)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(cfg.epochs);
+                    }
+                    "--batch" => {
+                        i += 1;
+                        cfg.batch = rest
+                            .get(i)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(cfg.batch);
+                    }
+                    "--samples" => {
+                        i += 1;
+                        cfg.max_samples = rest
+                            .get(i)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(cfg.max_samples);
+                    }
+                    "--init" => {
+                        i += 1;
+                        if let Some(v) = rest.get(i) {
+                            cfg.init = Some(std::path::PathBuf::from(v));
+                        }
+                    }
+                    "--checkpoint" => {
+                        i += 1;
+                        if let Some(v) = rest.get(i) {
+                            cfg.checkpoint = Some(std::path::PathBuf::from(v));
+                        }
+                    }
+                    "--checkpoint-best" => {
+                        i += 1;
+                        if let Some(v) = rest.get(i) {
+                            cfg.checkpoint_best = Some(std::path::PathBuf::from(v));
+                        }
+                    }
+                    "--log-csv" => {
+                        i += 1;
+                        if let Some(v) = rest.get(i) {
+                            cfg.log_csv = Some(std::path::PathBuf::from(v));
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            taikyokushogi::gpu_train::run(&cfg).unwrap_or_else(|e| die(e));
         }
         #[cfg(not(feature = "gpu-wgpu"))]
         Some("gpu-train") => die("GPU training needs: cargo build --features gpu-wgpu --bin nnue"),

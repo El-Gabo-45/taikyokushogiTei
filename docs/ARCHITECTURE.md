@@ -264,7 +264,7 @@ taikyokushogiTei/
     movegen/            # Legal move generation (no check filtering — variant has no check)
       core.rs           #   sliding, jumping, range capture, igui, promotion, dedup
     attack.rs           # Precomputed ray/jump attack templates
-    bitboard.rs         # Occupancy and king threat-zone bitboards
+    bitboard.rs         # Occupancy and king defender/mobility boxes
     search/             # PVS + TT + move ordering + pruning + quiescence + Lazy SMP
       mod.rs            #   Entry point: iterative deepening + aspiration windows + search_threads
       params.rs         #   Every tunable constant in one place (incl. DEFAULT_THREADS/MAX_THREADS)
@@ -281,7 +281,7 @@ taikyokushogiTei/
       mod.rs            # Evaluator dispatcher (hand-crafted <-> NNUE)
       families.rs       # Piece-family material values
       psqt.rs           # Piece-square tables
-      zones.rs          # Threat zones and king-safety heuristics
+      zones.rs          # Zone bonuses and the royal-center term
       nnue/             # NNUE "S" evaluator, TKN1 loader, tools (see docs/NNUE.md)
     debugging/          # Search/eval introspection utilities (eval_debug/, search_debug/)
     research/           # Research toolkit: ablate, critical, multipv, pieces, stability, tree

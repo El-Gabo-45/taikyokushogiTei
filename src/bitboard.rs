@@ -14,11 +14,12 @@
 //! 36×36 = 1,296 squares. Each bitboard is 21 `u64`s = 168 bytes.
 //!
 //! This type is deliberately small: it backs the per-color **occupancy** used
-//! by the hand-crafted king-safety term and the precomputed **threat-zone**
-//! table. Move generation does not use it — `attack`/`movegen` walk the piece
-//! lists and `Board::cells` with precomputed ray/jump tables.
+//! by the hand-crafted king-safety and king-mobility terms and their
+//! precomputed **defender/mobility box** tables. Move generation does not use
+//! it — `attack`/`movegen` walk the piece lists and `Board::cells` with
+//! precomputed ray/jump tables.
 
-use crate::types::{BOARD_SIZE, DIR_DC, DIR_DR, NUM_DIRS, NUM_SQUARES, sq_col, sq_row};
+use crate::types::{BOARD_SIZE, NUM_SQUARES, sq_col, sq_row};
 
 /// Number of u64 words needed to represent 1,296 squares.
 pub const U64_COUNT: usize = NUM_SQUARES.div_ceil(64); // 21
@@ -782,41 +783,28 @@ impl Bitboard1296 {
     }
 }
 
-/// For each square, the union of:
-/// - all 8 full-length rays from that square (slides, hooks, range-capture —
-///   anything that travels in a straight line), and
-/// - the radius-3 box around it (jumps, area moves and igui use at most 3).
+/// Per-square bitboard of "squares considered near this one".
 ///
-/// `eval::king_safety` intersects this zone with the friendly occupancy and
-/// popcounts the result, turning the defender count into one AND + popcount.
+/// The table itself is generic; the specific zones are built by
+/// [`ThreatZoneTable::boxed`] below. King safety and king mobility each keep
+/// their own bounded table: an escape square or defender thirty ranks away is
+/// neither, so the old full-ray threat zone was wrong for both terms.
 pub struct ThreatZoneTable {
     pub zones: Vec<Bitboard1296>,
 }
 
 impl ThreatZoneTable {
-    pub fn new() -> Self {
+    /// Build a zone table containing only the Chebyshev `radius` box around
+    /// each square (no rays). The king moves at most two squares (`K = Q2`),
+    /// so full-board rays are not meaningful mobility or "nearby" defenders.
+    fn boxed(radius: i32) -> Self {
         let mut zones = Vec::with_capacity(NUM_SQUARES);
         for sq in 0..NUM_SQUARES {
             let mut bb = Bitboard1296::new();
             let r = sq_row(sq) as i32;
             let c = sq_col(sq) as i32;
-
-            // 8 full rays (direction is irrelevant for the union).
-            for dir in 0..NUM_DIRS {
-                let dr = DIR_DR[dir];
-                let dc = DIR_DC[dir];
-                let mut cr = r + dr;
-                let mut cc = c + dc;
-                while cr >= 0 && cr < BOARD_SIZE as i32 && cc >= 0 && cc < BOARD_SIZE as i32 {
-                    bb.set_usize((cr as usize) * BOARD_SIZE + (cc as usize));
-                    cr += dr;
-                    cc += dc;
-                }
-            }
-
-            // Radius-3 box (covers jumps/area/igui).
-            for dr in -3i32..=3 {
-                for dc in -3i32..=3 {
+            for dr in -radius..=radius {
+                for dc in -radius..=radius {
                     if dr == 0 && dc == 0 {
                         continue;
                     }
@@ -827,7 +815,6 @@ impl ThreatZoneTable {
                     }
                 }
             }
-
             zones.push(bb);
         }
         ThreatZoneTable { zones }
@@ -839,10 +826,24 @@ impl ThreatZoneTable {
 }
 
 use std::sync::OnceLock;
-static THREAT_ZONE: OnceLock<ThreatZoneTable> = OnceLock::new();
 
-pub fn threat_zone_table() -> &'static ThreatZoneTable {
-    THREAT_ZONE.get_or_init(ThreatZoneTable::new)
+/// Squares near the king that count as defenders (Chebyshev radius 3).
+///
+/// `king_safety` used the full threat zone (all 8 rays to the board edge),
+/// which counted friendly pieces on the far side of the board as "nearby"
+/// defenders. A bounded box is what the term actually means.
+static KING_DEFENDER_ZONE: OnceLock<ThreatZoneTable> = OnceLock::new();
+
+pub fn king_defender_zone_table() -> &'static ThreatZoneTable {
+    KING_DEFENDER_ZONE.get_or_init(|| ThreatZoneTable::boxed(3))
+}
+
+/// King mobility squares: the Chebyshev radius-2 box, matching the king's
+/// `Q2` movement. Empty squares beyond two ranks/files are not escape squares.
+static KING_MOBILITY_ZONE: OnceLock<ThreatZoneTable> = OnceLock::new();
+
+pub fn king_mobility_zone_table() -> &'static ThreatZoneTable {
+    KING_MOBILITY_ZONE.get_or_init(|| ThreatZoneTable::boxed(2))
 }
 
 #[cfg(test)]

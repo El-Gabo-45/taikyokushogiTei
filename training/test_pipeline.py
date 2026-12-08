@@ -207,6 +207,36 @@ class DatasetTests(unittest.TestCase):
             self.assertEqual(data.hash.tolist()[:2], [111, high])
             self.assertEqual(data.dedup_mask().tolist(), [True, True, False])
 
+    def test_multi_directory_game_ids_do_not_collide(self):
+        import struct
+
+        def record(game_id, hash):
+            return (struct.pack("<BbiiHIHHBBQH", 1, 0, 1234, 5678, 9, game_id,
+                                10, 11, 0, 0, hash, 1)
+                    + struct.pack("<HH", 1, 2))
+
+        # Each self-play output directory reserves its own id range, so the
+        # same id can appear in two generation directories. Loading both for
+        # training must remap them to disjoint ranges (otherwise the by-game
+        # split mixes unrelated games).
+        with tempfile.TemporaryDirectory() as d:
+            first = Path(d) / "gen_0000" / "data"
+            second = Path(d) / "gen_0001" / "data"
+            for path, hash in ((first, 101), (second, 202)):
+                path.mkdir(parents=True)
+                (path / "samples_000.bin").write_bytes(
+                    b"TKD1" + struct.pack("<HH", 2, 0) + record(3, hash)
+                )
+            data = dataset.load([first, second])
+            self.assertEqual(len(data), 2)
+            self.assertEqual(len(set(data.game_id.tolist())), 2)
+            # Files from one directory still share the run's id space.
+            (first / "samples_001.bin").write_bytes(
+                b"TKD1" + struct.pack("<HH", 2, 0) + record(4, 303)
+            )
+            data = dataset.load([first])
+            self.assertEqual(sorted(data.game_id.tolist()), [3, 4])
+
     def test_v1_is_still_readable(self):
         import struct
 
@@ -313,6 +343,37 @@ class LoopTests(unittest.TestCase):
             self.assertEqual(names, ["gen_0003", "gen_0004"])
             self.assertTrue((Path(d) / "gen_bad").exists())
 
+    def test_training_window_uses_the_newest_generations(self):
+        import tempfile
+
+        import nnue_loop
+
+        with tempfile.TemporaryDirectory() as d:
+            for g in range(5):
+                (nnue_loop.generation_dir(d, g) / "data").mkdir(parents=True)
+            current = nnue_loop.generation_dir(d, 4)
+            dirs = nnue_loop.training_data_dirs(d, current, 3)
+            # Newest first, so dataset.load keeps a fresh duplicate label.
+            self.assertEqual([p.parent.name for p in dirs],
+                             ["gen_0004", "gen_0003", "gen_0002"])
+            self.assertEqual(len(nnue_loop.training_data_dirs(d, current, 0)), 5)
+
+    def test_baseline_must_be_a_raw_tkn1_network(self):
+        import tempfile
+
+        import nnue_loop
+
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "teacher.tkn"
+            fake.write_text("winner\n", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                nnue_loop.validate_baseline(fake)
+            with self.assertRaises(SystemExit):
+                nnue_loop.validate_baseline(Path(d) / "missing.tkn")
+            real = Path(d) / "real.tkn"
+            real.write_bytes(b"TKN1" + b"\x00" * 16)
+            nnue_loop.validate_baseline(real)
+
     def test_sprt_exit_codes(self):
         import nnue_loop
 
@@ -327,26 +388,60 @@ class LoopTests(unittest.TestCase):
         import nnue_loop
 
         args = Namespace(cargo="cargo", python="python", games=10, depth=3,
-                         max_moves=500, workers=2, time_ms=100, opening_plies=6,
-                         seed=4, adjudicate=False, diversity_plies=12, top_k=3,
-                         temperature=25.0, epochs=2, device="cpu",
-                         bucket_balance=True, sprt_games=50, sprt_elo0=0.0, sprt_elo1=10.0)
+                         max_moves=500, workers=2, time_ms=100, nodes=100_000,
+                         opening_plies=6, seed=4, adjudicate=False,
+                         adjudicate_margin=200_000, adjudicate_plies=8,
+                         diversity_plies=12, top_k=3, temperature=150.0,
+                         epochs=2, device="cpu", warm_lr=5e-4, train_window=2,
+                         bucket_balance=True, sprt_games=50, sprt_elo0=0.0,
+                         sprt_elo1=10.0, sprt_nodes=None)
         data = Path("/tmp/gen/data")
         sp = nnue_loop.selfplay_command(args, 2, data, "best.tkn")
         self.assertIn("--seed", sp)
         self.assertEqual(sp[sp.index("--seed") + 1], "6")
         self.assertEqual(sp[sp.index("--diversity-plies") + 1], "12")
+        self.assertEqual(sp[sp.index("--adjudicate-margin") + 1], "200000")
+        self.assertEqual(sp[sp.index("--nodes") + 1], "100000")
+        # The clock is disabled so the node budget is the only limit.
+        self.assertEqual(sp[10], "0")
         self.assertEqual(sp[sp.index("--net") + 1], "best.tkn")
-        tr = nnue_loop.train_command(args, 2, data, Path("ch.tkn"), Path("s.pt"), "best.tkn")
+
+        dirs = [Path("/tmp/gen_0001/data"), data]
+        tr = nnue_loop.train_command(args, 2, dirs, Path("ch.tkn"), Path("s.pt"), "best.tkn")
         self.assertIn("--init", tr)
         self.assertEqual(tr[tr.index("--init") + 1], "best.tkn")
+        self.assertEqual(tr[2:4], [str(d) for d in dirs])
+        # A warm start uses the smaller rate instead of train.py's 2e-3.
+        self.assertEqual(tr[tr.index("--lr") + 1], "0.0005")
         self.assertIn("--bucket-balance", tr)
+        cold = nnue_loop.train_command(args, 0, data, Path("ch.tkn"), Path("s.pt"), None)
+        self.assertNotIn("--lr", cold)
+        self.assertNotIn("--init", cold)
         gate = nnue_loop.sprt_command(args, "ch.tkn", "best.tkn")
         # match_race's SPRT is one-sided for A: the challenger must be A, so
         # exit 0 (H1 accepted) means "promote the challenger".
         self.assertIn("netA=ch.tkn", gate)
         self.assertIn("netB=best.tkn", gate)
         self.assertIn("sprt=0.0:10.0", gate)
+        # By default the gate uses the same reproducible node budget as the
+        # self-play data, not the wall clock.
+        self.assertEqual(gate[9], "0")
+        self.assertIn("nodes=100000", gate)
+        args.sprt_nodes = 0
+        clock_gate = nnue_loop.sprt_command(args, "ch.tkn", "best.tkn")
+        self.assertEqual(clock_gate[9], "100")
+        self.assertFalse(any(g.startswith("nodes=") for g in clock_gate))
+
+    def test_calibration_only_comes_from_generation_zero(self):
+        from argparse import Namespace
+
+        import nnue_loop
+
+        args = Namespace(python="python")
+        cmd = nnue_loop.calibrate_command(args, Path("/tmp/gen/data"))
+        self.assertEqual(cmd[1:3], [str(nnue_loop.ROOT / "training" / "calibrate_buckets.py"),
+                                    "/tmp/gen/data"])
+        self.assertEqual(cmd[-2:], ["--apply", "--force"])
 
 
 if __name__ == "__main__":

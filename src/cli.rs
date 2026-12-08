@@ -2146,7 +2146,6 @@ default network, exactly as in the server and USI front-end."
     );
 }
 
-
 pub fn run_with_args(raw_args: &[String], program_name: &str) {
     let args = match parse_args(raw_args) {
         Ok(a) => a,

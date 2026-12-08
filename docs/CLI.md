@@ -274,6 +274,10 @@ form `<depth> <time_ms> [--debug|-d]` remains available for quick searches.
 (defaults: 10 / 2 / 500 / 4 / 500; `max_moves=0` is unlimited).
 
 The NNUE tool is `cargo run --release --bin nnue --
-<classes|gen-classes|info|verify|random-net|export|dump-positions|explain|bench>`
+<classes|gen-classes|info|verify|random-net|export|gpu|gpu-train|dump-positions|explain|bench|multipv|tree|stability|critical|pieces|ablate> ...
+(the full set is the one printed by the binary with no args or an unknown
+subcommand)
 (`export <in.tkn[.zst]> <out.tkn>` re-saves a network as raw TKN1, also handy
-for unpacking a shipped `.tkn.zst`) — see [NNUE.md](NNUE.md).
+for unpacking a shipped `.tkn.zst`) — see [NNUE.md](NNUE.md). GPU training is
+`nnue gpu-train <data-dir> <out.tkn> [epochs] [batch] [samples|0=all] [init.tkn]`
+— see [NNUE.md](NNUE.md#training-on-any-gpu-with-burnwgpu).

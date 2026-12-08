@@ -414,7 +414,7 @@ pub(crate) mod testdb {
                 net: None,
                 node_limit: 0,
                 adjudicate: false,
-                adjudicate_margin: 15_000,
+                adjudicate_margin: 200_000,
                 adjudicate_plies: 8,
                 adjudicate_draw_margin: 0,
                 adjudicate_draw_plies: 0,

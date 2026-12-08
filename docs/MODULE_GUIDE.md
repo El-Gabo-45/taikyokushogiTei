@@ -16,7 +16,7 @@ src/
   eval/           — Hand-crafted + NNUE evaluators
   search/         — PVS, Lazy SMP, TT, heuristics, ordering
   attack.rs       — Precomputed ray/jump attack templates
-  bitboard.rs     — Occupancy + king threat-zone bitboards (21 u64 words)
+  bitboard.rs     — Occupancy + king defender/mobility boxes (21 u64 words)
   pieces.rs       — 301 piece definitions, Betza parser, setup
   tsfen.rs        — TSFEN position encoding/decoding
   elo.rs          — Engine-vs-engine matches, Elo, SPRT

@@ -192,14 +192,15 @@ pub const QS_LEAF_PIECE_LIMIT: usize = 200;
 // Tunables of the hand-crafted evaluator (see `crate::eval`); tuning sessions
 // and A/B experiments should only ever touch this file.
 
-/// King safety: friendly defenders inside the threat zone, weighted.
+/// King safety: friendly pieces in the king's radius-3 box, weighted.
 pub const KING_SAFETY_DEFENDER_WEIGHT: i32 = 5;
-/// King mobility: weight of the free threat-zone squares around the king.
+/// King mobility: weight of the free squares in the king's radius-2 box.
 pub const KING_MOBILITY_WEIGHT: i32 = 2;
 /// Material↔family eval interpolation as a percentage (50 = even blend).
 pub const FAMILY_INTERP_WEIGHT: i32 = 50;
-/// Royal center-exposure penalty: scale factor per square from the royal's
-/// home rank/file center.
+/// Royal center-exposure penalty: scale factor per doubled square of
+/// Manhattan distance from the board centre. Royals are safer away from the
+/// centre, so being close to it costs eval.
 pub const ROYAL_CENTER_PENALTY: i32 = 2;
 
 // ── Internal Iterative Deepening ────────────────────────────────
