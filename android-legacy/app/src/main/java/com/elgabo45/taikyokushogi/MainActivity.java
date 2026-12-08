@@ -540,54 +540,19 @@ public final class MainActivity extends Activity implements BoardView.Listener {
 
     private void loadCustomThemes() {
         customThemes.clear();
-        String saved = prefs.getString("custom_themes", null);
-        if (saved != null) {
-            try {
-                JSONArray themes = new JSONArray(saved);
-                for (int i = 0; i < themes.length(); i++) {
-                    BoardTheme theme = BoardTheme.fromJson(themes.optString(i, ""));
-                    if (theme != null && !BoardTheme.isBuiltin(theme.id)) {
-                        upsertCustomTheme(theme);
-                    }
-                }
-            } catch (Exception error) {
-                customThemes.clear();
-            }
-        } else {
-            String legacy = prefs.getString("custom_theme", null);
-            BoardTheme theme = legacy == null ? null : BoardTheme.fromJson(legacy);
-            if (theme != null && !BoardTheme.isBuiltin(theme.id)) {
-                upsertCustomTheme(theme);
-            }
-        }
+        customThemes.addAll(ThemeStore.load(prefs));
     }
 
     private BoardTheme findCustomTheme(String id) {
-        for (BoardTheme theme : customThemes) {
-            if (theme.id.equals(id)) return theme;
-        }
-        return null;
+        return ThemeStore.find(customThemes, id);
     }
 
     private void upsertCustomTheme(BoardTheme theme) {
-        for (int i = 0; i < customThemes.size(); i++) {
-            if (customThemes.get(i).id.equals(theme.id)) {
-                customThemes.remove(i);
-                break;
-            }
-        }
-        customThemes.add(theme);
+        ThemeStore.upsert(customThemes, theme);
     }
 
     private void persistCustomThemes() {
-        JSONArray themes = new JSONArray();
-        for (BoardTheme theme : customThemes) {
-            themes.put(theme.toJson());
-        }
-        prefs.edit()
-            .putString("custom_themes", themes.toString())
-            .remove("custom_theme")
-            .apply();
+        ThemeStore.persist(prefs, customThemes);
     }
 
     private void savePrefs() {
