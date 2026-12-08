@@ -181,7 +181,9 @@ impl Default for Options {
 
 // ── Coordinate parsing ──────────────────────────────────────────
 mod parse;
-use parse::*;
+#[cfg(test)]
+use parse::parse_file;
+use parse::{file_char, move_name, parse_move, parse_square};
 
 fn cmd_go(
     board: &mut Board,
@@ -539,7 +541,10 @@ fn parse_tournament_engine(spec: &str) -> Option<TournamentEngine> {
 
 // ── Debug & research commands ──────────────────────────────────
 mod debug;
-use debug::*;
+use debug::{
+    bench_search, debug_eval, debug_move, debug_nnue, debug_position, debug_runtime, debug_search,
+    status,
+};
 
 fn load_position_command(
     spec: &str,
