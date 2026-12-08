@@ -237,7 +237,14 @@ fn cfg_for_side<'a>(stm: u8, white: &'a EngineConfig, black: &'a EngineConfig) -
 /// draw.
 #[must_use]
 pub fn play_game(white: &EngineConfig, black: &EngineConfig, max_plies: u32) -> GameOutcome {
-    play_game_seeded(white, black, max_plies, 0, 0, 0)
+    play_game_seeded(GameSpec {
+        white,
+        black,
+        max_plies,
+        opening_plies: 0,
+        opening_seed: 0,
+        game_index: 0,
+    })
 }
 
 /// [`play_game`] with a randomized opening: `opening_plies` uniformly random
@@ -246,73 +253,50 @@ pub fn play_game(white: &EngineConfig, black: &EngineConfig, max_plies: u32) -> 
 /// reproducible while its games still diverge (a fixed single-threaded
 /// match without openings would otherwise replay the same game over and
 /// over — with `opening_plies = 0` the behaviour is exactly that).
+#[derive(Clone, Copy)]
+pub struct GameSpec<'a> {
+    pub white: &'a EngineConfig,
+    pub black: &'a EngineConfig,
+    pub max_plies: u32,
+    pub opening_plies: u32,
+    pub opening_seed: u64,
+    pub game_index: u64,
+}
+
 #[must_use]
-#[allow(clippy::too_many_arguments)]
-// Hot movegen / search path: a parameters struct would add indirection without
-// improving readability, so the flat signature is kept on purpose.
-pub fn play_game_seeded(
-    white: &EngineConfig,
-    black: &EngineConfig,
-    max_plies: u32,
-    opening_plies: u32,
-    opening_seed: u64,
-    game_index: u64,
-) -> GameOutcome {
+pub fn play_game_seeded(spec: GameSpec<'_>) -> GameOutcome {
     let mut white_searcher = search::Searcher::new();
     let mut black_searcher = search::Searcher::new();
-    play_game_with_searchers(
-        white,
-        black,
-        max_plies,
-        opening_plies,
-        opening_seed,
-        game_index,
-        &mut white_searcher,
-        &mut black_searcher,
-    )
+    play_game_with_searchers(spec, &mut white_searcher, &mut black_searcher)
 }
 
 /// [`play_game_seeded`] with caller-owned searchers, so a match can reuse the
 /// same two tables across games instead of allocating them every time.
-#[allow(clippy::too_many_arguments)]
 fn play_game_with_searchers(
-    white: &EngineConfig,
-    black: &EngineConfig,
-    max_plies: u32,
-    opening_plies: u32,
-    opening_seed: u64,
-    game_index: u64,
+    spec: GameSpec<'_>,
     white_searcher: &mut search::Searcher,
     black_searcher: &mut search::Searcher,
 ) -> GameOutcome {
-    play_game_with_searchers_traced(
-        white,
-        black,
-        max_plies,
-        opening_plies,
-        opening_seed,
-        game_index,
-        white_searcher,
-        black_searcher,
-        |_| {},
-    )
+    play_game_with_searchers_traced(spec, white_searcher, black_searcher, |_| {})
 }
 
 /// The shared game loop. `on_move` receives every engine move in order; the
 /// public entry points use a no-op and the mapping test uses it to check which
 /// config actually plays each colour.
-#[allow(clippy::too_many_arguments)]
 fn play_game_with_searchers_traced<F: FnMut(Move)>(
-    white: &EngineConfig,
-    black: &EngineConfig,
-    max_plies: u32,
-    opening_plies: u32,
-    opening_seed: u64,
-    game_index: u64,
+    spec: GameSpec<'_>,
     white_searcher: &mut search::Searcher,
     black_searcher: &mut search::Searcher,
     mut on_move: F,
 ) -> GameOutcome {
+    let GameSpec {
+        white,
+        black,
+        max_plies,
+        opening_plies,
+        opening_seed,
+        game_index,
+    } = spec;
     // A game must not inherit the previous game's transposition table, killers
     // or history: with node-limited searches that state is the only source of
     // run-to-run variation, and clearing it makes a seeded match reproducible.
@@ -372,29 +356,14 @@ type TracedGame = (GameOutcome, Vec<Move>);
 /// Test-only variant that records the engine moves (the random opening is not
 /// included). Used to verify the seat→config mapping deterministically.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-fn play_game_seeded_moves(
-    white: &EngineConfig,
-    black: &EngineConfig,
-    max_plies: u32,
-    opening_plies: u32,
-    opening_seed: u64,
-    game_index: u64,
-) -> TracedGame {
+fn play_game_seeded_moves(spec: GameSpec<'_>) -> TracedGame {
     let mut white_searcher = search::Searcher::new();
     let mut black_searcher = search::Searcher::new();
     let mut moves = Vec::new();
-    let outcome = play_game_with_searchers_traced(
-        white,
-        black,
-        max_plies,
-        opening_plies,
-        opening_seed,
-        game_index,
-        &mut white_searcher,
-        &mut black_searcher,
-        |m| moves.push(m),
-    );
+    let outcome =
+        play_game_with_searchers_traced(spec, &mut white_searcher, &mut black_searcher, |m| {
+            moves.push(m);
+        });
     (outcome, moves)
 }
 
@@ -520,12 +489,14 @@ pub fn run_match(cfg: &MatchConfig) -> MatchReport {
             (&mut searcher_b, &mut searcher_a)
         };
         let outcome = play_game_with_searchers(
-            &white,
-            &black,
-            cfg.max_plies,
-            cfg.opening_plies,
-            cfg.opening_seed,
-            g as u64,
+            GameSpec {
+                white: &white,
+                black: &black,
+                max_plies: cfg.max_plies,
+                opening_plies: cfg.opening_plies,
+                opening_seed: cfg.opening_seed,
+                game_index: g as u64,
+            },
             white_searcher,
             black_searcher,
         );
@@ -676,14 +647,14 @@ pub fn run_tournament(cfg: &TournamentConfig) -> TournamentReport {
             } else {
                 (&cfg.engines[j].config, &cfg.engines[i].config)
             };
-            let outcome = play_game_seeded(
+            let outcome = play_game_seeded(GameSpec {
                 white,
                 black,
-                cfg.max_plies,
-                cfg.opening_plies,
-                cfg.opening_seed,
-                games as u64,
-            );
+                max_plies: cfg.max_plies,
+                opening_plies: cfg.opening_plies,
+                opening_seed: cfg.opening_seed,
+                game_index: games as u64,
+            });
             games += 1;
             // Points for engine `i`; the complementary result is engine `j`'s.
             let (wi, di, li) = points_from_a(outcome.result, i_white);
@@ -840,14 +811,14 @@ pub fn run_sprt(cfg: &MatchConfig, sprt: &Sprt) -> SprtReport {
         } else {
             (cfg.b.clone(), cfg.a.clone())
         };
-        let outcome = play_game_seeded(
-            &white,
-            &black,
-            cfg.max_plies,
-            cfg.opening_plies,
-            cfg.opening_seed,
-            g as u64,
-        );
+        let outcome = play_game_seeded(GameSpec {
+            white: &white,
+            black: &black,
+            max_plies: cfg.max_plies,
+            opening_plies: cfg.opening_plies,
+            opening_seed: cfg.opening_seed,
+            game_index: g as u64,
+        });
         let (w, d, l) = points_from_a(outcome.result, a_was_white);
         wdl.wins += w;
         wdl.draws += d;
@@ -874,14 +845,6 @@ pub fn run_sprt(cfg: &MatchConfig, sprt: &Sprt) -> SprtReport {
 // ============================================================
 
 #[cfg(test)]
-// Test-only: panicking is the intended failure mode.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::too_many_lines,
-    clippy::cognitive_complexity,
-    clippy::type_complexity
-)]
 mod tests {
     use super::*;
 
@@ -1229,7 +1192,14 @@ mod tests {
             ..EngineConfig::default()
         };
 
-        let (_, moves) = play_game_seeded_moves(&weak, &strong, 2, 0, 0, 0);
+        let (_, moves) = play_game_seeded_moves(GameSpec {
+            white: &weak,
+            black: &strong,
+            max_plies: 2,
+            opening_plies: 0,
+            opening_seed: 0,
+            game_index: 0,
+        });
         assert_eq!(moves.len(), 2, "two-ply game must record two moves");
 
         let mut board = Board::new();
@@ -1253,7 +1223,14 @@ mod tests {
 
         // Swapping the configs must swap who plays which colour. Without this
         // the test could pass while both sides silently used the same config.
-        let (_, swapped) = play_game_seeded_moves(&strong, &weak, 2, 0, 0, 0);
+        let (_, swapped) = play_game_seeded_moves(GameSpec {
+            white: &strong,
+            black: &weak,
+            max_plies: 2,
+            opening_plies: 0,
+            opening_seed: 0,
+            game_index: 0,
+        });
         assert_ne!(
             moves[0], swapped[0],
             "the two configs must produce different first moves"
@@ -1269,7 +1246,10 @@ mod tests {
     /// setup [`apply_best`] uses.
     fn best_move_for(cfg: &EngineConfig, board: &mut Board) -> Move {
         let mut searcher = search::Searcher::new();
-        apply_best(board, cfg, &mut searcher).expect("a legal position must yield a move")
+        let Some(m) = apply_best(board, cfg, &mut searcher) else {
+            panic!("a legal position must yield a move");
+        };
+        m
     }
 
     fn tiny_tournament(gauntlet: bool) -> TournamentConfig {
