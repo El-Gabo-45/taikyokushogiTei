@@ -789,12 +789,14 @@ pub async fn post_move(
 
     let ok = apply_move_to_board(
         &mut state,
-        fr,
-        fc,
-        tr,
-        tc,
-        body.promotion.unwrap_or(false),
-        body.mid_sq,
+        crate::server::ApplyMoveArgs {
+            fr,
+            fc,
+            tr,
+            tc,
+            promotion: body.promotion.unwrap_or(false),
+            mid_sq: body.mid_sq,
+        },
     );
     if !ok {
         return Ok(failed_move_response("Illegal move"));
@@ -1046,13 +1048,24 @@ pub async fn post_ai_move(
 
     if let Err(e) = state
         .board
-        .apply_by_coord(fr, fc, tr, tc, promotion, mid_sq)
+        .apply_by_coord((fr, fc), (tr, tc), promotion, mid_sq)
     {
         return Ok(failed_move_response(format!(
             "AI move could not be applied: {e}"
         )));
     }
-    record_move(&mut state, &side, &piece, fr, fc, tr, tc, promotion);
+    record_move(
+        &mut state,
+        crate::server::MoveRecord {
+            side: &side,
+            piece: &piece,
+            fr,
+            fc,
+            tr,
+            tc,
+            promotion,
+        },
+    );
     if state.board.game_result().is_some() {
         state.game_over = true;
     }

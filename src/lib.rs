@@ -989,20 +989,17 @@ impl Board {
     ///
     /// ```rust,no_run
     /// let mut board = taikyokushogi::Board::initial();
-    /// board.apply_by_coord(25, 0, 24, 0, false, None).unwrap(); // move pawn forward
+    /// board.apply_by_coord((25, 0), (24, 0), false, None).unwrap(); // move pawn forward
     /// ```
-    #[allow(clippy::too_many_arguments)]
-    // Hot movegen / search path: a parameters struct would add indirection without
-    // improving readability, so the flat signature is kept on purpose.
     pub fn apply_by_coord(
         &mut self,
-        from_row: usize,
-        from_col: usize,
-        to_row: usize,
-        to_col: usize,
+        from: (usize, usize),
+        to: (usize, usize),
         promotion: bool,
         mid_sq: Option<usize>,
     ) -> Result<(), MoveError> {
+        let (from_row, from_col) = from;
+        let (to_row, to_col) = to;
         // Validate coordinates before any indexing — out-of-range coordinates
         // would otherwise panic on array access.
         if from_row >= types::BOARD_SIZE
@@ -1077,7 +1074,6 @@ impl Board {
     }
 
     /// [`Board::search`] with an `IterInfo` callback per completed depth.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub fn search_with_callback<F>(
         &mut self,
         depth: u32,

@@ -111,16 +111,16 @@ fn search_short_circuits_a_completed_repetition_to_the_draw() {
     // a threefold repetition, which must end as a draw.
     for _ in 0..3 {
         board
-            .apply_by_coord(35, 4, 34, 4, false, None)
+            .apply_by_coord((35, 4), (34, 4), false, None)
             .expect("black king shuffle must be legal");
         board
-            .apply_by_coord(35, 20, 34, 20, false, None)
+            .apply_by_coord((35, 20), (34, 20), false, None)
             .expect("white king shuffle must be legal");
         board
-            .apply_by_coord(34, 4, 35, 4, false, None)
+            .apply_by_coord((34, 4), (35, 4), false, None)
             .expect("black king shuffle must be legal in reverse");
         board
-            .apply_by_coord(34, 20, 35, 20, false, None)
+            .apply_by_coord((34, 20), (35, 20), false, None)
             .expect("white king shuffle must be legal in reverse");
     }
     assert!(
@@ -146,13 +146,19 @@ fn search_prefers_a_continuation_over_an_immediate_repetition_draw() {
     let mut board =
         Board::from_tsfen(&format!("{ranks} b 1")).expect("valid TSFEN shuttle position");
 
-    board.apply_by_coord(35, 4, 34, 4, false, None).unwrap();
-    board.apply_by_coord(35, 20, 34, 20, false, None).unwrap();
-    board.apply_by_coord(34, 4, 35, 4, false, None).unwrap();
-    board.apply_by_coord(34, 20, 35, 20, false, None).unwrap();
-    board.apply_by_coord(35, 4, 34, 4, false, None).unwrap();
-    board.apply_by_coord(35, 20, 34, 20, false, None).unwrap();
-    board.apply_by_coord(34, 4, 35, 4, false, None).unwrap();
+    board.apply_by_coord((35, 4), (34, 4), false, None).unwrap();
+    board
+        .apply_by_coord((35, 20), (34, 20), false, None)
+        .unwrap();
+    board.apply_by_coord((34, 4), (35, 4), false, None).unwrap();
+    board
+        .apply_by_coord((34, 20), (35, 20), false, None)
+        .unwrap();
+    board.apply_by_coord((35, 4), (34, 4), false, None).unwrap();
+    board
+        .apply_by_coord((35, 20), (34, 20), false, None)
+        .unwrap();
+    board.apply_by_coord((34, 4), (35, 4), false, None).unwrap();
     assert_eq!(board.repetition_count(), 2);
 
     let result = board.search(1, 0);
@@ -178,7 +184,9 @@ fn apply_by_coord_out_of_bounds_returns_false_no_panic() {
         (100, 100, 101, 101),
     ] {
         assert!(
-            board.apply_by_coord(fr, fc, tr, tc, false, None).is_err(),
+            board
+                .apply_by_coord((fr, fc), (tr, tc), false, None)
+                .is_err(),
             "apply_by_coord({fr},{fc}->{tr},{tc}) must return an error"
         );
     }
@@ -197,7 +205,9 @@ fn apply_by_coord_legal_move_returns_true() {
     let tr = raw.to_sq as usize / 36;
     let tc = raw.to_sq as usize % 36;
     assert!(
-        board.apply_by_coord(fr, fc, tr, tc, false, None).is_ok(),
+        board
+            .apply_by_coord((fr, fc), (tr, tc), false, None)
+            .is_ok(),
         "legal move must be accepted"
     );
     assert_eq!(board.side_to_move(), Color::White);
@@ -215,13 +225,15 @@ fn apply_by_coord_mid_sq_rejects_mismatch() {
     let tr = raw.to_sq as usize / 36;
     let tc = raw.to_sq as usize % 36;
     assert!(
-        board.apply_by_coord(fr, fc, tr, tc, false, None).is_ok(),
+        board
+            .apply_by_coord((fr, fc), (tr, tc), false, None)
+            .is_ok(),
         "mid_sq=None must match a normal move"
     );
     board.undo();
     assert!(
         board
-            .apply_by_coord(fr, fc, tr, tc, false, Some(500))
+            .apply_by_coord((fr, fc), (tr, tc), false, Some(500))
             .is_err(),
         "mid_sq=Some(500) must not match a normal move"
     );
