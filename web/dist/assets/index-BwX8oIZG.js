@@ -8547,7 +8547,7 @@ function setupDiagnostics(state, $) {
 		if (!file) return;
 		try {
 			const { wasmLoadNetwork } = await __vitePreload(async () => {
-				const { wasmLoadNetwork } = await import("./wasm-CzP-98lf.js");
+				const { wasmLoadNetwork } = await import("./wasm-d090g_jp.js");
 				return { wasmLoadNetwork };
 			}, [], import.meta.url);
 			await wasmLoadNetwork(new Uint8Array(await file.arrayBuffer()));
@@ -17741,7 +17741,7 @@ async function bootstrap() {
 	let useWasm = requested === "wasm";
 	if (isTauri && requested !== "wasm") {
 		const { createTauriBackend } = await __vitePreload(async () => {
-			const { createTauriBackend } = await import("./tauri-B_-Hg1WU.js");
+			const { createTauriBackend } = await import("./tauri-PHY78gpR.js");
 			return { createTauriBackend };
 		}, [], import.meta.url);
 		setApiBackend(createTauriBackend());
@@ -17765,7 +17765,7 @@ async function bootstrap() {
 	}
 	if (useWasm) {
 		const { createWasmBackend } = await __vitePreload(async () => {
-			const { createWasmBackend } = await import("./wasm-CzP-98lf.js");
+			const { createWasmBackend } = await import("./wasm-d090g_jp.js");
 			return { createWasmBackend };
 		}, [], import.meta.url);
 		setApiBackend(await createWasmBackend());
