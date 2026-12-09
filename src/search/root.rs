@@ -37,7 +37,7 @@ use super::heuristics::Heuristics;
 use super::ordering::{self, piece_vals};
 use super::params::{self, SearchConfig};
 use super::pvs;
-use super::tt::Tt;
+use super::tt::TtSnapshot;
 use crate::board::Board;
 use crate::eval::{MATE_SCORE, evaluate};
 use crate::movegen::generate_pseudo_legal_moves_into;
@@ -198,8 +198,9 @@ pub(crate) struct RootCtx<'a> {
     pub stop: &'a AtomicBool,
     pub pool: &'a mut SearchPool,
     pub root: &'a mut RootState,
-    /// Transposition table of the owning searcher (shared by SMP workers).
-    pub tt: &'a Tt,
+    /// Search-scoped, lock-free view of the owning searcher's transposition
+    /// table (the table itself is shared by SMP workers).
+    pub tt: &'a TtSnapshot,
     /// Heuristic tables of the owning searcher (one set per worker).
     pub heur: &'a mut Heuristics,
     /// Root move list rotation: 0 for the master, `i` for Lazy SMP worker `i`.
@@ -228,7 +229,7 @@ struct RootSearch<'a> {
     stop: &'a AtomicBool,
     nodes: &'a mut u64,
     pool: &'a mut SearchPool,
-    tt: &'a Tt,
+    tt: &'a TtSnapshot,
     heur: &'a mut Heuristics,
     cfg: SearchConfig,
 }
@@ -488,7 +489,7 @@ pub(crate) fn search_root_window(
 struct RootMoveScan<'a> {
     board: &'a mut Board,
     root: &'a mut RootState,
-    tt: &'a Tt,
+    tt: &'a TtSnapshot,
     heur: &'a mut Heuristics,
     pool: &'a mut SearchPool,
     nodes: &'a mut u64,

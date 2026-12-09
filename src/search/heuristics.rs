@@ -31,9 +31,11 @@ pub(crate) struct Heuristics {
     /// Two killers per ply, packed as `first | second << 32`.
     killers: Box<[u64]>,
     /// Butterfly history, indexed by the exact (side, from, to) triple:
-    /// `2 × 1296 × 1296` i32 ≈ 13 MB, zero-initialized (the OS faults the
-    /// pages in lazily, so an unused searcher costs almost nothing).
-    history: Box<[i32]>,
+    /// `2 × 1296 × 1296` u16 ≈ 6.5 MB, zero-initialized (the OS faults the
+    /// pages in lazily, so an unused searcher costs almost nothing). `u16` is
+    /// enough because every entry is clamped to [`params::HIST_MAX`] (32767)
+    /// and the replay is lossless: the updates are integer saturating adds.
+    history: Box<[u16]>,
     /// Counter moves: previous move → reply that refuted it.
     counter: Box<[u32]>,
 }
@@ -42,7 +44,7 @@ impl Heuristics {
     pub fn new() -> Self {
         Heuristics {
             killers: vec![0u64; params::KILLER_MAX_PLY as usize + 1].into_boxed_slice(),
-            history: vec![0i32; HIST_PLANES * NUM_SQUARES * NUM_SQUARES].into_boxed_slice(),
+            history: vec![0u16; HIST_PLANES * NUM_SQUARES * NUM_SQUARES].into_boxed_slice(),
             counter: vec![0u32; COUNTER_SLOTS].into_boxed_slice(),
         }
     }
@@ -87,23 +89,23 @@ impl Heuristics {
 
     pub fn history_store(&mut self, from: usize, to: usize, depth: u32, side: u8) {
         let idx = Self::history_idx(from, to, side);
-        let bonus = (depth * depth).min(params::HIST_BONUS_CAP as u32) as i32;
+        let bonus = (depth * depth).min(params::HIST_BONUS_CAP as u32) as u16;
         self.history[idx] = self.history[idx]
             .saturating_add(bonus)
-            .min(params::HIST_MAX);
+            .min(params::HIST_MAX as u16);
     }
 
     /// History gravity: penalize quiets that failed to cause a cutoff, so next
     /// time the cutting move (and similar ones) are tried first.
     pub fn history_malus(&mut self, from: usize, to: usize, depth: u32, side: u8) {
         let idx = Self::history_idx(from, to, side);
-        let malus = (depth * depth).min(params::HIST_BONUS_CAP as u32) as i32;
-        self.history[idx] = self.history[idx].saturating_sub(malus).max(0);
+        let malus = (depth * depth).min(params::HIST_BONUS_CAP as u32) as u16;
+        self.history[idx] = self.history[idx].saturating_sub(malus);
     }
 
     #[inline]
     pub fn history_score(&self, from: usize, to: usize, side: u8) -> i32 {
-        self.history[Self::history_idx(from, to, side)]
+        i32::from(self.history[Self::history_idx(from, to, side)])
     }
 
     pub fn counter_store(&mut self, prev: u32, mv: u32) {

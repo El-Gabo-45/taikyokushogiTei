@@ -139,7 +139,7 @@ impl Ctx<'_> {
         // cutoff skips the TT store, while falling out of the loop stores.
         let mut early: Option<i32> = None;
         for (i_idx, &(_, i, _)) in pb.scored.iter().enumerate() {
-            if i_idx > 0 && self.past_deadline() {
+            if i_idx > 0 && self.abort_requested() {
                 early = Some(alpha);
                 break;
             }

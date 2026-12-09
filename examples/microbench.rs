@@ -22,28 +22,30 @@
     clippy::unnecessary_cast
 )]
 
+use std::hint::black_box;
 use std::time::Instant;
 use taikyokushogi::{Board, nnue};
 
-/// Fastest of `runs` timings, in microseconds per call, after a warm-up.
+/// Median of `runs` timings, in microseconds per call, after a warm-up.
 ///
 /// The warm-up matters: `evaluate` lazily builds the king-safety threat-zone
 /// table on first use, so timing the first call would fold ~1 ms of one-off
-/// setup into the per-call average.
+/// setup into the per-call average. The median (not the best sample) keeps a
+/// single scheduler hiccup from flattering the result.
 fn bench<F: FnMut()>(runs: usize, iters: u32, mut f: F) -> f64 {
     for _ in 0..64 {
         f();
     }
-    let mut best = f64::INFINITY;
+    let mut samples = Vec::with_capacity(runs);
     for _ in 0..runs {
         let t = Instant::now();
         for _ in 0..iters {
             f();
         }
-        let us = t.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
-        best = best.min(us);
+        samples.push(t.elapsed().as_secs_f64() * 1e6 / f64::from(iters));
     }
-    best
+    samples.sort_by(f64::total_cmp);
+    samples[samples.len() / 2]
 }
 
 fn main() {
@@ -53,35 +55,37 @@ fn main() {
     println!("legal moves from start: {}", moves.len());
     println!(
         "legal_moves: {:.2} us/call",
-        bench(5, 50, || {
-            let _ = b0.legal_moves();
+        bench(9, 50, || {
+            // `black_box` the result: with LTO on, an unused return value lets
+            // the compiler delete or hoist the whole call.
+            black_box(b0.legal_moves());
         })
     );
     println!(
         "evaluate: {:.3} us/call",
-        bench(5, 500, || {
-            let _ = b0.evaluate();
+        bench(9, 500, || {
+            black_box(b0.evaluate());
         })
     );
     let m = moves[0];
     let mut b = Board::initial();
     println!(
         "apply+undo: {:.3} us/call",
-        bench(5, 500, || {
+        bench(9, 500, || {
             b.apply(&m);
             b.undo();
         })
     );
     println!(
         "material_score: {:.3} us/call",
-        bench(5, 500, || {
-            let _ = b0.material_score();
+        bench(9, 500, || {
+            black_box(b0.material_score());
         })
     );
     println!(
         "clone: {:.3} us/call",
-        bench(5, 200, || {
-            let _ = b0.clone();
+        bench(9, 200, || {
+            black_box(b0.clone());
         })
     );
 }

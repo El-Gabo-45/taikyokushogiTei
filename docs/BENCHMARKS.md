@@ -10,7 +10,7 @@ are single-run measurements — expect roughly ±10–20 % run-to-run variance
 depending on machine load (a busy sibling hyperthread can double a
 component row).
 
-Component timings come from `microbench` (best of five passes after a
+Component timings come from `microbench` (median of nine passes after a
 64-call warm-up) on a board built once, so they measure the operation
 itself rather than board construction. `Board::initial()` alone costs
 ~45 µs (804 pieces, PSQT and royal lists), which is why earlier revisions
@@ -165,7 +165,7 @@ All examples run with `cargo run --release --example <name>`:
 | --- | --- |
 | `bench_fixed` | Deterministic fixed-depth search benchmark (depths as args) |
 | `bench_nps` | NPS + component timing (movegen, eval, apply/undo) + bottleneck analysis |
-| `microbench` | Low-noise timing of one operation on a prebuilt board (best of five passes, warm-up; excludes board construction) |
+| `microbench` | Low-noise timing of one operation on a prebuilt board (median of nine passes, warm-up; excludes board construction) |
 | `check_movecounts` | Legal move count from the initial position |
 | `stress_undo` | Apply/undo stress test (checks the board state round-trips) |
 | `bench`, `bench_deep`, `bench_depth1`, `bench_midgame`, `bench_thorough`, `bench_time` | Additional benchmarks |

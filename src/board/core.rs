@@ -60,6 +60,11 @@ pub struct Board {
     /// Used by `repetition_count()` and `repetition_reached()`. Kept in sync
     /// with `repetition_history` by `apply_move()` and `undo_move()`.
     pub repetition_counts: HashMap<u64, u32>,
+    /// Cached `repetition_counts[hash]`. The read path (`game_result`, called
+    /// at every node, and every candidate move's `repetition_reached`) must not
+    /// pay for a `HashMap` lookup, so the count is maintained incrementally
+    /// here and only the apply/undo paths touch the map.
+    current_repetition_count: u32,
     /// Optional NNUE network plus its incrementally-maintained accumulator
     /// (`Board::set_network`). `None` on the hand-crafted-eval path, which
     /// then pays nothing. apply/undo keep it in sync with O(L1) deltas per
@@ -94,6 +99,7 @@ impl Clone for Board {
             history: self.history.clone(),
             repetition_history: self.repetition_history.clone(),
             repetition_counts: self.repetition_counts.clone(),
+            current_repetition_count: self.current_repetition_count,
             cap_stack: self.cap_stack.clone(),
             nnue: self.nnue.clone(),
             occupancy: self.occupancy,
@@ -125,6 +131,7 @@ impl Board {
             history: Vec::new(),
             repetition_history: Vec::new(),
             repetition_counts: HashMap::new(),
+            current_repetition_count: 0,
             cap_stack: Vec::new(),
             nnue: self.nnue.as_ref().map(|st| Box::new(st.without_history())),
             occupancy: self.occupancy,
@@ -224,6 +231,7 @@ impl Board {
             history: Vec::new(),
             repetition_history: Vec::new(),
             repetition_counts: HashMap::new(),
+            current_repetition_count: 0,
             cap_stack: Vec::with_capacity(256),
             nnue: None,
             occupancy: [Bitboard1296::new(), Bitboard1296::new()],
@@ -246,6 +254,7 @@ impl Board {
         self.history.clear();
         self.repetition_history.clear();
         self.repetition_counts.clear();
+        self.current_repetition_count = 0;
         self.cap_stack.clear();
         self.occupancy = [Bitboard1296::new(), Bitboard1296::new()];
 
@@ -601,13 +610,22 @@ impl Board {
 
         // Pop repetition tracking for the position being undone.
         if let Some(prev_hash) = self.repetition_history.pop() {
-            *self.repetition_counts.entry(prev_hash).or_insert(0) -= 1;
-            if self.repetition_counts[&prev_hash] == 0 {
+            let remove = match self.repetition_counts.get_mut(&prev_hash) {
+                Some(count) => {
+                    *count = count.saturating_sub(1);
+                    *count == 0
+                }
+                None => false,
+            };
+            if remove {
                 self.repetition_counts.remove(&prev_hash);
             }
         }
 
         self.hash = undo.hash;
+        // Refresh the cached count for the position we are returning to.
+        self.current_repetition_count =
+            self.repetition_counts.get(&self.hash).copied().unwrap_or(0);
         self.side_to_move = undo.side;
         self.move_number = undo.move_number;
         self.no_progress_plies = undo.no_progress_plies;
@@ -882,7 +900,9 @@ impl Board {
     #[inline]
     pub fn record_repetition(&mut self) {
         self.repetition_history.push(self.hash);
-        *self.repetition_counts.entry(self.hash).or_insert(0) += 1;
+        let count = self.repetition_counts.entry(self.hash).or_insert(0);
+        *count += 1;
+        self.current_repetition_count = *count;
     }
 
     /// How many times the current position (side to move included) has
@@ -890,7 +910,7 @@ impl Board {
     #[must_use]
     #[inline]
     pub fn repetition_count(&self) -> u32 {
-        self.repetition_counts.get(&self.hash).copied().unwrap_or(0)
+        self.current_repetition_count
     }
 
     /// True when the current position has occurred `REPETITION_LIMIT` times
@@ -954,12 +974,21 @@ impl Board {
         if let Some(undo) = self.history.pop() {
             // Pop repetition tracking for the null-move position.
             if let Some(prev_hash) = self.repetition_history.pop() {
-                *self.repetition_counts.entry(prev_hash).or_insert(0) -= 1;
-                if self.repetition_counts[&prev_hash] == 0 {
+                let remove = match self.repetition_counts.get_mut(&prev_hash) {
+                    Some(count) => {
+                        *count = count.saturating_sub(1);
+                        *count == 0
+                    }
+                    None => false,
+                };
+                if remove {
                     self.repetition_counts.remove(&prev_hash);
                 }
             }
             self.hash = undo.hash;
+            // Refresh the cached count for the restored position.
+            self.current_repetition_count =
+                self.repetition_counts.get(&self.hash).copied().unwrap_or(0);
             self.side_to_move = undo.side;
             self.move_number = undo.move_number;
             self.no_progress_plies = undo.no_progress_plies;

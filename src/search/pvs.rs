@@ -35,7 +35,7 @@ use super::heuristics::Heuristics;
 use super::ordering;
 use super::params::{self, SearchConfig};
 use super::qsearch;
-use super::tt::{self, Tt};
+use super::tt::{self, TtSnapshot};
 use crate::board::Board;
 use crate::eval::{MATE_SCORE, evaluate};
 use crate::types::{BLACK, GameResult, Move, WHITE, cell_piece};
@@ -85,9 +85,10 @@ pub(crate) struct Ctx<'a> {
     /// Per-ply scratch buffers: move lists and scoring arrays are recycled
     /// instead of malloc'ed per node.
     pub pool: &'a mut SearchPool,
-    /// Transposition table of the searcher that started this search. Lazy SMP
-    /// workers hold a clone of the same `Arc` — that sharing is deliberate.
-    pub tt: &'a Tt,
+    /// Search-scoped, lock-free view of the searcher's transposition table.
+    /// Lazy SMP workers each take their own snapshot of the same shared table,
+    /// so a probe never acquires the table lock.
+    pub tt: &'a TtSnapshot,
     /// Killer / history / counter tables. Owned by the searcher (one per
     /// worker under Lazy SMP), so peers never fight over ordering counters.
     pub heur: &'a mut Heuristics,
@@ -181,6 +182,19 @@ impl Ctx<'_> {
             return true;
         }
         self.deadline.is_some_and(|dl| Instant::now() >= dl)
+    }
+
+    /// Cheap abort test for per-move loops: the cooperative stop flag and the
+    /// node budget, but **not** the wall clock.
+    ///
+    /// Reading the clock costs an `Instant::now()` per candidate move. The
+    /// recursive node entry ([`Ctx::run`] / [`Ctx::qsearch`]) already samples it
+    /// every `NODES_PER_CLOCK_CHECK` nodes, so a time-limited search unwinds
+    /// within a bounded number of children without paying for that syscall in
+    /// every loop iteration.
+    #[inline]
+    pub(crate) fn abort_requested(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.node_limit_reached()
     }
 
     /// Returns the score of a terminal position, or None if the game is on.
@@ -717,7 +731,7 @@ impl Ctx<'_> {
             if cur_move >= rps_beam && !in_check && searched {
                 break;
             }
-            if cur_move > 0 && self.past_deadline() {
+            if cur_move > 0 && self.abort_requested() {
                 break;
             }
             let m = &pb.caps[idx];
@@ -887,7 +901,7 @@ impl Ctx<'_> {
                 if cur_move >= lmp_n && !in_check && searched {
                     break;
                 }
-                if cur_move > 0 && self.past_deadline() {
+                if cur_move > 0 && self.abort_requested() {
                     break;
                 }
                 // ── TRUE SINGULAR EXTENSION ────────────────────────
@@ -908,9 +922,6 @@ impl Ctx<'_> {
                     && static_eval + params::quiet_futility_margin(d) <= alpha
                 {
                     continue;
-                }
-                if cur_move > 0 && self.past_deadline() {
-                    break;
                 }
                 let m = &pb.moves[idx];
                 self.board.apply_move(m);
@@ -1026,7 +1037,7 @@ pub(crate) struct PvsRun<'a> {
     pub prev_move: u32,
     pub stop: &'a AtomicBool,
     pub pool: &'a mut SearchPool,
-    pub tt: &'a Tt,
+    pub tt: &'a TtSnapshot,
     pub heur: &'a mut Heuristics,
     pub cfg: SearchConfig,
 }
@@ -1075,7 +1086,7 @@ mod tests {
     fn cut_score(stored: i32, ply: u32) -> i32 {
         let mut board = Board::new();
         board.setup_initial();
-        let tt = Tt::new();
+        let tt = tt::Tt::new();
         tt.resize_mb(1);
         let hash = board.tt_key();
         tt.store(
@@ -1089,6 +1100,7 @@ mod tests {
                 in_check: false,
             },
         );
+        let tt_snapshot = tt.snapshot();
         let mut nodes = 0u64;
         let mut pool = SearchPool::new();
         let mut heur = Heuristics::new();
@@ -1104,7 +1116,7 @@ mod tests {
             prev_move: 0,
             stop: &stop,
             pool: &mut pool,
-            tt: &tt,
+            tt: &tt_snapshot,
             heur: &mut heur,
             cfg: SearchConfig::production(),
         })
@@ -1124,16 +1136,17 @@ mod tests {
     fn no_tt_store_after_the_deadline_expires() {
         let mut board = Board::new();
         board.setup_initial();
-        let tt = Tt::new();
+        let tt = tt::Tt::new();
         tt.resize_mb(1);
+        let tt_snapshot = tt.snapshot();
         let hash = board.tt_key();
         let mut nodes = 0u64;
         let mut pool = SearchPool::new();
         let mut heur = Heuristics::new();
         let stop = AtomicBool::new(false);
-        // Depth 1 keeps the aborted search tiny (one capture plus one quiet).
-        // The deadline is already in the past, so the move loops stop after
-        // their first move and only the store guard is under test.
+        // Depth 1 keeps the aborted search bounded. The deadline is already in
+        // the past, so the store guard must reject every partial score even
+        // though the move loops may still explore a few children.
         let deadline = Some(Instant::now());
         let _ = pvs_with_pool(PvsRun {
             board: &mut board,
@@ -1146,7 +1159,7 @@ mod tests {
             prev_move: 0,
             stop: &stop,
             pool: &mut pool,
-            tt: &tt,
+            tt: &tt_snapshot,
             heur: &mut heur,
             cfg: SearchConfig::production(),
         });

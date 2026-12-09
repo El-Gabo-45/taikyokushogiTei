@@ -42,9 +42,16 @@ fn main() {
         let mut board = Board::initial();
         let t = std::time::Instant::now();
         let r = board.search(depth, 0);
-        let ms = t.elapsed().as_millis() as f64;
+        // `as_secs_f64` keeps sub-millisecond precision; `as_millis` truncated
+        // it to zero for short searches and made the NPS figure meaningless.
+        let secs = t.elapsed().as_secs_f64();
+        let nps = if secs > 0.0 {
+            r.nodes as f64 / secs
+        } else {
+            0.0
+        };
         println!(
-            "depth={} nodes={} score={} best={:?} time={:.0}ms nps={:.0}",
+            "depth={} nodes={} score={} best={:?} time={:.1}ms nps={:.0}",
             depth,
             r.nodes,
             r.score,
@@ -52,8 +59,8 @@ fn main() {
                 .as_ref()
                 .map(|m| format!("{}->{}", m.from(), m.to()))
                 .unwrap_or_default(),
-            ms,
-            r.nodes as f64 / (ms / 1000.0)
+            secs * 1000.0,
+            nps
         );
         let _ = std::io::stdout().flush();
     }

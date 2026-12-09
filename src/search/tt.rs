@@ -24,11 +24,11 @@
 //! each self-play worker, small CLI runs) with no way to ask for less. The
 //! storage now lives behind an `RwLock<Arc<TtStorage>>`:
 //!
-//! * probes/stores take a *read* lock for the duration of a single lookup
-//!   (a few nanoseconds — nodes cost ~150 µs here, so it is noise), and
-//! * [`resize_mb`] takes the write lock, installs a fresh table and bumps the
-//!   generation. In-flight readers keep the old `Arc` alive, so resizing is
-//!   race-free and can happen between iterations of a running search.
+//! * a search takes one [`TtSnapshot`] up front (a single read lock plus an
+//!   `Arc` clone) and then probes/stores lock-free through the atomic slots, and
+//! * [`Tt::resize_mb`] takes the write lock, installs a fresh table and bumps
+//!   the generation. In-flight snapshots keep the old `Arc` alive, so resizing
+//!   is race-free and can happen between iterations of a running search.
 //!
 //! The default is adaptive: low-memory systems and 32-bit/Android builds use
 //! smaller tables, while normal 64-bit desktops retain a 256 MiB ceiling.
@@ -283,9 +283,52 @@ impl Tt {
         self.new_generation();
     }
 
+    /// Pin the current table and generation for one search.
+    ///
+    /// Probes and stores through the snapshot touch only the atomic slots: no
+    /// `RwLock` acquisition on the hot path. A concurrent [`Tt::resize_mb`]
+    /// swaps a new table under the write lock; in-flight snapshots keep the old
+    /// `Arc` alive until they are dropped, so resizing stays race-free.
+    pub(crate) fn snapshot(&self) -> TtSnapshot {
+        TtSnapshot {
+            storage: self.read_table().clone(),
+            generation: self.generation(),
+        }
+    }
+
+    /// One-off probe for tests (the search hot path uses a [`TtSnapshot`]).
+    #[cfg(test)]
     pub fn probe(&self, hash: u64) -> Option<TTEntry> {
-        let guard = self.read_table();
-        let table: &TtStorage = guard.as_ref();
+        self.snapshot().probe(hash)
+    }
+
+    /// One-off store for tests; see [`Tt::probe`].
+    #[cfg(test)]
+    pub fn store(&self, hash: u64, entry: TTEntry) {
+        self.snapshot().store(hash, entry);
+    }
+}
+
+/// A search-scoped, lock-free view of the transposition table.
+///
+/// The `Arc` pins one [`TtStorage`] for the whole search, so the `RwLock` is
+/// taken exactly once (in [`Tt::snapshot`]) instead of on every probe/store.
+/// The generation stays pinned with it because a search never changes
+/// generation mid-run: a resize installs a fresh table *and* bumps it.
+pub(crate) struct TtSnapshot {
+    storage: Arc<TtStorage>,
+    generation: u8,
+}
+
+impl TtSnapshot {
+    /// Generation tag pinned when the snapshot was taken.
+    #[inline]
+    pub(crate) fn generation(&self) -> u8 {
+        self.generation
+    }
+
+    pub(crate) fn probe(&self, hash: u64) -> Option<TTEntry> {
+        let table: &TtStorage = &self.storage;
         let base = bucket_index(hash, table.buckets);
         let t: &[AtomicU64] = &table.slots;
         for i in 0..params::TT_BUCKET_WIDTH {
@@ -308,13 +351,11 @@ impl Tt {
         None
     }
 
-    pub fn store(&self, hash: u64, entry: TTEntry) {
-        // Pin BOTH the generation and the table for the whole write: a
-        // concurrent `resize_mb` would otherwise install a fresh table whose
-        // generation counter is unrelated to the entries we compare against.
-        let generation = self.generation();
-        let guard = self.read_table();
-        let table: &TtStorage = guard.as_ref();
+    pub(crate) fn store(&self, hash: u64, entry: TTEntry) {
+        // The generation is pinned with the table, so a concurrent `resize_mb`
+        // cannot make the replacement score compare across generations.
+        let generation = self.generation;
+        let table: &TtStorage = &self.storage;
         let base = bucket_index(hash, table.buckets);
         let t: &[AtomicU64] = &table.slots;
         let mut replace_idx = 0;

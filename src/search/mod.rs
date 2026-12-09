@@ -467,6 +467,9 @@ impl Searcher {
                 break;
             }
 
+            // Pin the current table for this whole iteration: probes/stores
+            // then bypass the table's `RwLock` and touch only its atomic slots.
+            let tt_snapshot = self.tt.snapshot();
             // Search context shared by every root move of this iteration. The
             // node counter, scratch pool and cached root move list all outlive the
             // iteration, so nothing is reallocated or regenerated between depths.
@@ -477,7 +480,7 @@ impl Searcher {
                 stop,
                 pool: &mut self.pool,
                 root: &mut self.root,
-                tt: &self.tt,
+                tt: &tt_snapshot,
                 heur: &mut self.heur,
                 order_offset: self.order_offset,
             };
