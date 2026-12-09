@@ -17172,7 +17172,7 @@ function drawScoreChart(history) {
 	ctx.fill();
 }
 // package.json
-var version = "6.2.0";
+var version = "6.2.1";
 // src/ui/updateNotice.ts
 var RELEASE_API = "https://api.github.com/repos/El-Gabo-45/taikyokushogiTei/releases/latest";
 var RELEASE_PAGE = "https://github.com/El-Gabo-45/taikyokushogiTei/releases/latest";
