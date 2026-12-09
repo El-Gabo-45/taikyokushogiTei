@@ -551,28 +551,25 @@ impl Ctx<'_> {
             pb.caps.len()
         };
         pb.cap_scores.clear();
+        let order_ctx = ordering::MoveOrderCtx {
+            cfg: self.cfg,
+            heur: self.heur,
+            tt_move: iid_move,
+            depth: d,
+            values,
+        };
         for m in &pb.caps {
-            let packed = ordering::m_pack(m);
             let hist = if self.cfg.history_heuristic() {
                 self.heur
                     .history_score(m.from_sq as usize, m.to_sq as usize, stm)
             } else {
                 0
             };
-            let cntr = if self.cfg.counter_moves() {
-                self.heur.counter_score(self.prev_move, packed)
-            } else {
-                0
-            };
-            let order_ctx = ordering::MoveOrderCtx {
-                cfg: self.cfg,
-                heur: self.heur,
-                tt_move: iid_move,
-                depth: d,
-                values,
-            };
+            // No counter-move term: every move in `pb.caps` is tactical and
+            // `score_move` only adds the counter score on the quiet branch, so
+            // computing it here was a wasted hash lookup per capture.
             pb.cap_scores
-                .push(ordering::score_move(order_ctx, m, hist, cntr));
+                .push(ordering::score_move(order_ctx, m, hist, 0));
         }
         beam
     }
@@ -702,12 +699,33 @@ impl Ctx<'_> {
         let mut move_idx = 0usize;
         let quiet_idx = 0usize;
         // ── Stage 1: captures + promotions ────────────────────────────
-        // Order capture indices by score once (O(n log n)) instead of
-        // linear-scanning for the max on every iteration (O(beam * n)).
+        // Order capture indices by score. Only the beam (plus one, so a
+        // `skip_move` in the beam does not fall through into an unordered
+        // tail) is ever searched, so partition the top K in O(n) and sort
+        // just that prefix instead of sorting the whole list.
         pb.cap_order.clear();
         pb.cap_order.extend(0..pb.caps.len() as u32);
-        pb.cap_order
-            .sort_unstable_by(|&a, &b| pb.cap_scores[b as usize].cmp(&pb.cap_scores[a as usize]));
+        // In check the beam is disabled, so every capture can be searched and
+        // the whole list must stay ordered. Outside check, `searched` is always
+        // true once `cur_move` can pass the beam (the first capture is never
+        // futility-pruned), so the unordered tail is unreachable.
+        let keep = if in_check {
+            pb.cap_order.len()
+        } else {
+            rps_beam.saturating_add(1).min(pb.cap_order.len())
+        };
+        if keep > 1 && pb.cap_order.len() > keep {
+            let scores = &pb.cap_scores;
+            pb.cap_order.select_nth_unstable_by(keep - 1, |&a, &b| {
+                scores[b as usize].cmp(&scores[a as usize])
+            });
+            let (head, _) = pb.cap_order.split_at_mut(keep);
+            head.sort_unstable_by(|&a, &b| scores[b as usize].cmp(&scores[a as usize]));
+        } else {
+            let scores = &pb.cap_scores;
+            pb.cap_order
+                .sort_unstable_by(|&a, &b| scores[b as usize].cmp(&scores[a as usize]));
+        }
         let mut cap_order_pos = 0usize;
         loop {
             if cap_order_pos >= pb.cap_order.len() {
@@ -886,8 +904,16 @@ impl Ctx<'_> {
             };
             let select_n = lmp_n;
             if select_n > 1 && pb.scored.len() > select_n {
+                // Bounded top-N selection: one O(n) partition keeps the best
+                // `select_n` moves, then only that prefix is ordered. Sorting
+                // the retained prefix is required for correctness of the
+                // ordering: `select_nth_unstable_by` leaves the partition
+                // unordered, so without it the best quiet is not searched
+                // first (it could be anywhere in the prefix). The prefix is at
+                // most `LMP_MAX` (64) elements, so this stays O(n).
                 pb.scored
                     .select_nth_unstable_by(select_n - 1, |a, b| b.0.cmp(&a.0));
+                pb.scored[..select_n].sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
             } else {
                 pb.scored.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
             }
