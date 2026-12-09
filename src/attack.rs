@@ -34,45 +34,112 @@
 use crate::board::Board;
 use crate::pieces;
 use crate::types::{
-    BLACK, BOARD_SIZE, Cell, E, EMPTY_CELL, HookType, INVALID_SQ, Movement, N, NE, NUM_DIRS, NW,
-    RayTable, S, SE, SW, W, cell_color, cell_piece, get_deltas, in_promo_zone, ray_table, sq_col,
-    sq_row, step_sq,
+    BLACK, BOARD_SIZE, Cell, EMPTY_CELL, INVALID_SQ, Movement, NUM_DIRS, NUM_SQUARES, RayTable,
+    cell_color, cell_piece, get_deltas, ray_table, step_sq,
 };
 use std::sync::OnceLock;
 
 const MAX_JUMP_DELTAS: usize = 32;
 const MAX_SLIDES: usize = 10;
 
-const HOOK_ORTHO_NS: [usize; 2] = [N, S];
-const HOOK_ORTHO_EW: [usize; 2] = [E, W];
-const HOOK_TURN_NE: [usize; 2] = [NW, SE];
-const HOOK_TURN_SE: [usize; 2] = [NE, SW];
-const HOOK_TURN_SW: [usize; 2] = [SE, NW];
-const HOOK_TURN_NW: [usize; 2] = [NE, SW];
+/// Side of the 7×7 delta grid used by [`JUMP_DESTS`]. Taikyoku jump atoms
+/// reach up to three files/ranks (e.g. the knight-like `(1, 2)` and
+/// `(3, 3)` jumps), so the grid covers `dr, dc ∈ [-3, 3]`:
+/// `(dr + 3) * GRID + (dc + 3)`.
+const DELTA_GRID: usize = 7;
+const DELTA_OFFSET: i32 = 3;
+
+/// Encode a `(dr, dc)` delta as an index into the 7×7 grid.
+///
+/// The movement database never exceeds a Chebyshev distance of three (the
+/// largest jump atom is `(3, 3)`). Asserting here keeps a future out-of-range
+/// atom from silently indexing the wrong square's slice of [`JUMP_DESTS`];
+/// this runs once while the templates are built.
+#[inline]
+const fn delta_code(dr: i32, dc: i32) -> u8 {
+    assert!(dr >= -DELTA_OFFSET && dr <= DELTA_OFFSET);
+    assert!(dc >= -DELTA_OFFSET && dc <= DELTA_OFFSET);
+    (((dr + DELTA_OFFSET) * DELTA_GRID as i32) + (dc + DELTA_OFFSET)) as u8
+}
+
+/// `JUMP_DESTS[sq * 49 + code]` is the destination of square `sq` after the
+/// delta encoded by `code`, or [`INVALID_SQ`] when it leaves the board.
+///
+/// Generated at compile time so the hot jump loops avoid four bounds
+/// comparisons and the `row * BOARD_SIZE + col` address computation per jump:
+/// one table load plus the invalid sentinel check replaces them.
+// The table lives in read-only data; the big array only exists inside const
+// evaluation, so the stack-array lint does not apply.
+#[allow(clippy::large_stack_arrays)]
+const fn build_jump_dests() -> [u16; NUM_SQUARES * DELTA_GRID * DELTA_GRID] {
+    let mut dests = [INVALID_SQ; NUM_SQUARES * DELTA_GRID * DELTA_GRID];
+    let mut sq = 0usize;
+    while sq < NUM_SQUARES {
+        let r = (sq / BOARD_SIZE) as i32;
+        let c = (sq % BOARD_SIZE) as i32;
+        let mut dr = -DELTA_OFFSET;
+        while dr <= DELTA_OFFSET {
+            let mut dc = -DELTA_OFFSET;
+            while dc <= DELTA_OFFSET {
+                let nr = r + dr;
+                let nc = c + dc;
+                let code = delta_code(dr, dc) as usize;
+                if nr >= 0 && nr < BOARD_SIZE as i32 && nc >= 0 && nc < BOARD_SIZE as i32 {
+                    dests[sq * (DELTA_GRID * DELTA_GRID) + code] =
+                        (nr as usize * BOARD_SIZE + nc as usize) as u16;
+                }
+                dc += 1;
+            }
+            dr += 1;
+        }
+        sq += 1;
+    }
+    dests
+}
+
+static JUMP_DESTS: [u16; NUM_SQUARES * DELTA_GRID * DELTA_GRID] = build_jump_dests();
+
+/// Destination of a jump from `sq` with `code`, or `None` if off board.
+#[inline]
+fn jump_dest(base: usize, code: u8) -> Option<usize> {
+    let nsq = JUMP_DESTS[base + code as usize];
+    if nsq == INVALID_SQ {
+        None
+    } else {
+        Some(nsq as usize)
+    }
+}
 
 /// Flat movement template per (`piece_type`, color). Only valid for pieces
 /// whose moves are pure jumps/steps/slides/area/igui (no hook, no
 /// `range_capture`, no lion mid-capture). `valid=false` → must use fallback.
 #[derive(Clone, Copy)]
 pub struct Template {
-    pub jumps: [(i8, i8); MAX_JUMP_DELTAS],
+    /// Delta codes (see [`delta_code`]) for non-sliding destinations.
+    pub jumps: [u8; MAX_JUMP_DELTAS],
     pub n_jumps: u8,
     pub slides: [(u8, u8); MAX_SLIDES],
     pub n_slides: u8,
     pub has_igui: bool,
     pub area: u8,
     pub valid: bool,
+    /// True when the template's jump/step/slide atoms can reach the same
+    /// destination square, so the per-piece move range needs the
+    /// sort-and-dedup pass. `false` for the ~91% of piece types whose atoms
+    /// are disjoint, letting the generators skip that pass entirely.
+    pub needs_dedup: bool,
 }
 
 const fn empty_template() -> Template {
     Template {
-        jumps: [(0, 0); MAX_JUMP_DELTAS],
+        jumps: [0; MAX_JUMP_DELTAS],
         n_jumps: 0,
         slides: [(0, 0); MAX_SLIDES],
         n_slides: 0,
         has_igui: false,
         area: 0,
         valid: false,
+        needs_dedup: false,
     }
 }
 
@@ -103,7 +170,7 @@ fn add_area_jumps(t: &mut Template, mv: &Movement, ti: &mut usize) {
             if *ti >= MAX_JUMP_DELTAS {
                 break;
             }
-            t.jumps[*ti] = (dr, dc);
+            t.jumps[*ti] = delta_code(i32::from(dr), i32::from(dc));
             *ti += 1;
         }
     }
@@ -120,7 +187,8 @@ fn build_template(mv: &Movement, color: u8) -> Template {
         if ti >= MAX_JUMP_DELTAS {
             break;
         }
-        t.jumps[ti] = (jdr * flip, jdc * flip);
+        let (dr, dc) = (jdr * flip, jdc * flip);
+        t.jumps[ti] = delta_code(i32::from(dr), i32::from(dc));
         ti += 1;
     }
 
@@ -128,7 +196,7 @@ fn build_template(mv: &Movement, color: u8) -> Template {
     for &(dir, max_range) in &mv.slides {
         if max_range == 1 && ti < MAX_JUMP_DELTAS {
             let (dr, dc) = get_deltas(dir as usize, color);
-            t.jumps[ti] = (dr as i8, dc as i8);
+            t.jumps[ti] = delta_code(dr, dc);
             ti += 1;
         }
     }
@@ -155,7 +223,47 @@ fn build_template(mv: &Movement, color: u8) -> Template {
     t.has_igui = mv.igui;
     t.area = mv.area;
     t.valid = true;
+    t.needs_dedup = template_needs_dedup(&t, color);
     t
+}
+
+/// Return whether any two atoms of `t` can land on the same square.
+///
+/// The check uses the unbounded delta sets: board edges only ever truncate a
+/// slide, never add a destination, so disjoint unbounded sets guarantee
+/// disjoint real move lists. Area/steps that coincide with a slider's first
+/// step are the common overlap; most piece types have none.
+fn template_needs_dedup(t: &Template, color: u8) -> bool {
+    fn note(seen: &mut Vec<(i32, i32)>, dr: i32, dc: i32) -> bool {
+        if seen.iter().any(|&(r, c)| r == dr && c == dc) {
+            return true;
+        }
+        seen.push((dr, dc));
+        false
+    }
+
+    let mut seen: Vec<(i32, i32)> = Vec::with_capacity(MAX_JUMP_DELTAS + MAX_SLIDES * BOARD_SIZE);
+    for &code in t.jumps.iter().take(t.n_jumps as usize) {
+        let dr = i32::from(code) / DELTA_GRID as i32 - DELTA_OFFSET;
+        let dc = i32::from(code) % DELTA_GRID as i32 - DELTA_OFFSET;
+        if note(&mut seen, dr, dc) {
+            return true;
+        }
+    }
+    for &(dir, max_range) in t.slides.iter().take(t.n_slides as usize) {
+        let range = if max_range == 0 {
+            BOARD_SIZE as i32 - 1
+        } else {
+            i32::from(max_range)
+        };
+        let (dr, dc) = get_deltas(dir as usize, color);
+        for step in 1..=range {
+            if note(&mut seen, dr * step, dc * step) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn build_templates() -> Box<[[Template; 2]]> {
@@ -178,15 +286,17 @@ pub fn templates() -> &'static [[Template; 2]] {
     TEMPLATES.get_or_init(build_templates)
 }
 
-/// Generate tactical (capture / promotion / igui / mid-capture) moves into a
+/// Generate tactical (capture / igui / mid-capture) moves into a
 /// caller-owned buffer, in one pass over the moving side's pieces.
 ///
 /// This is the fast template generator used by the search (root and interior
 /// nodes): for each piece it walks the flat attack template, checking
-/// occupancy for slides and enemy occupancy for jumps. Hooks,
-/// range-capturers **and** lion mid-captures are all handled natively here
-/// (`gen_hook_captures` / `gen_range_capture_captures` / `gen_lion_captures`),
-/// so no caller needs a slow fallback into the generic movegen path.
+/// occupancy for slides and enemy occupancy for jumps. Non-capturing
+/// promotions are intentionally left to the quiet stage (exactly like the old
+/// filtered capture generator), so the two stages stay disjoint. Pieces with
+/// hooks, range capture or lion area moves use the canonical generator and
+/// keep only their tactical subset.
+///
 /// Shared context for generating a piece's tactical captures.
 struct CaptureGen<'a> {
     board: &'a Board,
@@ -195,64 +305,36 @@ struct CaptureGen<'a> {
 }
 
 impl CaptureGen<'_> {
-    /// Hooks, range-capturers and lion mid-captures use the generic paths.
+    /// Hooks, range-capturers and lion mid-captures are rare enough that the
+    /// canonical generator is used and the result compacted to the tactical
+    /// subset. The old hand-written per-atom capture path duplicated that
+    /// logic and silently dropped the ordinary slide/jump captures of these
+    /// pieces (only their hook/range/lion atoms were emitted).
     fn special(&mut self, sq: usize, pt: u16, color: u8, start: usize) {
-        let mv = pieces::movement(pt);
-        let rt = ray_table();
-        if mv.hook.is_some() {
-            gen_hook_captures(
-                CapCtx {
-                    board: self.board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                    rt,
-                },
-                self.moves,
-            );
+        crate::movegen::gen_special_into(self.moves, self.board, sq, pt, color);
+        let mut write = start;
+        for read in start..self.moves.len() {
+            let m = self.moves[read];
+            if m.captured_piece != 0 || m.mid_piece != 0 || m.caps_value != 0 {
+                if write != read {
+                    self.moves[write] = m;
+                }
+                write += 1;
+            }
         }
-        if !mv.range_capture.is_empty() {
-            gen_range_capture_captures(
-                CapCtx {
-                    board: self.board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                    rt,
-                },
-                self.moves,
-            );
-        }
-        if mv.area >= 2 {
-            gen_lion_captures(
-                AreaCtx {
-                    board: self.board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                },
-                self.moves,
-            );
-        }
+        self.moves.truncate(write);
         crate::movegen::dedup_piece_range(self.moves, start);
     }
 
     /// Flat template: jumps/steps/area, sliders and igui.
     fn flat(&mut self, sq: usize, pt: u16, color: u8, tmpl: &Template) {
-        let sq_r = sq_row(sq) as i32;
-        let sq_c = sq_col(sq) as i32;
+        let jump_base = sq * (DELTA_GRID * DELTA_GRID);
 
         // Jumps/steps/area: only capture if target is an enemy piece.
-        for &(dr, dc) in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
-            let nr = sq_r + i32::from(dr);
-            let nc = sq_c + i32::from(dc);
-            if nr < 0 || nr >= BOARD_SIZE as i32 || nc < 0 || nc >= BOARD_SIZE as i32 {
+        for &code in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
+            let Some(nsq) = jump_dest(jump_base, code) else {
                 continue;
-            }
-            let nsq = (nr as usize) * BOARD_SIZE + (nc as usize);
+            };
             let target = self.board.cells[nsq];
             if target != EMPTY_CELL && cell_color(target) != color {
                 push_move(
@@ -269,11 +351,12 @@ impl CaptureGen<'_> {
         }
 
         // Sliders: walk rays (occupancy-dependent blocking).
+        let rt = ray_table();
         for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
             walk_ray_captures(
                 RayCtx {
                     board: self.board,
-                    rt: ray_table(),
+                    rt,
                     sq,
                     pt,
                     color,
@@ -335,29 +418,10 @@ pub fn generate_captures_bb_into(moves: &mut Vec<crate::types::Move>, board: &Bo
             continue;
         }
         cg.flat(sq, pt, color, tmpl);
-        crate::movegen::dedup_piece_range(cg.moves, start);
+        if tmpl.needs_dedup {
+            crate::movegen::dedup_piece_range(cg.moves, start);
+        }
     }
-}
-
-/// Generate hook-move captures (orthogonal or diagonal hook movers).
-
-#[derive(Clone, Copy)]
-struct CapCtx<'a> {
-    board: &'a Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &'a Movement,
-    rt: &'a RayTable,
-}
-
-#[derive(Clone, Copy)]
-struct AreaCtx<'a> {
-    board: &'a Board,
-    sq: usize,
-    pt: u16,
-    color: u8,
-    mv: &'a Movement,
 }
 
 #[derive(Clone, Copy)]
@@ -399,206 +463,6 @@ struct IguiPushCtx {
     target: Cell,
 }
 
-fn hook_turn_dirs(mv: &Movement, d: usize) -> &'static [usize] {
-    match mv.hook {
-        Some(HookType::Orthogonal) => {
-            if d == N || d == S {
-                &HOOK_ORTHO_NS
-            } else {
-                &HOOK_ORTHO_EW
-            }
-        }
-        Some(HookType::Diagonal) => match d {
-            NE => &HOOK_TURN_NE,
-            SE => &HOOK_TURN_SE,
-            SW => &HOOK_TURN_SW,
-            NW => &HOOK_TURN_NW,
-            _ => &[],
-        },
-        None => &[],
-    }
-}
-
-fn gen_hook_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
-    let dirs: &[usize] = match mv.hook {
-        Some(HookType::Orthogonal) => &[N, E, S, W],
-        Some(HookType::Diagonal) => &[NE, SE, SW, NW],
-        None => return,
-    };
-    for &d in dirs {
-        for &mid_sq in rt.ray_for_color(sq, d, color) {
-            let mid = mid_sq as usize;
-            let target = board.cells[mid];
-            if target != EMPTY_CELL {
-                if cell_color(target) != color {
-                    push_move(
-                        moves,
-                        PushCtx {
-                            from: sq as u16,
-                            to: mid_sq,
-                            pt,
-                            color,
-                            target,
-                        },
-                    );
-                }
-                break;
-            }
-            for &td in hook_turn_dirs(mv, d) {
-                for &tsq in rt.ray_for_color(mid, td, color) {
-                    let t = board.cells[tsq as usize];
-                    if t == EMPTY_CELL {
-                        continue;
-                    }
-                    if cell_color(t) != color {
-                        push_move(
-                            moves,
-                            PushCtx {
-                                from: sq as u16,
-                                to: tsq,
-                                pt,
-                                color,
-                                target: t,
-                            },
-                        );
-                    }
-                    break;
-                }
-            }
-        }
-    }
-}
-
-/// Generate the tactical range-capture moves: every landing capture (including
-/// promoted landing variants) and every sweep that flies over at least one
-/// piece and lands on an empty square. `range_cap = true` makes `apply_move`
-/// recompute and capture ALL occupied squares between from and to — previously
-/// this fast path left intermediate captures unapplied (the old Move had
-/// `range_caps`: None here), silently diverging from the generator's intent.
-/// Pure movement to an empty square with no captures is left to the quiet
-/// stage, which indexes these moves by `caps_value == 0`.
-fn gen_range_capture_captures(ctx: CapCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
-    let rt = ctx.rt;
-    // Reuse the canonical generator so promotion variants and `caps_value`
-    // stay identical to the full move list. The old copy here skipped every
-    // empty square (hiding capture-to-empty sweeps, the most common Great
-    // General move) and never emitted the promoted landing variant.
-    let start = moves.len();
-    crate::movegen::gen_range_capture(
-        crate::movegen::SlideCtx {
-            board,
-            sq,
-            pt,
-            color,
-            mv,
-            rt,
-        },
-        moves,
-    );
-    // Capture stage: keep landing captures and capture-to-empty sweeps. Pure
-    // range movement (caps_value == 0, no landing capture) is a quiet move and
-    // is generated by Stage 2 instead.
-    let mut write = start;
-    for read in start..moves.len() {
-        let m = moves[read];
-        if m.captured_piece != 0 || m.caps_value != 0 {
-            if write != read {
-                moves[write] = m;
-            }
-            write += 1;
-        }
-    }
-    moves.truncate(write);
-}
-
-/// Generate lion area captures — the radius-1 and radius-2 moves, including
-/// mid-captures (capture a piece on the way to a second target). This
-/// eliminates the slow fallback to movegen for lions.
-fn gen_lion_captures(ctx: AreaCtx<'_>, moves: &mut Vec<crate::types::Move>) {
-    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
-    let r = sq_row(sq) as i32;
-    let c = sq_col(sq) as i32;
-
-    for d1 in 0..NUM_DIRS {
-        let (dr1, dc1) = get_deltas(d1, color);
-        let r1 = r + dr1;
-        let c1 = c + dc1;
-        if r1 < 0 || r1 >= BOARD_SIZE as i32 || c1 < 0 || c1 >= BOARD_SIZE as i32 {
-            continue;
-        }
-        let sq1 = r1 as usize * BOARD_SIZE + c1 as usize;
-        let t1 = board.cells[sq1];
-        if t1 != EMPTY_CELL && cell_color(t1) == color {
-            continue;
-        }
-
-        // Direct capture at first step (if enemy).
-        if t1 != EMPTY_CELL && cell_color(t1) != color {
-            push_move(
-                moves,
-                PushCtx {
-                    from: sq as u16,
-                    to: sq1 as u16,
-                    pt,
-                    color,
-                    target: t1,
-                },
-            );
-        }
-
-        if mv.area >= 2 {
-            for d2 in 0..NUM_DIRS {
-                let (dr2, dc2) = get_deltas(d2, color);
-                let r2 = r1 + dr2;
-                let c2 = c1 + dc2;
-                if r2 < 0 || r2 >= BOARD_SIZE as i32 || c2 < 0 || c2 >= BOARD_SIZE as i32 {
-                    continue;
-                }
-                let sq2 = r2 as usize * BOARD_SIZE + c2 as usize;
-                if sq2 == sq {
-                    continue;
-                }
-                let t2 = board.cells[sq2];
-                if t2 != EMPTY_CELL && cell_color(t2) == color {
-                    continue;
-                }
-
-                // Mid-capture: capture t1 on the way to sq2.
-                if t1 != EMPTY_CELL && cell_color(t1) != color {
-                    let mut m = crate::types::Move::simple(sq as u16, sq2 as u16);
-                    m.mid_sq = sq1 as u16;
-                    m.mid_piece = cell_piece(t1);
-                    m.mid_color = cell_color(t1);
-                    if t2 != EMPTY_CELL {
-                        m.captured_piece = cell_piece(t2);
-                        m.captured_color = cell_color(t2);
-                    }
-                    crate::movegen::push_move_raw(moves, m);
-                } else if t2 != EMPTY_CELL && cell_color(t2) != color {
-                    // Direct capture at second step (path empty).
-                    push_move(
-                        moves,
-                        PushCtx {
-                            from: sq as u16,
-                            to: sq2 as u16,
-                            pt,
-                            color,
-                            target: t2,
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[inline]
-fn can_promote(pt: u16) -> bool {
-    pieces::promotes_to(pt).is_some()
-}
-
 #[inline]
 fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, rt, sq, pt, color, dir, max_range) = (
@@ -620,20 +484,10 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
         let rsq = rsq_raw as usize;
         let target = board.cells[rsq];
         if target == EMPTY_CELL {
-            // Non-capturing promotion: only include if entering promo zone.
-            if in_promo_zone(rsq, color) && can_promote(pt) {
-                push_move(
-                    moves,
-                    PushCtx {
-                        from: sq as u16,
-                        to: rsq as u16,
-                        pt,
-                        color,
-                        target: EMPTY_CELL,
-                    },
-                );
-            }
-        } else if cell_color(target) != color {
+            // Quiet move: the quiet stage generates it (including promotions).
+            continue;
+        }
+        if cell_color(target) != color {
             push_move(
                 moves,
                 PushCtx {
@@ -644,10 +498,8 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
                     target,
                 },
             );
-            break;
-        } else {
-            break;
         }
+        break;
     }
 }
 
@@ -655,16 +507,12 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// igui moves into `moves` using the flat template `tmpl`.
 pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
-    let sq_r = sq_row(sq) as i32;
-    let sq_c = sq_col(sq) as i32;
+    let jump_base = sq * (DELTA_GRID * DELTA_GRID);
 
-    for &(dr, dc) in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
-        let nr = sq_r + i32::from(dr);
-        let nc = sq_c + i32::from(dc);
-        if nr < 0 || nr >= BOARD_SIZE as i32 || nc < 0 || nc >= BOARD_SIZE as i32 {
+    for &code in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
+        let Some(nsq) = jump_dest(jump_base, code) else {
             continue;
-        }
-        let nsq = (nr as usize) * BOARD_SIZE + (nc as usize);
+        };
         let target = board.cells[nsq];
         if target == EMPTY_CELL {
             push_move(
@@ -863,17 +711,13 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// Stage 1.
 pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
-    let sq_r = sq_row(sq) as i32;
-    let sq_c = sq_col(sq) as i32;
+    let jump_base = sq * (DELTA_GRID * DELTA_GRID);
 
     // Jumps/steps/area: only quiet when target is empty.
-    for &(dr, dc) in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
-        let nr = sq_r + i32::from(dr);
-        let nc = sq_c + i32::from(dc);
-        if nr < 0 || nr >= BOARD_SIZE as i32 || nc < 0 || nc >= BOARD_SIZE as i32 {
+    for &code in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
+        let Some(nsq) = jump_dest(jump_base, code) else {
             continue;
-        }
-        let nsq = (nr as usize) * BOARD_SIZE + (nc as usize);
+        };
         let target = board.cells[nsq];
         if target == EMPTY_CELL {
             push_move(

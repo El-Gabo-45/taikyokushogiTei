@@ -20,6 +20,43 @@ use crate::types::{
 };
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Identity hasher for the board's repetition-count map.
+///
+/// The keys are Zobrist position hashes, which are already uniformly
+/// distributed random 64-bit values. Running the default `RandomState`
+/// (`SipHash`) over them adds a multi-round mixing step to every apply/undo —
+/// both on the search's hottest path — without improving bucket distribution.
+/// Passing the key through unchanged lets hashbrown's control-byte probing do
+/// the real work.
+#[derive(Default, Clone, Copy)]
+struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    /// Only used if a non-`u64` / non-integer key is hashed. This map is
+    /// `HashMap<u64, _>`, so `write_u64` is the path the std `HashMap` takes.
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = 0u64;
+        for &byte in bytes {
+            hash = (hash << 8) | u64::from(byte);
+        }
+        self.0 = hash;
+    }
+
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
+}
+
+type RepetitionMap = HashMap<u64, u32, BuildHasherDefault<IdentityHasher>>;
 
 pub struct Board {
     pub cells: [Cell; NUM_SQUARES],
@@ -59,7 +96,7 @@ pub struct Board {
     /// How many times each position hash has occurred in the current game.
     /// Used by `repetition_count()` and `repetition_reached()`. Kept in sync
     /// with `repetition_history` by `apply_move()` and `undo_move()`.
-    pub repetition_counts: HashMap<u64, u32>,
+    repetition_counts: RepetitionMap,
     /// Cached `repetition_counts[hash]`. The read path (`game_result`, called
     /// at every node, and every candidate move's `repetition_reached`) must not
     /// pay for a `HashMap` lookup, so the count is maintained incrementally
@@ -130,7 +167,7 @@ impl Board {
             psqt_score: self.psqt_score,
             history: Vec::new(),
             repetition_history: Vec::new(),
-            repetition_counts: HashMap::new(),
+            repetition_counts: RepetitionMap::default(),
             current_repetition_count: 0,
             cap_stack: Vec::new(),
             nnue: self.nnue.as_ref().map(|st| Box::new(st.without_history())),
@@ -230,7 +267,7 @@ impl Board {
             psqt_score: 0,
             history: Vec::new(),
             repetition_history: Vec::new(),
-            repetition_counts: HashMap::new(),
+            repetition_counts: RepetitionMap::default(),
             current_repetition_count: 0,
             cap_stack: Vec::with_capacity(256),
             nnue: None,

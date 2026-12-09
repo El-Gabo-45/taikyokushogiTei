@@ -29,7 +29,10 @@ use crate::types::{BLACK, GameResult, WHITE};
 
 /// Generate and order the captures for one quiescence node.
 fn score_captures(ctx: &Ctx<'_>, pb: &mut super::buffers::PlyBuffers) {
-    crate::movegen::generate_pseudo_legal_captures_into(&mut pb.caps, ctx.board);
+    // Dedicated capture generator: the generic capture-only entry point first
+    // generates the full quiet list and filters it, which is ~20-25% slower on
+    // a 36×36 board with hundreds of pieces.
+    crate::attack::generate_captures_bb_into(&mut pb.caps, ctx.board);
     let values = piece_vals();
     pb.scored.clear();
     for (i, m) in pb.caps.iter().enumerate() {
