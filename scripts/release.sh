@@ -140,8 +140,7 @@ verify_legacy_version_wiring
 mapfile -t VERSION_REF_FILES < <(git grep -IlF -e "$CUR" -- . \
     ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' ':(exclude)**/Cargo.lock' \
     ':(exclude)web/package.json' ':(exclude)**/package-lock.json' \
-    ':(exclude)deploy/chk_tk_releasecheck.py' \
-    ':(exclude)docs/STRENGTH.md' || true)
+    ':(exclude)deploy/chk_tk_releasecheck.py' || true)
 
 # ── dry run: show the plan and stop ────────────────────────────────────────
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -175,6 +174,22 @@ if [ "$RECOVER_TAURI_VERSION" -eq 1 ]; then
     TK_RELEASE_RECOVERY_VERSION="$VERSION" bash scripts/ci-check.sh
 else
     bash scripts/ci-check.sh
+fi
+
+# ── Ruff (Python lint) ─────────────────────────────────────────────────────
+step "python: ruff check ."
+if command -v ruff >/dev/null 2>&1; then
+    ruff check .
+else
+    echo "    ruff SKIPPED (run 'make python-setup' to install Ruff)"
+fi
+
+# ── Biome (JS/JSON format + lint) ──────────────────────────────────────────
+step "javascript/json: Biome"
+if [ -x node_modules/.bin/biome ]; then
+    npx --no-install biome ci .
+else
+    echo "    biome SKIPPED (run npm ci in the repository root)"
 fi
 
 # ── 2) bump version files ──────────────────────────────────────────────────
@@ -233,6 +248,20 @@ for f in "${VERSION_REF_FILES[@]}"; do
     echo "    updated $f ($CUR -> $VERSION)"
 done
 
+# docs/LIBRARY.md uses a semver range (taikyokushogi = "X.Y"), not the exact
+# patch version, so it is not found by the exact-string grep above. Bump the
+# major.minor when it changes (e.g. 6.1 -> 6.2 or 6.1 -> 7.0).
+CUR_MM="$(printf '%s' "$CUR" | cut -d. -f1-2)"
+NEW_MM="$(printf '%s' "$VERSION" | cut -d. -f1-2)"
+if [ "$CUR_MM" != "$NEW_MM" ] && [ -f docs/LIBRARY.md ]; then
+    sed -i 's/taikyokushogi = "'"$CUR_MM"'"/taikyokushogi = "'"$NEW_MM"'"/' docs/LIBRARY.md
+    grep -q 'taikyokushogi = "'"$NEW_MM"'"' docs/LIBRARY.md \
+        || die "docs/LIBRARY.md crate version bump failed ($CUR_MM -> $NEW_MM)"
+    echo "    updated docs/LIBRARY.md ($CUR_MM -> $NEW_MM)"
+elif [ -f docs/LIBRARY.md ]; then
+    echo "    docs/LIBRARY.md already at $NEW_MM (no major/minor change)"
+fi
+
 python3 deploy/tk_releasecheck.py --expect "$VERSION" \
     || die "release manifests disagree after bump"
 
@@ -241,8 +270,7 @@ python3 deploy/tk_releasecheck.py --expect "$VERSION" \
 STRAY="$(git grep -IlF -e "$CUR" -- . \
     ':(exclude)Cargo.toml' ':(exclude)Cargo.lock' ':(exclude)**/Cargo.lock' \
     ':(exclude)web/package.json' ':(exclude)**/package-lock.json' \
-    ':(exclude)deploy/chk_tk_releasecheck.py' \
-    ':(exclude)docs/STRENGTH.md' 2>/dev/null || true)"
+    ':(exclude)deploy/chk_tk_releasecheck.py' 2>/dev/null || true)"
 [ -z "$STRAY" ] || die "version synchronization incomplete; old version remains in: $STRAY"
 
 # ── 3) commit ──────────────────────────────────────────────────────────────
@@ -250,6 +278,7 @@ step "commit: $MSG"
 # Include every synchronized text reference so no version bump is left behind.
 git add -- Cargo.toml Cargo.lock src-tauri/Cargo.lock \
     web/package.json web/package-lock.json \
+    docs/LIBRARY.md \
     "${VERSION_REF_FILES[@]}"
 if git diff --cached --quiet; then
     echo "    nothing to commit (version files already at $VERSION) — continuing"
