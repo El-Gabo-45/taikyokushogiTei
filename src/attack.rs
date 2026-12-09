@@ -301,6 +301,10 @@ pub fn templates() -> &'static [[Template; 2]] {
 struct CaptureGen<'a> {
     board: &'a Board,
     templates: &'a [[Template; 2]],
+    /// Resolved once per generation: looking it up per piece was a visible
+    /// slice of the capture generator's profile (one `OnceLock` acquire per
+    /// piece on every node).
+    rt: &'a RayTable,
     moves: &'a mut Vec<crate::types::Move>,
 }
 
@@ -351,12 +355,11 @@ impl CaptureGen<'_> {
         }
 
         // Sliders: walk rays (occupancy-dependent blocking).
-        let rt = ray_table();
         for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
             walk_ray_captures(
                 RayCtx {
                     board: self.board,
-                    rt,
+                    rt: self.rt,
                     sq,
                     pt,
                     color,
@@ -397,6 +400,7 @@ pub fn generate_captures_bb_into(moves: &mut Vec<crate::types::Move>, board: &Bo
     let mut cg = CaptureGen {
         board,
         templates: templates(),
+        rt: ray_table(),
         moves,
     };
 
