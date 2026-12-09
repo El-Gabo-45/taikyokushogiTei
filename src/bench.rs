@@ -24,7 +24,7 @@ pub const GOLDEN_HASH: u64 = 0x24b5_8e14_e217_469b;
 
 /// Expected hash at depth 4, the default of `bench search` (slower; useful
 /// when a change only shows up in deeper search).
-pub const GOLDEN_HASH_DEPTH4: u64 = 0x8d19_47fb_bfbe_6e2;
+pub const GOLDEN_HASH_DEPTH4: u64 = 0x8d19_47fb_bbfb_e6e2;
 
 /// Result of one deterministic bench run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

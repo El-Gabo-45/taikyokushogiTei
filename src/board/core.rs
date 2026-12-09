@@ -452,24 +452,27 @@ impl Board {
         let (mut r, mut c) = (fr + dr, fc + dc);
         while (r, c) != (tr, tc) {
             let sq = (r * BOARD_SIZE as i32 + c) as u16;
-            let cap_cell = self.cells[sq as usize];
+            let sq_us = sq as usize;
+            let cap_cell = self.cells[sq_us];
             if cap_cell != EMPTY_CELL {
                 let cap_pt = cell_piece(cap_cell);
                 let cap_c = cell_color(cap_cell);
-                self.hash ^= zobrist_piece_key(cap_pt, sq as usize, cap_c);
+                let cap_c_usize = cap_c as usize;
+                self.hash ^= zobrist_piece_key(cap_pt, sq_us, cap_c);
                 let cap_val = pieces::value(cap_pt);
+                let cap_psq = psqt::psqt(cap_pt, sq_us, cap_c);
                 if cap_c == BLACK {
                     self.material_score -= cap_val;
-                    self.psqt_score -= psqt::psqt(cap_pt, sq as usize, cap_c);
+                    self.psqt_score -= cap_psq;
                 } else {
                     self.material_score += cap_val;
-                    self.psqt_score += psqt::psqt(cap_pt, sq as usize, cap_c);
+                    self.psqt_score += cap_psq;
                 }
-                self.remove_from_lists(sq as usize);
-                self.cells[sq as usize] = EMPTY_CELL;
+                self.remove_piece_from_lists(sq_us, cap_pt, cap_c_usize);
+                self.cells[sq_us] = EMPTY_CELL;
                 self.cap_stack.push((sq, cap_cell));
                 if nnue_on {
-                    self.nnue_sub(sq as usize, cap_pt, cap_c);
+                    self.nnue_sub(sq_us, cap_pt, cap_c);
                 }
             }
             r += dr;
@@ -485,28 +488,24 @@ impl Board {
         let msq = m.mid_sq as usize;
         undo.mid_cell = self.cells[msq];
         if undo.mid_cell != EMPTY_CELL {
-            self.hash ^=
-                zobrist_piece_key(cell_piece(undo.mid_cell), msq, cell_color(undo.mid_cell));
-            let mid_val = pieces::value(cell_piece(undo.mid_cell));
-            let mid_c = cell_color(undo.mid_cell);
-            if mid_c == BLACK {
-                self.material_score -= mid_val;
-            } else {
-                self.material_score += mid_val;
-            }
             let mid_pt = cell_piece(undo.mid_cell);
+            let mid_c = cell_color(undo.mid_cell);
+            self.hash ^= zobrist_piece_key(mid_pt, msq, mid_c);
+            let mid_val = pieces::value(mid_pt);
             let mid_psq = psqt::psqt(mid_pt, msq, mid_c);
             if mid_c == BLACK {
+                self.material_score -= mid_val;
                 self.psqt_score -= mid_psq;
             } else {
+                self.material_score += mid_val;
                 self.psqt_score += mid_psq;
             }
+            self.remove_piece_from_lists(msq, mid_pt, mid_c as usize);
+            if nnue_on {
+                self.nnue_sub(msq, mid_pt, mid_c);
+            }
         }
-        self.remove_from_lists(msq);
         self.cells[msq] = EMPTY_CELL;
-        if nnue_on && undo.mid_cell != EMPTY_CELL {
-            self.nnue_sub(msq, cell_piece(undo.mid_cell), cell_color(undo.mid_cell));
-        }
     }
 
     /// Finish an igui move: optional in-place promotion, then side swap.
@@ -578,22 +577,20 @@ impl Board {
         if to_cell == EMPTY_CELL {
             return;
         }
-        self.hash ^= zobrist_piece_key(cell_piece(to_cell), to, cell_color(to_cell));
-        let cap_val = pieces::value(cell_piece(to_cell));
-        let cap_c = cell_color(to_cell);
-        if cap_c == BLACK {
-            self.material_score -= cap_val;
-        } else {
-            self.material_score += cap_val;
-        }
         let cap_pt = cell_piece(to_cell);
+        let cap_c = cell_color(to_cell);
+        let cap_c_usize = cap_c as usize;
+        self.hash ^= zobrist_piece_key(cap_pt, to, cap_c);
+        let cap_val = pieces::value(cap_pt);
         let cap_psq = psqt::psqt(cap_pt, to, cap_c);
         if cap_c == BLACK {
+            self.material_score -= cap_val;
             self.psqt_score -= cap_psq;
         } else {
+            self.material_score += cap_val;
             self.psqt_score += cap_psq;
         }
-        self.remove_from_lists(to);
+        self.remove_piece_from_lists(to, cap_pt, cap_c_usize);
         if nnue_on {
             self.nnue_sub(to, cap_pt, cap_c);
         }
@@ -816,15 +813,11 @@ impl Board {
         self.hash = self.recompute_hash();
     }
 
-    // remove_from_lists: used by apply_move for captured pieces
-    fn remove_from_lists(&mut self, sq: usize) {
-        let cell = self.cells[sq];
-        if cell == EMPTY_CELL {
-            return;
-        }
-        let pt = cell_piece(cell);
-        let color = cell_color(cell) as usize;
-        // Update occupancy BEFORE removing from list (we need cell info)
+    /// Remove a known non-empty piece from occupancy, piece list and royal list.
+    /// Caller is responsible for updating hash/material/psqt/nnue and clearing
+    /// the cell when appropriate.
+    #[inline]
+    fn remove_piece_from_lists(&mut self, sq: usize, pt: u16, color: usize) {
         self.occupancy[color].clear_usize(sq);
         self.remove_sq_from_piece_list(sq, color);
         if pieces::is_royal(pt) {
