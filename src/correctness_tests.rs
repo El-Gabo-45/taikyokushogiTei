@@ -975,14 +975,17 @@ fn no_progress_counter_resets_on_capture() {
         let b_before = board.piece_count(Color::Black);
         let w_before = board.piece_count(Color::White);
         let moves = board.legal_moves();
-        board.apply(&moves[rng.pick(moves.len())]);
+        let m = &moves[rng.pick(moves.len())];
+        // docs/RULES.md: el contador se reinicia ante captura o promoción.
+        let promoted = m.is_promotion();
+        board.apply(m);
         let captured = board.piece_count(Color::Black) != b_before
             || board.piece_count(Color::White) != w_before;
-        if captured {
+        if captured || promoted {
             assert_eq!(
                 board.no_progress_plies(),
                 0,
-                "capture must reset the counter"
+                "capture or promotion must reset the counter"
             );
         } else {
             assert_eq!(

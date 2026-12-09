@@ -17,6 +17,7 @@ use crate::types::{
     NUM_SQUARES, NW, RayTable, S, SE, SW, W, cell_color, cell_piece, get_deltas, in_promo_zone,
     is_farthest_rank, ray_table, sq_col, sq_row, step_sq,
 };
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 const HOOK_ORTHO_NS: [usize; 2] = [N, S];
@@ -28,9 +29,7 @@ const HOOK_TURN_NW: [usize; 2] = [NE, SW];
 
 /// Compact key for effect-dedup: two moves from the same piece are duplicates
 /// when they move to the same square with the same promotion flag, capture
-/// the same piece, and capture the same mid piece on the same square. Sorting
-/// the per-piece range by this key makes duplicates adjacent, so one linear
-/// pass removes them with no hash table and no thread-local state.
+/// the same piece, and capture the same mid piece on the same square.
 #[inline]
 fn effect_key(m: &Move) -> u64 {
     u64::from(m.from_sq)
@@ -41,32 +40,91 @@ fn effect_key(m: &Move) -> u64 {
         | ((u64::from(m.mid_sq) & 0xFFF) << 33)
 }
 
+/// Reusable per-thread open-addressing table for [`dedup_piece_range`].
+///
+/// `slots[i].1` is the generation stamp that wrote the slot: a slot whose
+/// stamp is not the current one is empty. Incrementing the stamp instead of
+/// clearing the table keeps the common case allocation-free and O(1) per
+/// move, which matters because the old sort-and-compact pass was ~15 % of all
+/// retired instructions in a depth-2 profile (the rollback-capable pieces
+/// emit large move ranges).
+struct DedupScratch {
+    slots: Vec<(u64, u32)>,
+    stamp: u32,
+}
+
+impl DedupScratch {
+    /// Start a new dedup call with room for `len` keys at a ≤50 % load factor.
+    fn begin(&mut self, len: usize) {
+        let needed = (len * 2).next_power_of_two().max(64);
+        if self.slots.len() < needed {
+            // Stale entries keep their old stamps, so the resize does not
+            // need to clear anything.
+            self.slots.resize(needed, (0, 0));
+        }
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            // A full 32-bit wrap: every slot's stamp could collide with the
+            // new one, so reset once every ~4 billion calls.
+            self.slots.fill((0, 0));
+            self.stamp = 1;
+        }
+    }
+
+    /// Insert `key`; returns `false` when it was already present.
+    #[inline]
+    fn insert(&mut self, key: u64) -> bool {
+        let mask = self.slots.len() - 1;
+        let stamp = self.stamp;
+        // Multiplication by an odd constant spreads the packed key (square,
+        // promotion and capture fields) across the whole table; the low bits
+        // are ignored because the table size is a power of two.
+        let mut idx = ((key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize) & mask;
+        loop {
+            let (slot_key, slot_stamp) = self.slots[idx];
+            if slot_stamp != stamp {
+                self.slots[idx] = (key, stamp);
+                return true;
+            }
+            if slot_key == key {
+                return false;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+}
+
+thread_local! {
+    static DEDUP_SCRATCH: RefCell<DedupScratch> =
+        const { RefCell::new(DedupScratch { slots: Vec::new(), stamp: 0 }) };
+}
+
 /// Remove duplicate-effect moves appended in `moves[start..]`.
 ///
 /// Every generator emits one piece's moves contiguously into the shared
-/// buffer, so dedup only ever needs the range that piece just wrote. Sorting
-/// that range by [`effect_key`] and compacting in place keeps the buffer (and
-/// its allocation) owned by the caller — the search's pooled buffers flow
-/// straight through, and no global or thread-local set is involved.
+/// buffer, so dedup only ever needs the range that piece just wrote. A
+/// linear-time hash pass preserves the first occurrence of each effect and
+/// compacts in place, keeping the buffer (and its allocation) owned by the
+/// caller — the search's pooled buffers flow straight through.
 pub fn dedup_piece_range(moves: &mut Vec<Move>, start: usize) {
     let len = moves.len() - start;
     if len < 2 {
         return;
     }
-    moves[start..].sort_unstable_by_key(effect_key);
-    let mut write = start + 1;
-    let mut prev = effect_key(&moves[start]);
-    for read in start + 1..moves.len() {
-        let key = effect_key(&moves[read]);
-        if key != prev {
-            prev = key;
-            if write != read {
-                moves[write] = moves[read];
+    DEDUP_SCRATCH.with_borrow_mut(|scratch| {
+        scratch.begin(len);
+        let mut write = start;
+        for read in start..moves.len() {
+            let m = moves[read];
+            if scratch.insert(effect_key(&m)) {
+                if write != read {
+                    moves[write] = m;
+                }
+                write += 1;
             }
-            write += 1;
         }
-    }
-    moves.truncate(write);
+        moves.truncate(write);
+    });
 }
 
 /// Push `m` without any dedup bookkeeping. Public so the fast template path
@@ -811,7 +869,6 @@ fn push_range_variant(moves: &mut Vec<Move>, v: RangeVariant) {
 struct RangeMoveCtx {
     from: usize,
     to: usize,
-    pt: u16,
     color: u8,
     target: Cell,
     caps_value: i32,
@@ -819,10 +876,18 @@ struct RangeMoveCtx {
     captures_enemy: bool,
 }
 
-fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
+/// `can_promo_piece` and `must_promo_far_piece` are piece-type constants that
+/// the caller resolves once per piece: both lookups go through the piece store
+/// (`promotes_to`, forced-promotion set) and were previously repeated for every
+/// square on every range-capture ray.
+fn push_range_capture_move(
+    moves: &mut Vec<Move>,
+    ctx: RangeMoveCtx,
+    can_promo_piece: bool,
+    must_promo_far_piece: bool,
+) {
     let from = ctx.from;
     let to = ctx.to;
-    let pt = ctx.pt;
     let color = ctx.color;
     let target = ctx.target;
     let caps_value = ctx.caps_value;
@@ -836,11 +901,10 @@ fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
     let to_in_zone = in_promo_zone(to, color);
     let enters_zone = !from_in_zone && to_in_zone;
     let may_promo =
-        can_promote(pt) && to_in_zone && (enters_zone || (from_in_zone && captures_enemy));
+        can_promo_piece && to_in_zone && (enters_zone || (from_in_zone && captures_enemy));
     // Mirror `add_move`: forced promotion on the farthest rank is independent
     // of the optional-promotion condition, so both generators agree.
-    let must_promo =
-        to_in_zone && is_farthest_rank(to, color) && pieces::must_promote_at_far_rank(pt);
+    let must_promo = to_in_zone && is_farthest_rank(to, color) && must_promo_far_piece;
 
     let base = RangeVariant {
         from: from as u16,
@@ -876,6 +940,8 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
     let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let piece_rank = pieces::rank(pt);
     let from_in_zone = in_promo_zone(sq, color);
+    let can_promo_piece = can_promote(pt);
+    let must_promo_far_piece = pieces::must_promote_at_far_rank(pt);
 
     for &dir in &mv.range_capture {
         let ray = rt.ray_for_color(sq, dir as usize, color);
@@ -896,13 +962,14 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                     RangeMoveCtx {
                         from: sq,
                         to: rsq as usize,
-                        pt,
                         color,
                         target: EMPTY_CELL,
                         caps_value,
                         from_in_zone,
                         captures_enemy,
                     },
+                    can_promo_piece,
+                    must_promo_far_piece,
                 );
             } else {
                 let t_pt = cell_piece(target);
@@ -917,13 +984,14 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                         RangeMoveCtx {
                             from: sq,
                             to: rsq as usize,
-                            pt,
                             color,
                             target,
                             caps_value,
                             from_in_zone,
                             captures_enemy: captures_enemy || target_is_enemy,
                         },
+                        can_promo_piece,
+                        must_promo_far_piece,
                     );
                     caps_value += pieces::value(t_pt);
                     captures_enemy |= target_is_enemy;
@@ -996,5 +1064,81 @@ pub fn add_igui_move(moves: &mut Vec<Move>, ctx: IguiCtx) {
         push_move_raw(moves, base(true));
     } else {
         push_move_raw(moves, base(false));
+    }
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::{Move, dedup_piece_range, effect_key};
+
+    /// The previous sort-and-compact implementation, kept as the reference.
+    fn sort_dedup(moves: &mut Vec<Move>, start: usize) {
+        let len = moves.len() - start;
+        if len < 2 {
+            return;
+        }
+        moves[start..].sort_unstable_by_key(effect_key);
+        let mut write = start + 1;
+        let mut prev = effect_key(&moves[start]);
+        for read in start + 1..moves.len() {
+            let key = effect_key(&moves[read]);
+            if key != prev {
+                prev = key;
+                if write != read {
+                    moves[write] = moves[read];
+                }
+                write += 1;
+            }
+        }
+        moves.truncate(write);
+    }
+
+    #[test]
+    fn hash_dedup_matches_sort_dedup() {
+        let mut state = 0x1234_5678_9ABC_DEF0u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for round in 0..500usize {
+            let prefix = round % 7;
+            let n = (next() % 200) as usize;
+            let mut original = Vec::with_capacity(prefix + n);
+            for i in 0..prefix {
+                original.push(Move::simple(i as u16, (i as u16) * 3));
+            }
+            for _ in 0..n {
+                let mut m = Move::simple((next() % 40) as u16, (next() % 1296) as u16);
+                m.promotion = next() & 1 == 0;
+                m.captured_piece = (next() % 5) as u16;
+                if next() % 3 == 0 {
+                    m.mid_piece = (next() % 5) as u16;
+                    m.mid_sq = (next() % 1296) as u16;
+                }
+                m.range_cap = next() % 4 == 0;
+                m.caps_value = (next() % 9) as i32;
+                original.push(m);
+            }
+            let mut sorted = original.clone();
+            let mut hashed = original.clone();
+            sort_dedup(&mut sorted, prefix);
+            dedup_piece_range(&mut hashed, prefix);
+
+            let mut sorted_keys: Vec<u64> = sorted[prefix..].iter().map(effect_key).collect();
+            let mut hashed_keys: Vec<u64> = hashed[prefix..].iter().map(effect_key).collect();
+            sorted_keys.sort_unstable();
+            hashed_keys.sort_unstable();
+            assert_eq!(sorted_keys, hashed_keys, "round {round}");
+            let mut unique = hashed_keys.clone();
+            unique.dedup();
+            assert_eq!(
+                unique.len(),
+                hashed_keys.len(),
+                "round {round}: duplicates left"
+            );
+            assert_eq!(&hashed[..prefix], &original[..prefix], "prefix disturbed");
+        }
     }
 }
