@@ -3,8 +3,11 @@ name: Tauri native bundles
 on:
   workflow_dispatch:
   push:
+    branches: [main, master]
     tags:
       - "v*"
+  pull_request:
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -129,25 +132,41 @@ jobs:
       - name: Sign ARMv7 and ARM64 APKs
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD}"
-          : "${ANDROID_KEY_ALIAS:?Missing GitHub Actions secret ANDROID_KEY_ALIAS}"
-          : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD}"
-
-          keystore="$RUNNER_TEMP/android-release-key.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-
           apksigner="$ANDROID_HOME/build-tools/35.0.1/apksigner"
           if [ ! -x "$apksigner" ]; then
             echo "ERROR: apksigner not found at $apksigner" >&2
             exit 1
+          fi
+
+          # PR builds must never use the release key. Sign them with a
+          # throwaway debug key so the APKs are still installable.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "::notice::PR build: signing APKs with a debug key"
+            keystore="$RUNNER_TEMP/android-debug-key.jks"
+            keytool -genkeypair -keystore "$keystore" -storepass android \
+              -keypass android -alias androiddebugkey \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+            ks_alias=androiddebugkey
+            ks_pass_args=(--ks-pass pass:android --key-pass pass:android)
+          else
+            : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64}"
+            : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD}"
+            : "${ANDROID_KEY_ALIAS:?Missing GitHub Actions secret ANDROID_KEY_ALIAS}"
+            : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD}"
+
+            keystore="$RUNNER_TEMP/android-release-key.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            chmod 600 "$keystore"
+            ks_alias="$ANDROID_KEY_ALIAS"
+            ks_pass_args=(--ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD)
           fi
 
           output_dir="src-tauri/gen/android/signed-apks"
@@ -175,9 +194,8 @@ jobs:
             signed_apk="$output_dir/taikyokushogi-${abi}.apk"
             "$apksigner" sign \
               --ks "$keystore" \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-              --key-pass env:ANDROID_KEY_PASSWORD \
+              --ks-key-alias "$ks_alias" \
+              "${ks_pass_args[@]}" \
               --out "$signed_apk" \
               "$apk"
             "$apksigner" verify "$signed_apk"
@@ -225,22 +243,43 @@ jobs:
       - name: Sign legacy Android APK variants
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD}"
-          : "${ANDROID_KEY_ALIAS:?Missing GitHub Actions secret ANDROID_KEY_ALIAS}"
-          : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD}"
-
-          keystore="$RUNNER_TEMP/android-legacy-release-key.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-
           apksigner="$ANDROID_HOME/build-tools/35.0.1/apksigner"
+          if [ ! -x "$apksigner" ]; then
+            echo "ERROR: apksigner not found at $apksigner" >&2
+            exit 1
+          fi
+
+          # PR builds must never use the release key. Sign them with a
+          # throwaway debug key so the APKs are still installable.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "::notice::PR build: signing APKs with a debug key"
+            keystore="$RUNNER_TEMP/android-legacy-debug-key.jks"
+            keytool -genkeypair -keystore "$keystore" -storepass android \
+              -keypass android -alias androiddebugkey \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+            ks_alias=androiddebugkey
+            ks_pass_args=(--ks-pass pass:android --key-pass pass:android)
+          else
+            : "${ANDROID_KEYSTORE_BASE64:?Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64}"
+            : "${ANDROID_KEYSTORE_PASSWORD:?Missing GitHub Actions secret ANDROID_KEYSTORE_PASSWORD}"
+            : "${ANDROID_KEY_ALIAS:?Missing GitHub Actions secret ANDROID_KEY_ALIAS}"
+            : "${ANDROID_KEY_PASSWORD:?Missing GitHub Actions secret ANDROID_KEY_PASSWORD}"
+
+            keystore="$RUNNER_TEMP/android-legacy-release-key.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            chmod 600 "$keystore"
+            ks_alias="$ANDROID_KEY_ALIAS"
+            ks_pass_args=(--ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD)
+          fi
+
           unsigned_dir="$PWD/android-legacy/app/build/outputs/apk"
           output_dir="$PWD/android-legacy/signed-apks"
           mkdir -p "$output_dir"
@@ -263,9 +302,8 @@ jobs:
             signed_apk="$output_dir/$signed_name"
             "$apksigner" sign \
               --ks "$keystore" \
-              --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-              --key-pass env:ANDROID_KEY_PASSWORD \
+              --ks-key-alias "$ks_alias" \
+              "${ks_pass_args[@]}" \
               --out "$signed_apk" \
               "$apk"
             "$apksigner" verify "$signed_apk"
