@@ -373,6 +373,47 @@ impl Bitboard1296 {
         }
     }
 
+    /// Return a new bitboard that is the OR of self and other.
+    ///
+    /// Used to build the combined occupancy once per evaluation so the king
+    /// mobility term can count free squares with a single pass instead of
+    /// materialising two per-colour intersections.
+    #[inline]
+    pub fn or_new(&self, other: &Bitboard1296) -> Bitboard1296 {
+        let mut out = Bitboard1296::new();
+        for i in 0..U64_COUNT {
+            out.words[i] = self.words[i] | other.words[i];
+        }
+        out
+    }
+
+    /// Popcount of `self & other`, without materialising the intersection.
+    ///
+    /// One pass loads both words, ANDs them and counts the set bits, instead
+    /// of writing a temporary bitboard (`and_new`) and reading it back for
+    /// `count()`. `king_safety` calls this on every static evaluation.
+    #[inline]
+    pub fn and_count(&self, other: &Bitboard1296) -> u32 {
+        let mut total = 0u32;
+        for i in 0..U64_COUNT {
+            total += (self.words[i] & other.words[i]).count_ones();
+        }
+        total
+    }
+
+    /// Popcount of `self & !other`, without materialising the result.
+    ///
+    /// `king_mobility` uses this to count the squares of a king's zone that
+    /// are free (not occupied by either side) in one pass.
+    #[inline]
+    pub fn and_not_count(&self, other: &Bitboard1296) -> u32 {
+        let mut total = 0u32;
+        for i in 0..U64_COUNT {
+            total += (self.words[i] & !other.words[i]).count_ones();
+        }
+        total
+    }
+
     /// Return a new bitboard that is the AND of self and other.
     ///
     /// This writes straight into the result instead of copying `self` and

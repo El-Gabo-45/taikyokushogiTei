@@ -18,45 +18,156 @@ use crate::types::{
     MAX_ROYALS, Move, NUM_SQUARES, UndoInfo, WHITE, cell_color, cell_piece, make_cell, sq_index,
     zobrist_piece_key, zobrist_side_key,
 };
-use std::collections::HashMap;
 use std::fmt::Write;
-use std::hash::{BuildHasherDefault, Hasher};
 
-/// Identity hasher for the board's repetition-count map.
+/// Open-addressing `hash → occurrence-count` map for repetition tracking.
 ///
-/// The keys are Zobrist position hashes, which are already uniformly
-/// distributed random 64-bit values. Running the default `RandomState`
-/// (`SipHash`) over them adds a multi-round mixing step to every apply/undo —
-/// both on the search's hottest path — without improving bucket distribution.
-/// Passing the key through unchanged lets hashbrown's control-byte probing do
-/// the real work.
-#[derive(Default, Clone, Copy)]
-struct IdentityHasher(u64);
-
-impl Hasher for IdentityHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    /// Only used if a non-`u64` / non-integer key is hashed. This map is
-    /// `HashMap<u64, _>`, so `write_u64` is the path the std `HashMap` takes.
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut hash = 0u64;
-        for &byte in bytes {
-            hash = (hash << 8) | u64::from(byte);
-        }
-        self.0 = hash;
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.0 = value;
-    }
+/// Keys are Zobrist position hashes, i.e. already uniformly distributed
+/// 64-bit values, so the key's own bits index the table — no separate mixing
+/// pass. Linear probing keeps the whole lookup a short walk over a contiguous
+/// `RepSlot` array, which measured noticeably cheaper than `std`'s hashbrown
+/// `SwissTable` control-byte scan on the search's per-move apply/undo path.
+///
+/// A slot with `count == 0` is empty; counts are always ≥ 1 for a stored key,
+/// so a zero count is an unambiguous sentinel even when the key itself is 0.
+/// Removals use backward-shift deletion to keep probe chains intact (a plain
+/// "mark empty" would strand keys that probed past the removed slot).
+#[derive(Clone, Default)]
+struct RepetitionMap {
+    slots: Vec<RepSlot>,
+    occupied: usize,
 }
 
-type RepetitionMap = HashMap<u64, u32, BuildHasherDefault<IdentityHasher>>;
+#[derive(Clone, Copy, Default)]
+struct RepSlot {
+    key: u64,
+    count: u32,
+}
+
+impl RepetitionMap {
+    /// Replace the table with `cap` empty slots and reinsert every live entry.
+    fn grow_to(&mut self, cap: usize) {
+        let mut new_slots = vec![RepSlot::default(); cap];
+        let mask = cap - 1;
+        for old in &self.slots {
+            if old.count == 0 {
+                continue;
+            }
+            let mut idx = (old.key as usize) & mask;
+            while new_slots[idx].count != 0 {
+                idx = (idx + 1) & mask;
+            }
+            new_slots[idx] = *old;
+        }
+        self.slots = new_slots;
+    }
+
+    /// Number of times `key` has been recorded (0 when absent).
+    #[inline]
+    fn get(&self, key: u64) -> u32 {
+        if self.slots.is_empty() {
+            return 0;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = (key as usize) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.count == 0 {
+                return 0;
+            }
+            if slot.key == key {
+                return slot.count;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Record one occurrence of `key` and return its new count.
+    #[inline]
+    fn increment(&mut self, key: u64) -> u32 {
+        if self.slots.is_empty() {
+            self.grow_to(64);
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = (key as usize) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.count == 0 {
+                // Keep load ≤ 50 % so probe chains stay short; grow, then
+                // restart the walk on the larger table.
+                if (self.occupied + 1) * 2 > self.slots.len() {
+                    self.grow_to(self.slots.len() * 2);
+                    return self.increment(key);
+                }
+                self.slots[idx] = RepSlot { key, count: 1 };
+                self.occupied += 1;
+                return 1;
+            }
+            if slot.key == key {
+                let count = slot.count + 1;
+                self.slots[idx].count = count;
+                return count;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Remove one occurrence of `key`, deleting the entry when its count hits
+    /// zero. Missing keys are a no-op (defensive; apply/undo stay balanced).
+    #[inline]
+    fn decrement(&mut self, key: u64) {
+        if self.slots.is_empty() {
+            return;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = (key as usize) & mask;
+        loop {
+            let slot = self.slots[idx];
+            if slot.count == 0 {
+                return;
+            }
+            if slot.key == key {
+                if slot.count > 1 {
+                    self.slots[idx].count -= 1;
+                } else {
+                    self.remove_at(idx);
+                }
+                return;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /// Backward-shift deletion: move later cluster members into the hole so
+    /// lookups for them still find their probe chain.
+    fn remove_at(&mut self, mut hole: usize) {
+        let mask = self.slots.len() - 1;
+        self.slots[hole].count = 0;
+        self.occupied -= 1;
+        let mut i = (hole + 1) & mask;
+        loop {
+            if self.slots[i].count == 0 {
+                break;
+            }
+            let ideal = (self.slots[i].key as usize) & mask;
+            let dist_i = i.wrapping_sub(ideal) & mask;
+            let dist_hole = hole.wrapping_sub(ideal) & mask;
+            // The entry at `i` can slide into `hole` when the hole lies on its
+            // probe path, i.e. strictly before `i` measured from its ideal slot.
+            if dist_hole < dist_i {
+                self.slots[hole] = self.slots[i];
+                self.slots[i].count = 0;
+                hole = i;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.occupied = 0;
+    }
+}
 
 pub struct Board {
     pub cells: [Cell; NUM_SQUARES],
@@ -99,8 +210,8 @@ pub struct Board {
     repetition_counts: RepetitionMap,
     /// Cached `repetition_counts[hash]`. The read path (`game_result`, called
     /// at every node, and every candidate move's `repetition_reached`) must not
-    /// pay for a `HashMap` lookup, so the count is maintained incrementally
-    /// here and only the apply/undo paths touch the map.
+    /// pay for a map lookup, so the count is maintained incrementally here and
+    /// only the apply/undo paths touch the map.
     current_repetition_count: u32,
     /// Optional NNUE network plus its incrementally-maintained accumulator
     /// (`Board::set_network`). `None` on the hand-crafted-eval path, which
@@ -644,22 +755,12 @@ impl Board {
 
         // Pop repetition tracking for the position being undone.
         if let Some(prev_hash) = self.repetition_history.pop() {
-            let remove = match self.repetition_counts.get_mut(&prev_hash) {
-                Some(count) => {
-                    *count = count.saturating_sub(1);
-                    *count == 0
-                }
-                None => false,
-            };
-            if remove {
-                self.repetition_counts.remove(&prev_hash);
-            }
+            self.repetition_counts.decrement(prev_hash);
         }
 
         self.hash = undo.hash;
         // Refresh the cached count for the position we are returning to.
-        self.current_repetition_count =
-            self.repetition_counts.get(&self.hash).copied().unwrap_or(0);
+        self.current_repetition_count = self.repetition_counts.get(self.hash);
         self.side_to_move = undo.side;
         self.move_number = undo.move_number;
         self.no_progress_plies = undo.no_progress_plies;
@@ -930,9 +1031,7 @@ impl Board {
     #[inline]
     pub fn record_repetition(&mut self) {
         self.repetition_history.push(self.hash);
-        let count = self.repetition_counts.entry(self.hash).or_insert(0);
-        *count += 1;
-        self.current_repetition_count = *count;
+        self.current_repetition_count = self.repetition_counts.increment(self.hash);
     }
 
     /// How many times the current position (side to move included) has
@@ -1004,26 +1103,108 @@ impl Board {
         if let Some(undo) = self.history.pop() {
             // Pop repetition tracking for the null-move position.
             if let Some(prev_hash) = self.repetition_history.pop() {
-                let remove = match self.repetition_counts.get_mut(&prev_hash) {
-                    Some(count) => {
-                        *count = count.saturating_sub(1);
-                        *count == 0
-                    }
-                    None => false,
-                };
-                if remove {
-                    self.repetition_counts.remove(&prev_hash);
-                }
+                self.repetition_counts.decrement(prev_hash);
             }
             self.hash = undo.hash;
             // Refresh the cached count for the restored position.
-            self.current_repetition_count =
-                self.repetition_counts.get(&self.hash).copied().unwrap_or(0);
+            self.current_repetition_count = self.repetition_counts.get(self.hash);
             self.side_to_move = undo.side;
             self.move_number = undo.move_number;
             self.no_progress_plies = undo.no_progress_plies;
             self.material_score = undo.material_score;
             self.psqt_score = undo.psqt_score;
+        }
+    }
+}
+
+#[cfg(test)]
+mod repetition_map_tests {
+    use super::RepetitionMap;
+    use std::collections::HashMap;
+
+    #[test]
+    fn increment_get_decrement_and_delete() {
+        let mut map = RepetitionMap::default();
+        assert_eq!(map.get(42), 0);
+        assert_eq!(map.increment(42), 1);
+        assert_eq!(map.increment(42), 2);
+        assert_eq!(map.get(42), 2);
+        map.decrement(42);
+        assert_eq!(map.get(42), 1);
+        map.decrement(42);
+        assert_eq!(map.get(42), 0);
+        // Deleting a missing key must not corrupt the table.
+        map.decrement(42);
+        assert_eq!(map.get(42), 0);
+    }
+
+    #[test]
+    fn colliding_keys_survive_backward_shift_deletion() {
+        // All keys share their low six bits, so they collide in a 64-slot
+        // table and form one long probe cluster. Deleting from the middle must
+        // keep the later keys reachable.
+        let mut map = RepetitionMap::default();
+        let keys: Vec<u64> = (0..20u64).map(|i| 1 + (i << 6)).collect();
+        for &k in &keys {
+            map.increment(k);
+            map.increment(k);
+        }
+        map.decrement(keys[0]);
+        map.decrement(keys[0]); // fully removes the first key
+        assert_eq!(map.get(keys[0]), 0);
+        for &k in &keys[1..] {
+            assert_eq!(map.get(k), 2, "key {k} lost after deletion");
+        }
+    }
+
+    #[test]
+    fn matches_hashmap_under_push_pop_stress() {
+        let mut map = RepetitionMap::default();
+        let mut model: HashMap<u64, u32> = HashMap::new();
+        let mut history: Vec<u64> = Vec::new();
+        // Simple deterministic LCG; keys deliberately hit few low bits so the
+        // table sees collisions, resizes and deletes.
+        let mut state = 0x1234_5678_9ABC_DEF0u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 40) & 0x3F
+        };
+        for _ in 0..4_000 {
+            if !history.is_empty() && next() % 3 == 0 {
+                let Some(k) = history.pop() else { break };
+                map.decrement(k);
+                let remove = if let Some(count) = model.get_mut(&k) {
+                    *count -= 1;
+                    *count == 0
+                } else {
+                    false
+                };
+                if remove {
+                    model.remove(&k);
+                }
+            } else {
+                let k = next();
+                history.push(k);
+                let expected = if let Some(c) = model.get_mut(&k) {
+                    *c += 1;
+                    *c
+                } else {
+                    model.insert(k, 1);
+                    1
+                };
+                assert_eq!(map.increment(k), expected);
+            }
+            for &k in &history {
+                assert_eq!(map.get(k), model.get(&k).copied().unwrap_or(0));
+            }
+        }
+        for &k in history.iter().rev() {
+            map.decrement(k);
+        }
+        for k in 0..64 {
+            assert_eq!(map.get(k), 0);
         }
     }
 }

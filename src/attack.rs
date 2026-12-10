@@ -316,6 +316,24 @@ impl CaptureGen<'_> {
     /// pieces (only their hook/range/lion atoms were emitted).
     fn special(&mut self, sq: usize, pt: u16, color: u8, start: usize) {
         crate::movegen::gen_special_into(self.moves, self.board, sq, pt, color);
+
+        // Pure range-capturers (no slides/jumps/hooks/area/igui) need neither
+        // pass: in `Captures` mode every move the range sweep emits is already
+        // tactical (an occupied landing square or an empty sweep that has
+        // captured something), and each destination square appears at most
+        // once per direction, so the filtered range is exactly the generated
+        // range and contains no duplicate effects.
+        let mv = crate::pieces::movement(pt);
+        let range_only = !mv.range_capture.is_empty()
+            && mv.jumps.is_empty()
+            && mv.slides.is_empty()
+            && mv.hook.is_none()
+            && mv.area == 0
+            && !mv.igui;
+        if range_only {
+            return;
+        }
+
         let mut write = start;
         for read in start..self.moves.len() {
             let m = self.moves[read];
