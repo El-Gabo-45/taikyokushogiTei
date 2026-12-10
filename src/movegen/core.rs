@@ -246,6 +246,7 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
                     jt,
                 },
                 moves,
+                RangeMode::All,
             );
         }
         if !tmpl.valid || tmpl.needs_dedup {
@@ -385,7 +386,7 @@ struct GenCtx<'a> {
     jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
 }
 
-fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
+fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>, range_mode: RangeMode) {
     let GenCtx {
         board,
         sq,
@@ -431,7 +432,7 @@ fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
         );
     }
     if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves);
+        gen_range_capture(s, moves, range_mode);
     }
     if mv.igui {
         gen_igui(
@@ -448,9 +449,9 @@ fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
 
 /// Generate the full move list for a "special" piece (hooks / range capture /
 /// lion area) into `moves`. The search's capture stage calls this and keeps
-/// only the tactical entries: generating all of them is cheap for the handful
-/// of such pieces on the board and guarantees their ordinary slide/jump
-/// captures are not lost.
+/// only the tactical entries: it builds the range sweeps directly in
+/// captures-only mode, and guarantees their ordinary slide/jump captures are
+/// not lost.
 pub(crate) fn gen_special_into(
     moves: &mut Vec<Move>,
     board: &Board,
@@ -469,6 +470,7 @@ pub(crate) fn gen_special_into(
             jt: jump_table(),
         },
         moves,
+        RangeMode::Captures,
     );
 }
 
@@ -518,7 +520,7 @@ fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
         );
     }
     if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves);
+        gen_range_capture(s, moves, RangeMode::Quiets);
     }
     if mv.igui {
         gen_igui(
@@ -534,7 +536,7 @@ fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
 }
 #[inline]
 fn can_promote(pt: u16) -> bool {
-    pieces::promotes_to(pt).is_some()
+    pieces::can_promote(pt)
 }
 
 #[derive(Clone, Copy)]
@@ -846,6 +848,7 @@ struct RangeVariant {
 }
 
 /// Append one range-capture move variant with the given promotion flag.
+#[inline]
 fn push_range_variant(moves: &mut Vec<Move>, v: RangeVariant) {
     let mut m = Move::simple(v.from, v.to);
     m.promotion = v.promotion;
@@ -880,6 +883,7 @@ struct RangeMoveCtx {
 /// the caller resolves once per piece: both lookups go through the piece store
 /// (`promotes_to`, forced-promotion set) and were previously repeated for every
 /// square on every range-capture ray.
+#[inline]
 fn push_range_capture_move(
     moves: &mut Vec<Move>,
     ctx: RangeMoveCtx,
@@ -936,7 +940,27 @@ fn push_range_capture_move(
     }
 }
 
-pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+/// Which range-capture moves a caller actually needs.
+///
+/// Range sweeps emit one move per reachable landing square. The search's
+/// capture and quiet stages only keep a disjoint subset of them:
+///
+/// * [`RangeMode::Captures`] — landings that capture something (`target !=
+///   EMPTY` or swept `caps_value != 0`); pure empty-sweeps are skipped.
+/// * [`RangeMode::Quiets`] — only pure empty-sweeps (`target == EMPTY &&
+///   caps_value == 0`), the exact complement.
+/// * [`RangeMode::All`] — both, for the full legal move generator.
+///
+/// The combined capture + quiet sets are unchanged; this only avoids building
+/// moves the stage would immediately discard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RangeMode {
+    All,
+    Captures,
+    Quiets,
+}
+
+fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>, mode: RangeMode) {
     let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let piece_rank = pieces::rank(pt);
     let from_in_zone = in_promo_zone(sq, color);
@@ -957,6 +981,17 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
         for &rsq in ray {
             let target = board.cells[rsq as usize];
             if target == EMPTY_CELL {
+                // Pure empty sweep: a quiet move. Only emit it in the stages
+                // that keep quiets; a sweep that already captured something
+                // (`caps_value != 0`) is tactical instead.
+                let wanted = match mode {
+                    RangeMode::All => true,
+                    RangeMode::Captures => caps_value != 0,
+                    RangeMode::Quiets => caps_value == 0,
+                };
+                if !wanted {
+                    continue;
+                }
                 push_range_capture_move(
                     moves,
                     RangeMoveCtx {
@@ -979,20 +1014,22 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                     // square; for later destinations along this ray it becomes
                     // an intermediate capture and its value joins `caps_value`.
                     let target_is_enemy = cell_color(target) != color;
-                    push_range_capture_move(
-                        moves,
-                        RangeMoveCtx {
-                            from: sq,
-                            to: rsq as usize,
-                            color,
-                            target,
-                            caps_value,
-                            from_in_zone,
-                            captures_enemy: captures_enemy || target_is_enemy,
-                        },
-                        can_promo_piece,
-                        must_promo_far_piece,
-                    );
+                    if mode != RangeMode::Quiets {
+                        push_range_capture_move(
+                            moves,
+                            RangeMoveCtx {
+                                from: sq,
+                                to: rsq as usize,
+                                color,
+                                target,
+                                caps_value,
+                                from_in_zone,
+                                captures_enemy: captures_enemy || target_is_enemy,
+                            },
+                            can_promo_piece,
+                            must_promo_far_piece,
+                        );
+                    }
                     caps_value += pieces::value(t_pt);
                     captures_enemy |= target_is_enemy;
                 } else {
