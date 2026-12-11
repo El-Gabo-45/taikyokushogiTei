@@ -59,36 +59,76 @@ pub(crate) fn score_move(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32, cntr: i32) 
     }
     // 2) Captures: MVV-LVA
     if is_tactical(m) {
-        let mut score = params::TACTICAL_BASE_SCORE;
-        let mut captures_royal = false;
-        if m.captured_piece != 0 {
-            captures_royal |= pieces::is_royal(m.captured_piece);
-            score += ctx.values[m.captured_piece as usize] * 100;
-        }
-        if m.mid_piece != 0 {
-            captures_royal |= pieces::is_royal(m.mid_piece);
-            score += ctx.values[m.mid_piece as usize] * 100;
-        }
-        if m.range_cap && m.caps_value != 0 {
-            score += m.caps_value * 100;
-        }
-        if m.promotion {
-            score += params::PROMO_ORDER_BONUS;
-        }
-        // A capture of a royal is worth more than any material sweep: it can
-        // decide the game (the last royal ends it) and must never fall outside
-        // the capture beam. Range captures can never take a royal (RANK_ROYAL
-        // is the highest rank), so `captured_piece`/`mid_piece` are enough.
-        if captures_royal {
-            score += params::ROYAL_CAPTURE_BONUS;
-        }
-        // Capture history: tactical moves accumulate butterfly-history weight
-        // too, so repeated successful captures steer later ordering decisions.
-        if ctx.cfg.history_heuristic() {
-            score += hist;
-        }
-        return score;
+        return tactical_score(ctx, m, hist);
     }
+    quiet_score(ctx, packed, hist, cntr)
+}
+
+/// MVV-LVA score for a move already known to be tactical.
+#[inline]
+fn tactical_score(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32) -> i32 {
+    let mut score = params::TACTICAL_BASE_SCORE;
+    let mut captures_royal = false;
+    if m.captured_piece != 0 {
+        captures_royal |= pieces::is_royal(m.captured_piece);
+        score += ctx.values[m.captured_piece as usize] * 100;
+    }
+    if m.mid_piece != 0 {
+        captures_royal |= pieces::is_royal(m.mid_piece);
+        score += ctx.values[m.mid_piece as usize] * 100;
+    }
+    if m.range_cap && m.caps_value != 0 {
+        score += m.caps_value * 100;
+    }
+    if m.promotion {
+        score += params::PROMO_ORDER_BONUS;
+    }
+    // A capture of a royal is worth more than any material sweep: it can
+    // decide the game (the last royal ends it) and must never fall outside
+    // the capture beam. Range captures can never take a royal (RANK_ROYAL
+    // is the highest rank), so `captured_piece`/`mid_piece` are enough.
+    if captures_royal {
+        score += params::ROYAL_CAPTURE_BONUS;
+    }
+    // Capture history: tactical moves accumulate butterfly-history weight
+    // too, so repeated successful captures steer later ordering decisions.
+    if ctx.cfg.history_heuristic() {
+        score += hist;
+    }
+    score
+}
+
+/// Ordering score for the capture stage: every move in `pb.caps` is tactical
+/// by construction (the generator only emits captures / igui / range sweeps
+/// that captured something), so the classification test is skipped.
+#[inline]
+pub(crate) fn score_tactical(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32) -> i32 {
+    let packed = m_pack(m);
+    if packed == ctx.tt_move {
+        return params::TT_MOVE_SCORE;
+    }
+    tactical_score(ctx, m, hist)
+}
+
+/// Ordering score for the quiet stage. Quiet movegen drops every move with a
+/// captured/mid piece or a range-capture value, and igui moves always carry a
+/// captured piece, so a quiet-stage move is tactical exactly when it is a
+/// quiet promotion.
+#[inline]
+pub(crate) fn score_quiet(ctx: MoveOrderCtx<'_>, m: &Move, hist: i32, cntr: i32) -> i32 {
+    let packed = m_pack(m);
+    if packed == ctx.tt_move {
+        return params::TT_MOVE_SCORE;
+    }
+    if m.promotion {
+        return tactical_score(ctx, m, hist);
+    }
+    quiet_score(ctx, packed, hist, cntr)
+}
+
+/// Killer / history / counter terms for a non-tactical move.
+#[inline]
+fn quiet_score(ctx: MoveOrderCtx<'_>, packed: u32, hist: i32, cntr: i32) -> i32 {
     // 3) Killer moves
     if ctx.cfg.killer_moves() {
         let kscore = ctx.heur.killer_score(ctx.depth, packed);

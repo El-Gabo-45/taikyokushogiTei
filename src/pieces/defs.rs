@@ -9,6 +9,34 @@ pub(super) struct PieceDef {
     pub(super) rank: u8,
 }
 
+/// Index (1-based piece id) of the definition whose abbreviation is `ab`.
+///
+/// Const-evaluable so hot callers like [`king_id`](super::king_id) resolve to a
+/// compile-time constant instead of a lazily-initialized hash lookup.
+pub(super) const fn abbrev_index(ab: &str) -> Option<u16> {
+    let want = ab.as_bytes();
+    let mut i = 0usize;
+    while i < PIECE_DEFS.len() {
+        let have = PIECE_DEFS[i].abbrev.as_bytes();
+        if have.len() == want.len() {
+            let mut j = 0usize;
+            let mut same = true;
+            while j < have.len() {
+                if have[j] != want[j] {
+                    same = false;
+                    break;
+                }
+                j += 1;
+            }
+            if same {
+                return Some((i + 1) as u16);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 // All piece definitions. Order determines piece type ID (1-based).
 pub(super) const PIECE_DEFS: &[PieceDef] = &[
     // ---- Base pieces (appear in initial setup) ----

@@ -569,7 +569,7 @@ impl Ctx<'_> {
             // `score_move` only adds the counter score on the quiet branch, so
             // computing it here was a wasted hash lookup per capture.
             pb.cap_scores
-                .push(ordering::score_move(order_ctx, m, hist, 0));
+                .push(ordering::score_tactical(order_ctx, m, hist));
         }
         beam
     }
@@ -703,35 +703,39 @@ impl Ctx<'_> {
         // `skip_move` in the beam does not fall through into an unordered
         // tail) is ever searched, so partition the top K in O(n) and sort
         // just that prefix instead of sorting the whole list.
-        pb.cap_order.clear();
-        pb.cap_order.extend(0..pb.caps.len() as u32);
+        pb.cap_keys.clear();
+        pb.cap_keys.extend(
+            pb.cap_scores
+                .iter()
+                .enumerate()
+                .map(|(i, &s)| (((i64::from(s) - i64::from(i32::MIN)) as u64) << 32) | i as u64),
+        );
         // In check the beam is disabled, so every capture can be searched and
         // the whole list must stay ordered. Outside check, `searched` is always
         // true once `cur_move` can pass the beam (the first capture is never
         // futility-pruned), so the unordered tail is unreachable.
         let keep = if in_check {
-            pb.cap_order.len()
+            pb.cap_keys.len()
         } else {
-            rps_beam.saturating_add(1).min(pb.cap_order.len())
+            rps_beam.saturating_add(1).min(pb.cap_keys.len())
         };
-        if keep > 1 && pb.cap_order.len() > keep {
-            let scores = &pb.cap_scores;
-            pb.cap_order.select_nth_unstable_by(keep - 1, |&a, &b| {
-                scores[b as usize].cmp(&scores[a as usize])
-            });
-            let (head, _) = pb.cap_order.split_at_mut(keep);
-            head.sort_unstable_by(|&a, &b| scores[b as usize].cmp(&scores[a as usize]));
+        // Descending by score = descending by the high 32 bits. The low half
+        // (the index) is ignored, reproducing the old tie order exactly.
+        if keep > 1 && pb.cap_keys.len() > keep {
+            pb.cap_keys
+                .select_nth_unstable_by(keep - 1, |a, b| (b >> 32).cmp(&(a >> 32)));
+            let (head, _) = pb.cap_keys.split_at_mut(keep);
+            head.sort_unstable_by_key(|a| std::cmp::Reverse(a >> 32));
         } else {
-            let scores = &pb.cap_scores;
-            pb.cap_order
-                .sort_unstable_by(|&a, &b| scores[b as usize].cmp(&scores[a as usize]));
+            pb.cap_keys
+                .sort_unstable_by_key(|a| std::cmp::Reverse(a >> 32));
         }
         let mut cap_order_pos = 0usize;
         loop {
-            if cap_order_pos >= pb.cap_order.len() {
+            if cap_order_pos >= pb.cap_keys.len() {
                 break;
             }
-            let idx = pb.cap_order[cap_order_pos] as usize;
+            let idx = (pb.cap_keys[cap_order_pos] & 0xffff_ffff) as usize;
             cap_order_pos += 1;
             let order_score = pb.cap_scores[idx];
             let packed = ordering::m_pack(&pb.caps[idx]);
@@ -889,7 +893,7 @@ impl Ctx<'_> {
                     depth: d,
                     values,
                 };
-                let s = ordering::score_move(order_ctx, m, hist, cntr);
+                let s = ordering::score_quiet(order_ctx, m, hist, cntr);
                 pb.scored.push((s, i as u32, packed));
             }
             let n_quiets = pb.scored.len();

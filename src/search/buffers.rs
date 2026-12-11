@@ -33,8 +33,16 @@ pub(crate) struct PlyBuffers {
     /// Ordering score per entry of `caps` (parallel array — not a `Vec` of
     /// tuples, so filling it never re-allocates a nested container).
     pub cap_scores: Vec<i32>,
-    /// Selection order over `cap_scores`: indices into `caps`, best first.
-    pub cap_order: Vec<u32>,
+    /// Selection order over `cap_scores`: `(biased score << 32) | index`
+    /// into `caps`, best first.
+    ///
+    /// The score and the index live in the SAME element so the sort
+    /// comparator is a register-only shift/compare instead of two dependent
+    /// loads through a parallel score array. Only the high half takes part in
+    /// the comparison, so ties break exactly as before (by whatever order the
+    /// pdqsort permutation produced) and the searched-move sequence is
+    /// bit-identical.
+    pub cap_keys: Vec<u64>,
     /// `(ordering score, index into `moves`, packed move)` for the quiet
     /// stage, scored once and then sorted / partially selected.
     pub scored: Vec<(i32, u32, u32)>,
@@ -46,7 +54,7 @@ impl PlyBuffers {
             moves: Vec::with_capacity(900),
             caps: Vec::with_capacity(96),
             cap_scores: Vec::with_capacity(96),
-            cap_order: Vec::with_capacity(96),
+            cap_keys: Vec::with_capacity(96),
             scored: Vec::with_capacity(900),
         }
     }
@@ -102,7 +110,7 @@ impl SearchPool {
                     + p.caps.capacity()
                     + p.scored.capacity()
                     + p.cap_scores.capacity()
-                    + p.cap_order.capacity()
+                    + p.cap_keys.capacity()
             })
             .sum()
     }

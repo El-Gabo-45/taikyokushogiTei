@@ -184,17 +184,19 @@ pub fn find_by_abbrev(ab: &str) -> Option<u16> {
     store().abbrev_to_id.get(ab).copied()
 }
 
-/// Piece id of the King ("K"), resolved once.
+/// Piece id of the King ("K"), resolved at compile time.
 ///
 /// [`king_square`](crate::board::Board::king_square) used to call
 /// `find_by_abbrev("K")` on every static evaluation (twice, once per
-/// colour), which meant a `HashMap` lookup and a string hash per node.
-/// The piece table is immutable after the first `store()` call, so the
-/// lookup result can be cached for the life of the process.
+/// colour), which meant a `HashMap` lookup and a string hash per node. The
+/// piece definitions are a `const` table, so the id is computed by `const`
+/// evaluation into a named constant and the hot path has no lazy-init check
+/// and no runtime scan.
+pub const KING_ID: Option<u16> = defs::abbrev_index("K");
+
 #[inline]
-pub fn king_id() -> Option<u16> {
-    static KING: OnceLock<Option<u16>> = OnceLock::new();
-    *KING.get_or_init(|| find_by_abbrev("K"))
+pub const fn king_id() -> Option<u16> {
+    KING_ID
 }
 
 pub fn num_piece_types() -> usize {
