@@ -43,7 +43,7 @@ engine.set_position(engine.tsfen());
 const legal = engine.legal_move_count();
 const result = JSON.parse(engine.search(3, 2000));
 console.log(result.best_move, result.score, result.nodes);
-console.log('perft(2) =', engine.perft(2)); // 260917
+console.log('perft(2) =', engine.perft(2)); // 261150
 ```
 
 `search()` returns a JSON string with `best_move`, `score`, `nodes`, `time_ms`
