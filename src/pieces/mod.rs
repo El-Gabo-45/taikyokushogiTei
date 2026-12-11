@@ -92,7 +92,8 @@ pub fn store() -> &'static PieceStore {
 /// asks whether its piece can promote, so resolving the `OnceLock`-guarded
 /// store and bounds-checking a `Vec` per move showed up in profiles. A fixed
 /// 512-entry table turns that into one indexed load.
-static PROMOTES_TO: OnceLock<Box<[u16; 512]>> = OnceLock::new();
+type PromotesToTable = Box<[u16; 512]>;
+static PROMOTES_TO: OnceLock<PromotesToTable> = OnceLock::new();
 
 fn promotes_to_table() -> &'static [u16; 512] {
     PROMOTES_TO.get_or_init(|| {
@@ -108,16 +109,17 @@ fn promotes_to_table() -> &'static [u16; 512] {
 /// `MUST_PROMOTE_FAR[pt]` is true when the piece must promote on the farthest
 /// rank. Precomputed because [`must_promote_at_far_rank`] is called for every
 /// generated promotion-zone move.
-static MUST_PROMOTE_FAR: OnceLock<Box<[bool; 512]>> = OnceLock::new();
+type MustPromoteFarTable = Box<[bool; 512]>;
+static MUST_PROMOTE_FAR: OnceLock<MustPromoteFarTable> = OnceLock::new();
 
 fn must_promote_far_table() -> &'static [bool; 512] {
     MUST_PROMOTE_FAR.get_or_init(|| {
         let mut table = Box::new([false; 512]);
         for ab in FORCED_PROMO_ABBREVS {
-            if let Some(pt) = find_by_abbrev(ab) {
-                if (pt as usize) < 512 {
-                    table[pt as usize] = true;
-                }
+            if let Some(pt) = find_by_abbrev(ab)
+                && (pt as usize) < 512
+            {
+                table[pt as usize] = true;
             }
         }
         table

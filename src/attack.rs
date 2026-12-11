@@ -243,14 +243,14 @@ fn template_needs_dedup(t: &Template, color: u8) -> bool {
     }
 
     let mut seen: Vec<(i32, i32)> = Vec::with_capacity(MAX_JUMP_DELTAS + MAX_SLIDES * BOARD_SIZE);
-    for &code in t.jumps.iter().take(t.n_jumps as usize) {
+    for &code in &t.jumps[..t.n_jumps as usize] {
         let dr = i32::from(code) / DELTA_GRID as i32 - DELTA_OFFSET;
         let dc = i32::from(code) % DELTA_GRID as i32 - DELTA_OFFSET;
         if note(&mut seen, dr, dc) {
             return true;
         }
     }
-    for &(dir, max_range) in t.slides.iter().take(t.n_slides as usize) {
+    for &(dir, max_range) in &t.slides[..t.n_slides as usize] {
         let range = if max_range == 0 {
             BOARD_SIZE as i32 - 1
         } else {
@@ -305,6 +305,9 @@ struct CaptureGen<'a> {
     /// slice of the capture generator's profile (one `OnceLock` acquire per
     /// piece on every node).
     rt: &'a RayTable,
+    /// Same rationale as `rt`: special pieces need the jump table for their
+    /// canonical fallback, and resolving it per piece showed up in profiles.
+    jt: &'a [crate::movegen::JumpDestTable],
     moves: &'a mut Vec<crate::types::Move>,
 }
 
@@ -315,7 +318,10 @@ impl CaptureGen<'_> {
     /// logic and silently dropped the ordinary slide/jump captures of these
     /// pieces (only their hook/range/lion atoms were emitted).
     fn special(&mut self, sq: usize, pt: u16, color: u8, start: usize) {
-        crate::movegen::gen_special_into(self.moves, self.board, sq, pt, color);
+        let mv = crate::pieces::movement(pt);
+        crate::movegen::gen_special_into(
+            self.moves, self.board, sq, pt, color, mv, self.rt, self.jt,
+        );
 
         // Pure range-capturers (no slides/jumps/hooks/area/igui) need neither
         // pass: in `Captures` mode every move the range sweep emits is already
@@ -323,7 +329,6 @@ impl CaptureGen<'_> {
         // captured something), and each destination square appears at most
         // once per direction, so the filtered range is exactly the generated
         // range and contains no duplicate effects.
-        let mv = crate::pieces::movement(pt);
         let range_only = !mv.range_capture.is_empty()
             && mv.jumps.is_empty()
             && mv.slides.is_empty()
@@ -353,7 +358,7 @@ impl CaptureGen<'_> {
         let jump_base = sq * (DELTA_GRID * DELTA_GRID);
 
         // Jumps/steps/area: only capture if target is an enemy piece.
-        for &code in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
+        for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
             let Some(nsq) = jump_dest(jump_base, code) else {
                 continue;
             };
@@ -373,7 +378,7 @@ impl CaptureGen<'_> {
         }
 
         // Sliders: walk rays (occupancy-dependent blocking).
-        for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
+        for &(dir, max_range) in &tmpl.slides[..tmpl.n_slides as usize] {
             walk_ray_captures(
                 RayCtx {
                     board: self.board,
@@ -419,6 +424,7 @@ pub fn generate_captures_bb_into(moves: &mut Vec<crate::types::Move>, board: &Bo
         board,
         templates: templates(),
         rt: ray_table(),
+        jt: crate::movegen::jump_table(),
         moves,
     };
 
@@ -502,7 +508,7 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     } else {
         (max_range as usize).min(ray.len())
     };
-    for &rsq_raw in ray.iter().take(limit) {
+    for &rsq_raw in &ray[..limit] {
         let rsq = rsq_raw as usize;
         let target = board.cells[rsq];
         if target == EMPTY_CELL {
@@ -531,7 +537,7 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
     let jump_base = sq * (DELTA_GRID * DELTA_GRID);
 
-    for &code in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
+    for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
         let Some(nsq) = jump_dest(jump_base, code) else {
             continue;
         };
@@ -561,7 +567,7 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
         }
     }
 
-    for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
+    for &(dir, max_range) in &tmpl.slides[..tmpl.n_slides as usize] {
         walk_ray(
             RayCtx {
                 board,
@@ -654,7 +660,7 @@ fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     } else {
         (max_range as usize).min(ray.len())
     };
-    for &rsq_raw in ray.iter().take(limit) {
+    for &rsq_raw in &ray[..limit] {
         let rsq = rsq_raw as usize;
         let target = board.cells[rsq];
         if target == EMPTY_CELL {
@@ -705,7 +711,7 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     } else {
         (max_range as usize).min(ray.len())
     };
-    for &rsq_raw in ray.iter().take(limit) {
+    for &rsq_raw in &ray[..limit] {
         let rsq = rsq_raw as usize;
         let target = board.cells[rsq];
         if target == EMPTY_CELL {
@@ -736,7 +742,7 @@ pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) 
     let jump_base = sq * (DELTA_GRID * DELTA_GRID);
 
     // Jumps/steps/area: only quiet when target is empty.
-    for &code in tmpl.jumps.iter().take(tmpl.n_jumps as usize) {
+    for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
         let Some(nsq) = jump_dest(jump_base, code) else {
             continue;
         };
@@ -756,7 +762,7 @@ pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) 
     }
 
     // Sliders: walk rays, stop at first occupancy.
-    for &(dir, max_range) in tmpl.slides.iter().take(tmpl.n_slides as usize) {
+    for &(dir, max_range) in &tmpl.slides[..tmpl.n_slides as usize] {
         walk_ray_quiets(
             RayCtx {
                 board,
