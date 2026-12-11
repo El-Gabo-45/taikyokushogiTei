@@ -91,14 +91,30 @@ pub fn ray_table() -> &'static RayTable {
 // Zobrist hash table
 // ============================================================================
 
-struct ZobristTable {
+pub(crate) struct ZobristTable {
     piece_keys: Vec<[u64; NUM_SQUARES]>,
     side_key: u64,
 }
 
+impl ZobristTable {
+    /// Key for `pt` on `sq` with `color`.
+    #[inline]
+    pub(crate) fn piece_key(&self, pt: u16, sq: usize, color: u8) -> u64 {
+        let idx = (pt as usize * 2 + color as usize).min(511);
+        self.piece_keys[idx][sq]
+    }
+
+    #[inline]
+    pub(crate) fn side_key(&self) -> u64 {
+        self.side_key
+    }
+}
+
 static ZOBRIST_TABLE: OnceLock<ZobristTable> = OnceLock::new();
 
-fn zobrist_table() -> &'static ZobristTable {
+/// Resolve the Zobrist table once per caller (see [`crate::eval::psqt::table`]).
+#[inline]
+pub(crate) fn zobrist_table() -> &'static ZobristTable {
     ZOBRIST_TABLE.get_or_init(|| {
         let mut s: u64 = 0xDEAD_BEEF_CAFE_1234;
         let mut rng = || -> u64 {
@@ -123,13 +139,12 @@ fn zobrist_table() -> &'static ZobristTable {
 
 #[inline]
 pub fn zobrist_piece_key(pt: u16, sq: usize, color: u8) -> u64 {
-    let idx = (pt as usize * 2 + color as usize).min(511);
-    zobrist_table().piece_keys[idx][sq]
+    zobrist_table().piece_key(pt, sq, color)
 }
 
 #[inline]
 pub fn zobrist_side_key() -> u64 {
-    zobrist_table().side_key
+    zobrist_table().side_key()
 }
 
 // ============================================================================

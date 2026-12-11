@@ -830,6 +830,12 @@ impl Bitboard1296 {
 /// neither, so the old full-ray threat zone was wrong for both terms.
 pub struct ThreatZoneTable {
     pub zones: Vec<Bitboard1296>,
+    /// Inclusive range of `Bitboard1296::words` indices that each zone touches.
+    /// A radius-3 box spans only ~5-6 words of the 1296-bit board, so callers
+    /// can popcount just that slice instead of walking all words for every
+    /// king term (defender + mobility for both sides).
+    word_lo: Vec<u8>,
+    word_hi: Vec<u8>,
 }
 
 impl ThreatZoneTable {
@@ -838,6 +844,8 @@ impl ThreatZoneTable {
     /// so full-board rays are not meaningful mobility or "nearby" defenders.
     fn boxed(radius: i32) -> Self {
         let mut zones = Vec::with_capacity(NUM_SQUARES);
+        let mut word_lo = Vec::with_capacity(NUM_SQUARES);
+        let mut word_hi = Vec::with_capacity(NUM_SQUARES);
         for sq in 0..NUM_SQUARES {
             let mut bb = Bitboard1296::new();
             let r = sq_row(sq) as i32;
@@ -854,13 +862,28 @@ impl ThreatZoneTable {
                     }
                 }
             }
+            let lo = bb.words.iter().position(|&w| w != 0).unwrap_or(0);
+            let hi = bb.words.iter().rposition(|&w| w != 0).unwrap_or(0);
+            word_lo.push(lo as u8);
+            word_hi.push(hi as u8);
             zones.push(bb);
         }
-        ThreatZoneTable { zones }
+        ThreatZoneTable {
+            zones,
+            word_lo,
+            word_hi,
+        }
     }
 
     pub fn zone(&self, sq: usize) -> &Bitboard1296 {
         &self.zones[sq]
+    }
+
+    /// Inclusive word range touched by `sq`'s zone. Words outside it are zero
+    /// in the zone bitboard, so iterating only this slice is exact.
+    #[inline]
+    pub fn word_range(&self, sq: usize) -> (usize, usize) {
+        (self.word_lo[sq] as usize, self.word_hi[sq] as usize)
     }
 }
 

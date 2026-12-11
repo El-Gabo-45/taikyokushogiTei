@@ -11,12 +11,12 @@
 // warnings would only produce noise.
 
 use crate::bitboard::Bitboard1296;
-use crate::eval::psqt;
+use crate::eval::psqt::{self, PsqtTable};
 use crate::pieces;
 use crate::types::{
     BLACK, BOARD_SIZE, Cell, DRAW_PLIES, EMPTY_CELL, GameResult, INVALID_SQ, MAX_PIECES_PER_SIDE,
-    MAX_ROYALS, Move, NUM_SQUARES, UndoInfo, WHITE, cell_color, cell_piece, make_cell, sq_index,
-    zobrist_piece_key, zobrist_side_key,
+    MAX_ROYALS, Move, NUM_SQUARES, UndoInfo, WHITE, ZobristTable, cell_color, cell_piece,
+    make_cell, sq_index, zobrist_piece_key, zobrist_side_key, zobrist_table,
 };
 use std::fmt::Write;
 
@@ -63,6 +63,9 @@ impl RepetitionMap {
     }
 
     /// Number of times `key` has been recorded (0 when absent).
+    /// Only tests query the map directly now; the hot path restores the
+    /// parent count from `UndoInfo`.
+    #[cfg(test)]
     #[inline]
     fn get(&self, key: u64) -> u32 {
         if self.slots.is_empty() {
@@ -199,14 +202,11 @@ pub struct Board {
     pub psqt_score: i32,
     // Undo stack
     history: Vec<UndoInfo>,
-    /// Stack of Zobrist position hashes (one per applied position), for
-    /// three-fold repetition detection and O(1) undo. The hash recorded
-    /// after each `apply_move` includes the side-to-move bit, so positions
-    /// with a different side to move never collide.
-    pub repetition_history: Vec<u64>,
     /// How many times each position hash has occurred in the current game.
     /// Used by `repetition_count()` and `repetition_reached()`. Kept in sync
-    /// with `repetition_history` by `apply_move()` and `undo_move()`.
+    /// with the applied-move stack by `apply_move()` / `undo_move()`; the
+    /// parent's cached count travels in each `UndoInfo`, so no parallel hash
+    /// stack (and no extra probe on undo) is needed.
     repetition_counts: RepetitionMap,
     /// Cached `repetition_counts[hash]`. The read path (`game_result`, called
     /// at every node, and every candidate move's `repetition_reached`) must not
@@ -245,7 +245,6 @@ impl Clone for Board {
             material_score: self.material_score,
             psqt_score: self.psqt_score,
             history: self.history.clone(),
-            repetition_history: self.repetition_history.clone(),
             repetition_counts: self.repetition_counts.clone(),
             current_repetition_count: self.current_repetition_count,
             cap_stack: self.cap_stack.clone(),
@@ -277,7 +276,6 @@ impl Board {
             material_score: self.material_score,
             psqt_score: self.psqt_score,
             history: Vec::new(),
-            repetition_history: Vec::new(),
             repetition_counts: RepetitionMap::default(),
             current_repetition_count: 0,
             cap_stack: Vec::new(),
@@ -377,7 +375,6 @@ impl Board {
             material_score: 0,
             psqt_score: 0,
             history: Vec::new(),
-            repetition_history: Vec::new(),
             repetition_counts: RepetitionMap::default(),
             current_repetition_count: 0,
             cap_stack: Vec::with_capacity(256),
@@ -400,7 +397,6 @@ impl Board {
         self.material_score = 0;
         self.psqt_score = 0;
         self.history.clear();
-        self.repetition_history.clear();
         self.repetition_counts.clear();
         self.current_repetition_count = 0;
         self.cap_stack.clear();
@@ -487,6 +483,12 @@ impl Board {
         let color = cell_color(from_cell);
         let c = color as usize;
 
+        // Resolve both lazy tables once for the whole move. Each helper below
+        // updates PSQT and the Zobrist hash, so without this the same
+        // `OnceLock` state check runs several times per move.
+        let psqt_tab = psqt::table();
+        let zb = zobrist_table();
+
         // ── NNUE: remember the accumulator for undo (ring, no allocation) ──
         let nnue_on = self.nnue.is_some();
         if nnue_on {
@@ -510,6 +512,7 @@ impl Board {
             hash: self.hash,
             material_score: self.material_score,
             psqt_score: self.psqt_score,
+            repetition_count: self.current_repetition_count,
         };
 
         let is_capture = to_cell != EMPTY_CELL
@@ -522,25 +525,25 @@ impl Board {
             self.no_progress_plies += 1;
         }
 
-        self.apply_range_captures(m, from, to, nnue_on);
+        self.apply_range_captures(m, from, to, nnue_on, psqt_tab, zb);
 
-        self.apply_mid_capture(m, &mut undo, nnue_on);
+        self.apply_mid_capture(m, &mut undo, nnue_on, psqt_tab, zb);
 
         // Igui: the mover stays on `from` (the victim was already removed by
         // the mid-capture block). Only the optional in-place promotion is
         // handled here — the mover itself must NOT be captured.
         if m.is_igui {
-            self.apply_igui(m, undo, from, pt, color, c, nnue_on);
+            self.apply_igui(m, undo, from, pt, color, c, nnue_on, psqt_tab, zb);
             return;
         }
 
-        self.remove_mover(from, pt, color, c, nnue_on);
-        self.capture_destination(to, to_cell, nnue_on);
+        self.remove_mover(from, pt, color, c, nnue_on, psqt_tab, zb);
+        self.capture_destination(to, to_cell, nnue_on, psqt_tab, zb);
 
-        self.place_mover(m, to, pt, color, c, nnue_on);
+        self.place_mover(m, to, pt, color, c, nnue_on, psqt_tab, zb);
 
         self.side_to_move = 1 - self.side_to_move;
-        self.hash ^= zobrist_side_key();
+        self.hash ^= zb.side_key();
         if self.side_to_move == BLACK {
             self.move_number += 1;
         }
@@ -550,7 +553,15 @@ impl Board {
 
     /// Remove every piece along a range-capture ray (strictly between origin
     /// and destination), updating all incremental state.
-    fn apply_range_captures(&mut self, m: &Move, from: usize, to: usize, nnue_on: bool) {
+    fn apply_range_captures(
+        &mut self,
+        m: &Move,
+        from: usize,
+        to: usize,
+        nnue_on: bool,
+        psqt_tab: &PsqtTable,
+        zb: &ZobristTable,
+    ) {
         if !m.range_cap {
             return;
         }
@@ -569,9 +580,9 @@ impl Board {
                 let cap_pt = cell_piece(cap_cell);
                 let cap_c = cell_color(cap_cell);
                 let cap_c_usize = cap_c as usize;
-                self.hash ^= zobrist_piece_key(cap_pt, sq_us, cap_c);
+                self.hash ^= zb.piece_key(cap_pt, sq_us, cap_c);
                 let cap_val = pieces::value(cap_pt);
-                let cap_psq = psqt::psqt(cap_pt, sq_us, cap_c);
+                let cap_psq = psqt::lookup(psqt_tab, cap_pt, sq_us, cap_c);
                 if cap_c == BLACK {
                     self.material_score -= cap_val;
                     self.psqt_score -= cap_psq;
@@ -592,7 +603,14 @@ impl Board {
     }
 
     /// Remove the lion's mid-captured piece, recording it in `undo`.
-    fn apply_mid_capture(&mut self, m: &Move, undo: &mut UndoInfo, nnue_on: bool) {
+    fn apply_mid_capture(
+        &mut self,
+        m: &Move,
+        undo: &mut UndoInfo,
+        nnue_on: bool,
+        psqt_tab: &PsqtTable,
+        zb: &ZobristTable,
+    ) {
         if m.mid_sq == INVALID_SQ {
             return;
         }
@@ -601,9 +619,9 @@ impl Board {
         if undo.mid_cell != EMPTY_CELL {
             let mid_pt = cell_piece(undo.mid_cell);
             let mid_c = cell_color(undo.mid_cell);
-            self.hash ^= zobrist_piece_key(mid_pt, msq, mid_c);
+            self.hash ^= zb.piece_key(mid_pt, msq, mid_c);
             let mid_val = pieces::value(mid_pt);
-            let mid_psq = psqt::psqt(mid_pt, msq, mid_c);
+            let mid_psq = psqt::lookup(psqt_tab, mid_pt, msq, mid_c);
             if mid_c == BLACK {
                 self.material_score -= mid_val;
                 self.psqt_score -= mid_psq;
@@ -629,6 +647,8 @@ impl Board {
         color: u8,
         c: usize,
         nnue_on: bool,
+        psqt_tab: &PsqtTable,
+        zb: &ZobristTable,
     ) {
         if m.promotion {
             if let Some(promo_pt) = pieces::promotes_to(pt) {
@@ -636,26 +656,27 @@ impl Board {
                     self.nnue_sub(from, pt, color);
                     self.nnue_add(from, promo_pt, color);
                 }
-                self.hash ^= zobrist_piece_key(pt, from, color);
+                self.hash ^= zb.piece_key(pt, from, color);
                 let delta = pieces::value(promo_pt) - pieces::value(pt);
                 if color == BLACK {
                     self.material_score += delta;
                 } else {
                     self.material_score -= delta;
                 }
-                let psq_delta = psqt::psqt(promo_pt, from, color) - psqt::psqt(pt, from, color);
+                let psq_delta = psqt::lookup(psqt_tab, promo_pt, from, color)
+                    - psqt::lookup(psqt_tab, pt, from, color);
                 if color == BLACK {
                     self.psqt_score += psq_delta;
                 } else {
                     self.psqt_score -= psq_delta;
                 }
                 self.cells[from] = make_cell(promo_pt, color);
-                self.hash ^= zobrist_piece_key(promo_pt, from, color);
+                self.hash ^= zb.piece_key(promo_pt, from, color);
                 self.update_royal_status(from, pt, promo_pt, c);
             }
         }
         self.side_to_move = 1 - self.side_to_move;
-        self.hash ^= zobrist_side_key();
+        self.hash ^= zb.side_key();
         if self.side_to_move == BLACK {
             self.move_number += 1;
         }
@@ -664,11 +685,20 @@ impl Board {
     }
 
     /// Remove the moving piece from its origin square.
-    fn remove_mover(&mut self, from: usize, pt: u16, color: u8, c: usize, nnue_on: bool) {
-        self.hash ^= zobrist_piece_key(pt, from, color);
+    fn remove_mover(
+        &mut self,
+        from: usize,
+        pt: u16,
+        color: u8,
+        c: usize,
+        nnue_on: bool,
+        psqt_tab: &PsqtTable,
+        zb: &ZobristTable,
+    ) {
+        self.hash ^= zb.piece_key(pt, from, color);
         self.cells[from] = EMPTY_CELL;
         self.remove_sq_from_piece_list(from, c);
-        let from_psq = psqt::psqt(pt, from, color);
+        let from_psq = psqt::lookup(psqt_tab, pt, from, color);
         if color == BLACK {
             self.psqt_score -= from_psq;
         } else {
@@ -684,16 +714,23 @@ impl Board {
     }
 
     /// Capture the destination piece, if any.
-    fn capture_destination(&mut self, to: usize, to_cell: Cell, nnue_on: bool) {
+    fn capture_destination(
+        &mut self,
+        to: usize,
+        to_cell: Cell,
+        nnue_on: bool,
+        psqt_tab: &PsqtTable,
+        zb: &ZobristTable,
+    ) {
         if to_cell == EMPTY_CELL {
             return;
         }
         let cap_pt = cell_piece(to_cell);
         let cap_c = cell_color(to_cell);
         let cap_c_usize = cap_c as usize;
-        self.hash ^= zobrist_piece_key(cap_pt, to, cap_c);
+        self.hash ^= zb.piece_key(cap_pt, to, cap_c);
         let cap_val = pieces::value(cap_pt);
-        let cap_psq = psqt::psqt(cap_pt, to, cap_c);
+        let cap_psq = psqt::lookup(psqt_tab, cap_pt, to, cap_c);
         if cap_c == BLACK {
             self.material_score -= cap_val;
             self.psqt_score -= cap_psq;
@@ -708,7 +745,17 @@ impl Board {
     }
 
     /// Place the (possibly promoted) mover on the destination square.
-    fn place_mover(&mut self, m: &Move, to: usize, pt: u16, color: u8, c: usize, nnue_on: bool) {
+    fn place_mover(
+        &mut self,
+        m: &Move,
+        to: usize,
+        pt: u16,
+        color: u8,
+        c: usize,
+        nnue_on: bool,
+        psqt_tab: &PsqtTable,
+        zb: &ZobristTable,
+    ) {
         let final_pt = if m.promotion {
             pieces::promotes_to(pt).unwrap_or(pt)
         } else {
@@ -722,7 +769,7 @@ impl Board {
                 self.material_score -= delta;
             }
         }
-        let to_psq = psqt::psqt(final_pt, to, color);
+        let to_psq = psqt::lookup(psqt_tab, final_pt, to, color);
         if color == BLACK {
             self.psqt_score += to_psq;
         } else {
@@ -731,7 +778,7 @@ impl Board {
         if nnue_on {
             self.nnue_add(to, final_pt, color);
         }
-        self.hash ^= zobrist_piece_key(final_pt, to, color);
+        self.hash ^= zb.piece_key(final_pt, to, color);
         self.cells[to] = make_cell(final_pt, color);
         self.add_sq_to_piece_list(to, c);
         self.occupancy[c].set_usize(to);
@@ -753,14 +800,15 @@ impl Board {
             return false;
         };
 
-        // Pop repetition tracking for the position being undone.
-        if let Some(prev_hash) = self.repetition_history.pop() {
-            self.repetition_counts.decrement(prev_hash);
-        }
+        // Pop repetition tracking for the position being undone. `self.hash`
+        // is still the child's hash here, and the parent's cached count was
+        // snapshotted in `undo`, so this needs no parallel history stack and
+        // no second map probe.
+        self.repetition_counts.decrement(self.hash);
 
         self.hash = undo.hash;
-        // Refresh the cached count for the position we are returning to.
-        self.current_repetition_count = self.repetition_counts.get(self.hash);
+        // Restore the cached count for the position we are returning to.
+        self.current_repetition_count = undo.repetition_count;
         self.side_to_move = undo.side;
         self.move_number = undo.move_number;
         self.no_progress_plies = undo.no_progress_plies;
@@ -872,6 +920,7 @@ impl Board {
         self.material_score = 0;
         self.psqt_score = 0;
 
+        let psqt_tab = psqt::table();
         for sq in 0..NUM_SQUARES {
             let cell = self.cells[sq];
             if cell == EMPTY_CELL {
@@ -893,7 +942,7 @@ impl Board {
                     self.material_score -= val;
                 }
                 // Rebuild PSQT score
-                let psq = psqt::psqt(pt, sq, color);
+                let psq = psqt::lookup(psqt_tab, pt, sq, color);
                 if color == BLACK {
                     self.psqt_score += psq;
                 } else {
@@ -1030,7 +1079,6 @@ impl Board {
     /// during `setup_initial` for the starting position.
     #[inline]
     pub fn record_repetition(&mut self) {
-        self.repetition_history.push(self.hash);
         self.current_repetition_count = self.repetition_counts.increment(self.hash);
     }
 
@@ -1088,6 +1136,7 @@ impl Board {
             hash: self.hash,
             material_score: self.material_score,
             psqt_score: self.psqt_score,
+            repetition_count: self.current_repetition_count,
         };
         self.no_progress_plies += 1;
         self.side_to_move = 1 - self.side_to_move;
@@ -1102,12 +1151,10 @@ impl Board {
     pub fn undo_null_move(&mut self) {
         if let Some(undo) = self.history.pop() {
             // Pop repetition tracking for the null-move position.
-            if let Some(prev_hash) = self.repetition_history.pop() {
-                self.repetition_counts.decrement(prev_hash);
-            }
+            self.repetition_counts.decrement(self.hash);
             self.hash = undo.hash;
-            // Refresh the cached count for the restored position.
-            self.current_repetition_count = self.repetition_counts.get(self.hash);
+            // Restore the cached count for the position we are returning to.
+            self.current_repetition_count = undo.repetition_count;
             self.side_to_move = undo.side;
             self.move_number = undo.move_number;
             self.no_progress_plies = undo.no_progress_plies;

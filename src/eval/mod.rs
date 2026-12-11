@@ -85,16 +85,11 @@ pub fn evaluate(board: &Board) -> i32 {
 
     // Incremental PSQT score (combines material + family weight + zone
     // bonuses). Maintained O(1) in apply_move/undo_move — no O(pieces)
-    // scan needed. Resolve king squares and combined occupancy once: the
-    // king terms used to scan the royal list four times and rebuild the
-    // per-colour intersections per term.
+    // scan needed. King squares are resolved once; each king term then
+    // popcounts only the handful of 64-bit words its (small) box covers.
     let black_king = board.king_square(BLACK);
     let white_king = board.king_square(WHITE);
-    let all_occupied = board.occupancy[0].or_new(&board.occupancy[1]);
-    let score = board.psqt_score + king_safety_sq(board, BLACK, black_king)
-        - king_safety_sq(board, WHITE, white_king)
-        + king_mobility_sq(black_king, &all_occupied)
-        - king_mobility_sq(white_king, &all_occupied);
+    let score = board.psqt_score + king_terms(board, black_king, white_king);
 
     // Return from side-to-move perspective.
     if board.side_to_move == BLACK {
@@ -102,6 +97,81 @@ pub fn evaluate(board: &Board) -> i32 {
     } else {
         -score
     }
+}
+
+/// Popcount of `occ & zone(sq)` restricted to the zone's touched words.
+#[inline]
+fn zone_and_count(
+    occ: &crate::bitboard::Bitboard1296,
+    table: &crate::bitboard::ThreatZoneTable,
+    sq: usize,
+) -> i32 {
+    let (lo, hi) = table.word_range(sq);
+    let zone = table.zone(sq);
+    let mut n = 0u32;
+    for i in lo..=hi {
+        n += (occ.words[i] & zone.words[i]).count_ones();
+    }
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// Popcount of `!occupied & zone(sq)` restricted to the zone's touched words.
+#[inline]
+fn zone_free_count(
+    black: &crate::bitboard::Bitboard1296,
+    white: &crate::bitboard::Bitboard1296,
+    table: &crate::bitboard::ThreatZoneTable,
+    sq: usize,
+) -> i32 {
+    let (lo, hi) = table.word_range(sq);
+    let zone = table.zone(sq);
+    let mut n = 0u32;
+    for i in lo..=hi {
+        let all = black.words[i] | white.words[i];
+        n += ((!all) & zone.words[i]).count_ones();
+    }
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// Combined king safety + king mobility for both sides.
+///
+/// All four terms reduce to popcounts of an occupancy bitboard masked by a
+/// precomputed box. A box covers only ~3-6 words of the 1296-bit board, so
+/// each term walks just that slice instead of the full occupancy arrays.
+#[inline]
+fn king_terms(board: &Board, black_king: u16, white_king: u16) -> i32 {
+    let black_ok = black_king != INVALID_SQ && (black_king as usize) < NUM_SQUARES;
+    let white_ok = white_king != INVALID_SQ && (white_king as usize) < NUM_SQUARES;
+
+    let def_table = crate::bitboard::king_defender_zone_table();
+    let mob_table = crate::bitboard::king_mobility_zone_table();
+    let black_occ = &board.occupancy[BLACK as usize];
+    let white_occ = &board.occupancy[WHITE as usize];
+
+    let defenders_black = if black_ok {
+        zone_and_count(black_occ, def_table, black_king as usize)
+    } else {
+        0
+    };
+    let defenders_white = if white_ok {
+        zone_and_count(white_occ, def_table, white_king as usize)
+    } else {
+        0
+    };
+    let free_black = if black_ok {
+        zone_free_count(black_occ, white_occ, mob_table, black_king as usize)
+    } else {
+        0
+    };
+    let free_white = if white_ok {
+        zone_free_count(black_occ, white_occ, mob_table, white_king as usize)
+    } else {
+        0
+    };
+
+    let defenders = defenders_black - defenders_white;
+    let free = free_black - free_white;
+    defenders * params::KING_SAFETY_DEFENDER_WEIGHT + free * params::KING_MOBILITY_WEIGHT
 }
 
 /// Simple king safety: penalize if the king has no friendly pieces nearby.

@@ -141,10 +141,14 @@ pub fn push_move_raw(moves: &mut Vec<Move>, m: Move) {
 type JumpTable = Box<[[[[u16; 8]; 2]; NUM_SQUARES]]>;
 /// One piece type's jump table: [square][color] -> [target; 8].
 type JumpEntry = [[[u16; 8]; 2]; NUM_SQUARES];
+/// Resolved jump-destination table (`[pt] -> [sq][color] -> [dest; 8]`),
+/// stored as a boxed slice. Public within the crate so hot callers can
+/// resolve the `OnceLock` once and pass the reference down.
+pub(crate) type JumpDestTable = [[[u16; 8]; 2]; NUM_SQUARES];
 
 static JUMP_TABLE: OnceLock<JumpTable> = OnceLock::new();
 
-fn jump_table() -> &'static [[[[u16; 8]; 2]; NUM_SQUARES]] {
+pub(crate) fn jump_table() -> &'static [JumpDestTable] {
     JUMP_TABLE.get_or_init(|| {
         // Heap-allocated directly (a fixed-size Box<[[[..];..];512]> would
         // materialize ~21 MB on the stack during construction). Building via
@@ -355,7 +359,7 @@ struct JumpCtx<'a> {
     pt: u16,
     color: u8,
     mv: &'a Movement,
-    jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
+    jt: &'a [JumpDestTable],
 }
 
 #[derive(Clone, Copy)]
@@ -383,7 +387,7 @@ struct GenCtx<'a> {
     color: u8,
     mv: &'a Movement,
     rt: &'a RayTable,
-    jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
+    jt: &'a [JumpDestTable],
 }
 
 fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>, range_mode: RangeMode) {
@@ -458,6 +462,9 @@ pub(crate) fn gen_special_into(
     sq: usize,
     pt: u16,
     color: u8,
+    mv: &Movement,
+    rt: &RayTable,
+    jt: &[JumpDestTable],
 ) {
     gen_special(
         GenCtx {
@@ -465,9 +472,9 @@ pub(crate) fn gen_special_into(
             sq,
             pt,
             color,
-            mv: pieces::movement(pt),
-            rt: ray_table(),
-            jt: jump_table(),
+            mv,
+            rt,
+            jt,
         },
         moves,
         RangeMode::Captures,
@@ -612,7 +619,7 @@ fn gen_slides(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
             (max_range as usize).min(ray.len())
         };
 
-        for &rsq in ray.iter().take(limit) {
+        for &rsq in &ray[..limit] {
             let target_sq = rsq as usize;
             let target = board.cells[target_sq];
             if target == EMPTY_CELL {
@@ -652,7 +659,7 @@ fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
         return;
     }
     let dests = &jt[pt as usize][sq][color as usize];
-    for &nsq in dests.iter().take(mv.jumps.len().min(8)) {
+    for &nsq in &dests[..mv.jumps.len().min(8)] {
         if nsq == INVALID_SQ {
             continue;
         }
