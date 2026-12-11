@@ -239,7 +239,7 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
             );
         } else {
             let mv = pieces::movement(pt);
-            gen_special(
+            gen_special::<MODE_ALL>(
                 GenCtx {
                     board,
                     sq,
@@ -250,7 +250,6 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
                     jt,
                 },
                 moves,
-                RangeMode::All,
             );
         }
         if !tmpl.valid || tmpl.needs_dedup {
@@ -390,7 +389,7 @@ struct GenCtx<'a> {
     jt: &'a [JumpDestTable],
 }
 
-fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>, range_mode: RangeMode) {
+fn gen_special<const MODE: u8>(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
     let GenCtx {
         board,
         sq,
@@ -436,7 +435,7 @@ fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>, range_mode: RangeMode) {
         );
     }
     if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves, range_mode);
+        gen_range_capture::<MODE>(s, moves);
     }
     if mv.igui {
         gen_igui(
@@ -466,7 +465,7 @@ pub(crate) fn gen_special_into(
     rt: &RayTable,
     jt: &[JumpDestTable],
 ) {
-    gen_special(
+    gen_special::<MODE_CAPTURES>(
         GenCtx {
             board,
             sq,
@@ -477,7 +476,6 @@ pub(crate) fn gen_special_into(
             jt,
         },
         moves,
-        RangeMode::Captures,
     );
 }
 
@@ -527,7 +525,7 @@ fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
         );
     }
     if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves, RangeMode::Quiets);
+        gen_range_capture::<MODE_QUIETS>(s, moves);
     }
     if mv.igui {
         gen_igui(
@@ -915,7 +913,7 @@ fn push_range_capture_move(
         can_promo_piece && to_in_zone && (enters_zone || (from_in_zone && captures_enemy));
     // Mirror `add_move`: forced promotion on the farthest rank is independent
     // of the optional-promotion condition, so both generators agree.
-    let must_promo = to_in_zone && is_farthest_rank(to, color) && must_promo_far_piece;
+    let must_promo = must_promo_far_piece && to_in_zone && is_farthest_rank(to, color);
 
     let base = RangeVariant {
         from: from as u16,
@@ -952,22 +950,25 @@ fn push_range_capture_move(
 /// Range sweeps emit one move per reachable landing square. The search's
 /// capture and quiet stages only keep a disjoint subset of them:
 ///
-/// * [`RangeMode::Captures`] — landings that capture something (`target !=
-///   EMPTY` or swept `caps_value != 0`); pure empty-sweeps are skipped.
-/// * [`RangeMode::Quiets`] — only pure empty-sweeps (`target == EMPTY &&
+/// * [`MODE_ALL`] — both, for the full legal move generator.
+/// * [`MODE_CAPTURES`] — landings that capture something (`target != EMPTY`
+///   or swept `caps_value != 0`); pure empty-sweeps are skipped.
+/// * [`MODE_QUIETS`] — only pure empty-sweeps (`target == EMPTY &&
 ///   caps_value == 0`), the exact complement.
-/// * [`RangeMode::All`] — both, for the full legal move generator.
 ///
 /// The combined capture + quiet sets are unchanged; this only avoids building
 /// moves the stage would immediately discard.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RangeMode {
-    All,
-    Captures,
-    Quiets,
-}
+///
+/// The mode is a const generic rather than a runtime argument on purpose: the
+/// loop below revisits every square of every range-capture ray (~200 per
+/// call), and a runtime `match` there would re-run the dispatch for each
+/// square. With a const parameter the compiler emits one specialised loop per
+/// mode and the dispatch disappears entirely.
+const MODE_ALL: u8 = 0;
+const MODE_CAPTURES: u8 = 1;
+const MODE_QUIETS: u8 = 2;
 
-fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>, mode: RangeMode) {
+fn gen_range_capture<const MODE: u8>(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
     let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let piece_rank = pieces::rank(pt);
     let from_in_zone = in_promo_zone(sq, color);
@@ -991,10 +992,12 @@ fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>, mode: RangeMode) 
                 // Pure empty sweep: a quiet move. Only emit it in the stages
                 // that keep quiets; a sweep that already captured something
                 // (`caps_value != 0`) is tactical instead.
-                let wanted = match mode {
-                    RangeMode::All => true,
-                    RangeMode::Captures => caps_value != 0,
-                    RangeMode::Quiets => caps_value == 0,
+                let wanted = if MODE == MODE_ALL {
+                    true
+                } else if MODE == MODE_CAPTURES {
+                    caps_value != 0
+                } else {
+                    caps_value == 0
                 };
                 if !wanted {
                     continue;
@@ -1021,7 +1024,7 @@ fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>, mode: RangeMode) 
                     // square; for later destinations along this ray it becomes
                     // an intermediate capture and its value joins `caps_value`.
                     let target_is_enemy = cell_color(target) != color;
-                    if mode != RangeMode::Quiets {
+                    if MODE != MODE_QUIETS {
                         push_range_capture_move(
                             moves,
                             RangeMoveCtx {
