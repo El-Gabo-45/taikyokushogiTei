@@ -4,36 +4,44 @@
 
 Measured on the development machine (Intel Xeon E3-1230 V2, 4c/8t,
 16 GB RAM) with the release-mode benchmarks (`cargo run --release
---example bench_nps`, `--example microbench` and `--example bench_fixed
-1 2 3 4`). All search rows are **single-threaded** (`threads = 1`). These
-are single-run measurements — expect roughly ±10–20 % run-to-run variance
-depending on machine load (a busy sibling hyperthread can double a
-component row).
+--example microbench` and `--example bench_fixed <depth>`). All search rows
+are **single-threaded** (`threads = 1`).
 
-Component timings come from `microbench` (median of nine passes after a
-64-call warm-up) on a board built once, so they measure the operation
-itself rather than board construction. `Board::initial()` alone costs
-~45 µs (804 pieces, PSQT and royal lists), which is why earlier revisions
-— whose component closures rebuilt the board every iteration — reported
-~45–50 µs for every row. Those rows measured construction, not the
-operation.
+Every figure is a median, not a single sample. Component rows are the median
+of five `microbench` invocations, and each invocation is itself the median of
+nine passes after a 64-call warm-up on a board built once, so a row measures
+the operation rather than board construction. Search rows are the median of
+three fresh processes per depth — a fresh process per depth matters, because
+`bench_fixed 1 2 3 4` reuses the transposition table across depths and
+therefore reports different (smaller) node counts.
+
+`Board::initial()` alone costs ~45 µs (804 pieces, PSQT and royal lists),
+which is why earlier revisions — whose component closures rebuilt the board
+every iteration — reported ~45–50 µs for every row. Those rows measured
+construction, not the operation.
 
 | Metric | Value |
 | --- | --- |
 | Legal moves from the initial position | 512 |
-| Move generation (`legal_moves`, initial position) | ~26 µs/call |
-| Move generation (`legal_moves`, midgame, ~730 pieces) | ~23–39 µs/call |
-| Static evaluation (`evaluate`, hand-crafted) | ~0.04 µs/call |
-| `apply` + `undo` round trip | ~0.21 µs/call |
+| Move generation (`legal_moves`, initial position) | ~17 µs/call |
+| Move generation (`legal_moves`, midgame, 470 moves after 12 plies) | ~15.3 µs/call |
+| Static evaluation (`evaluate`, hand-crafted) | ~0.05 µs/call |
+| `apply` + `undo` round trip | ~0.06 µs/call |
 | `material_score` (incremental, O(1)) | < 0.01 µs/call |
-| `Board::clone` (cost per Lazy-SMP worker) | ~0.18 µs/call |
-| Perft(2) | 260,917 nodes @ ~10–14 M nodes/s |
-| Search — depth 1 | ~4 ms (1,535 nodes) |
-| Search — depth 2 | ~82 ms (39,392 nodes, ~480 k nps) |
-| Search — depth 3 | ~95–110 ms (68,911 nodes, ~640–730 k nps) |
-| Search — depth 4 | ~1.25 s (623,548 nodes, ~490 k nps) |
-| Search — depth 5 | ~2.0 s (734,448 nodes, ~360 k nps) |
-| Search — depth 6 | ≥ 30 s (11–12 M nodes at ~370–385 k nps — hits the 30 s benchmark budget) |
+| `Board::clone` (cost per Lazy-SMP worker) | ~0.20 µs/call |
+| Perft(2) | 261,150 nodes, ~25 ms (~10.4 M nodes/s) |
+| Search — depth 1 | ~34 ms (1,535 nodes; process start-up dominates) |
+| Search — depth 2 | ~149 ms (102,673 nodes, ~690 k nps) |
+| Search — depth 3 | ~152 ms (105,933 nodes, ~695 k nps) |
+| Search — depth 4 | ~3.06 s (2,595,247 nodes, ~848 k nps) |
+| Search — depth 5 | ~3.01 s (2,598,785 nodes, ~862 k nps) |
+| Search — depth 6 | ~22.4 s (13,530,747 nodes, ~605 k nps) |
+
+The search node counts are fixed by the position and the search tree, so they
+are reproducible even when the timings are not: only depth 1 is dominated by
+process start-up (about 30 ms of its 34 ms). Across the three runs the spread
+was 3.03–3.08 s at depth 4 and 22.35–22.46 s at depth 6, which is why the
+values are rounded to the digits that are stable.
 
 On the current AVX-capable development CPU, the forced NNUE comparison
 (`make bench-nnue BENCH_RUNS=3 SIMD_FORCE=...`) measured approximately:
@@ -99,12 +107,13 @@ The component rows include the recent SIMD and movegen work:
   when AVX is unavailable.
 * A fused `and_new` that writes its result directly, and a cached King
   piece id, so `evaluate` no longer hashes `"K"` twice per node; the
-  hand-crafted evaluation fell from ~0.10 µs to ~0.04 µs.
+  hand-crafted evaluation fell from ~0.10 µs to ~0.04–0.05 µs.
 * Move generation no longer runs the special-piece fallback for the ~90 %
   of pieces served by the flat attack templates. That fallback only
   re-emitted the same destinations, which the per-piece dedup pass then
-  removed; skipping it cut initial-position move generation ~36 %
-  (≈40 µs → ≈26 µs) and raised perft(2) NPS ~40 %.
+  removed; skipping it cut initial-position move generation ~36 % at the
+  time (≈40 µs → ≈26 µs) and raised perft(2) NPS ~40 %. Later template work
+  brought the current measured cost to ~17 µs.
 * Flat attack templates resolve jump landings from a 10 KB per-square
   validity bitmask (`JUMP_VALID`) plus a single 49-entry signed-offset table
   (`JUMP_DELTA`), instead of a 127 KB table of absolute destinations. Two
@@ -121,8 +130,7 @@ The component rows include the recent SIMD and movegen work:
   test checks the per-piece constant before loading the farthest-rank table.
   The sweep revisits ~200 squares per call, so the per-square mode dispatch
   was pure overhead: −1.26 % instructions (21.379 → 21.109 B, n = 4, spread
-  ±0.02 %). This is the most recent change and is not reflected in the table
-  above.
+  ±0.02 %). The table above was measured with this change in place.
 * The per-piece sort-and-dedup pass is skipped for the 91 % of templates whose
   atoms are provably disjoint.
 * The capture and quiet stages of the search are a true partition: special
@@ -143,8 +151,40 @@ The component rows include the recent SIMD and movegen work:
   quiet loop (only promotions are tactical), so the classification test
   leaves both hot loops. `score_move` remains for the root's mixed list and
   the tests: −2.53 % instructions (21.846 → 21.293 B, n = 5).
-* The repetition-count map uses an identity hasher over Zobrist keys, and its
-  hot count is cached in the board (`apply`+`undo` ≈ 0.30 → 0.23 µs).
+* The repetition-count map uses an identity hasher over Zobrist keys and
+  caches the hot count in the board, replacing the per-node walk of a
+  repetition-history `Vec`; the controlled microbench now measures the whole
+  `apply`+`undo` pair at ~0.06 µs/call.
+
+### End-to-end effect of this round
+
+Instruction counts are the gating metric, but the user-visible effect is
+throughput. The canonical absolute figures are the table above; this section
+compares builds *within one session*, because absolute times drift by a
+few percent between sessions on this host. Five rounds were run back to back,
+each cycling through the old build and the current tree, so scheduler drift
+hits both equally:
+
+| Build | Median time | Median NPS | Instructions |
+| --- | ---: | ---: | ---: |
+| before the round (pre capture-key sort) | 3,190.3 ms | 813,474 | 22.14 B |
+| current | 2,943.2 ms | 881,792 | 21.109 B |
+| current / old | 0.923 (−7.7 %) | 1.084 (+8.4 %) | 0.954 (−4.66 %) |
+
+The direction was consistent: the current build was faster in all five
+interleaved rounds, and the observed time ranges do not overlap
+(2,891–3,029 ms versus 3,125–3,299 ms). The current build's median here is
+3.9 % below its standalone median in the table above (3,062 ms) — that is the
+session-to-session drift the interleaving cancels, so the ratio, not the
+absolute value, is the result. NPS still varies several percent between runs,
+so the percentages confirm the instruction deltas rather than being an
+independent measurement.
+
+The last change alone (const-generic `RangeMode`) is throughput-neutral: it
+removes 1.26 % of instructions, but its time samples sit inside the run-to-run
+spread (median 2,943 ms versus 2,917 ms for the previous build, with the two
+builds trading places across the five rounds). That matches its cycle samples,
+which were also flat.
 
 ### Measured and rejected
 
@@ -181,7 +221,7 @@ Reproduce with:
 ```bash
 make check                 # fast Rust gate (fmt, clippy x2, MSRV, tests)
 cargo run --release --example check_movecounts   # -> 512 legal moves
-./target/release/taikyokushogi-cli perft 2       # -> 260917
+./target/release/taikyokushogi-cli perft 2       # -> 261150
 ./target/release/taikyokushogi-cli bench search 2 # golden hash 24b58e14e217469b
 ./target/release/taikyokushogi-cli bench search 4 # golden hash 8d1947fbbbfbe6e2
 cargo run --release --example bench_fixed 1 2 3 4
@@ -218,11 +258,13 @@ scripts/pgo.sh                            # same, without make
 ```
 
 PGO is opt-in: the portable and SIMD build profiles above remain the shipped
-defaults. On this round's benchmark, PGO cut `bench_fixed` depth-4 time about
-14 % versus the same source built without it (≈5.21 s vs ≈5.94 s on one pinned
-core), with an identical bench hash. Compare component timings with
-`make bench-ab A=/tmp/plain-microbench B=target/release/examples/microbench BENCH_CPU=2`,
-or run `bench_fixed` from both builds and compare its `time=` fields.
+defaults. On the revision where it was measured, PGO cut `bench_fixed`
+depth-4 time about 14 % versus the same source built without it (≈5.21 s vs
+≈5.94 s on one pinned core), with an identical bench hash. Both absolute
+values come from that older, slower tree, so only the ratio carries over.
+Compare component timings with `make bench-ab A=/tmp/plain-microbench
+B=target/release/examples/microbench BENCH_CPU=2`, or run `bench_fixed` from
+both builds and compare its `time=` fields.
 
 Every depth from 1 upward runs a real alpha-beta search: the old depth≤3
 material-delta shortcut (which made shallow depths equivalent to depth 1)
