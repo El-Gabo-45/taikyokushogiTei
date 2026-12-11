@@ -62,17 +62,16 @@ const fn delta_code(dr: i32, dc: i32) -> u8 {
     (((dr + DELTA_OFFSET) * DELTA_GRID as i32) + (dc + DELTA_OFFSET)) as u8
 }
 
-/// `JUMP_DESTS[sq * 49 + code]` is the destination of square `sq` after the
-/// delta encoded by `code`, or [`INVALID_SQ`] when it leaves the board.
+/// Per-square bitmask of the delta codes (see [`delta_code`]) whose landing
+/// square stays on the board.
 ///
-/// Generated at compile time so the hot jump loops avoid four bounds
-/// comparisons and the `row * BOARD_SIZE + col` address computation per jump:
-/// one table load plus the invalid sentinel check replaces them.
-// The table lives in read-only data; the big array only exists inside const
-// evaluation, so the stack-array lint does not apply.
-#[allow(clippy::large_stack_arrays)]
-const fn build_jump_dests() -> [u16; NUM_SQUARES * DELTA_GRID * DELTA_GRID] {
-    let mut dests = [INVALID_SQ; NUM_SQUARES * DELTA_GRID * DELTA_GRID];
+/// The flat jump loops used to index a per-square table of absolute
+/// destinations (127 KB) and later of signed offsets (63 KB); both are far
+/// larger than L1 and were re-fetched for every piece on every node. This
+/// mask is 10 KB, and combined with [`JUMP_DELTA`] it still resolves a
+/// landing square with two L1-resident loads and no bounds comparisons.
+static JUMP_VALID: [u64; NUM_SQUARES] = const {
+    let mut valid = [0u64; NUM_SQUARES];
     let mut sq = 0usize;
     while sq < NUM_SQUARES {
         let r = (sq / BOARD_SIZE) as i32;
@@ -83,10 +82,8 @@ const fn build_jump_dests() -> [u16; NUM_SQUARES * DELTA_GRID * DELTA_GRID] {
             while dc <= DELTA_OFFSET {
                 let nr = r + dr;
                 let nc = c + dc;
-                let code = delta_code(dr, dc) as usize;
                 if nr >= 0 && nr < BOARD_SIZE as i32 && nc >= 0 && nc < BOARD_SIZE as i32 {
-                    dests[sq * (DELTA_GRID * DELTA_GRID) + code] =
-                        (nr as usize * BOARD_SIZE + nc as usize) as u16;
+                    valid[sq] |= 1u64 << delta_code(dr, dc);
                 }
                 dc += 1;
             }
@@ -94,20 +91,35 @@ const fn build_jump_dests() -> [u16; NUM_SQUARES * DELTA_GRID * DELTA_GRID] {
         }
         sq += 1;
     }
-    dests
-}
+    valid
+};
 
-static JUMP_DESTS: [u16; NUM_SQUARES * DELTA_GRID * DELTA_GRID] = build_jump_dests();
-
-/// Destination of a jump from `sq` with `code`, or `None` if off board.
-#[inline]
-fn jump_dest(base: usize, code: u8) -> Option<usize> {
-    let nsq = JUMP_DESTS[base + code as usize];
-    if nsq == INVALID_SQ {
-        None
-    } else {
-        Some(nsq as usize)
+/// Square offset (`dr * BOARD_SIZE + dc`) of each delta code.
+///
+/// Every movement atom is within Chebyshev distance three, so the offset is
+/// at most `3 * 36 + 3 = 111` and fits `i8`.
+static JUMP_DELTA: [i8; DELTA_GRID * DELTA_GRID] = const {
+    let mut delta = [0i8; DELTA_GRID * DELTA_GRID];
+    let mut dr = -DELTA_OFFSET;
+    while dr <= DELTA_OFFSET {
+        let mut dc = -DELTA_OFFSET;
+        while dc <= DELTA_OFFSET {
+            delta[delta_code(dr, dc) as usize] = (dr * BOARD_SIZE as i32 + dc) as i8;
+            dc += 1;
+        }
+        dr += 1;
     }
+    delta
+};
+
+/// Destination of a jump from `sq` with `code`, or `None` if it leaves the
+/// board.
+#[inline]
+fn jump_dest(sq: usize, code: u8) -> Option<usize> {
+    if JUMP_VALID[sq] & (1u64 << code) == 0 {
+        return None;
+    }
+    Some((sq as isize + isize::from(JUMP_DELTA[code as usize])) as usize)
 }
 
 /// Flat movement template per (`piece_type`, color). Only valid for pieces
@@ -355,11 +367,9 @@ impl CaptureGen<'_> {
 
     /// Flat template: jumps/steps/area, sliders and igui.
     fn flat(&mut self, sq: usize, pt: u16, color: u8, tmpl: &Template) {
-        let jump_base = sq * (DELTA_GRID * DELTA_GRID);
-
         // Jumps/steps/area: only capture if target is an enemy piece.
         for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
-            let Some(nsq) = jump_dest(jump_base, code) else {
+            let Some(nsq) = jump_dest(sq, code) else {
                 continue;
             };
             let target = self.board.cells[nsq];
@@ -535,10 +545,8 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// igui moves into `moves` using the flat template `tmpl`.
 pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
-    let jump_base = sq * (DELTA_GRID * DELTA_GRID);
-
     for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
-        let Some(nsq) = jump_dest(jump_base, code) else {
+        let Some(nsq) = jump_dest(sq, code) else {
             continue;
         };
         let target = board.cells[nsq];
@@ -739,11 +747,9 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// Stage 1.
 pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
-    let jump_base = sq * (DELTA_GRID * DELTA_GRID);
-
     // Jumps/steps/area: only quiet when target is empty.
     for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
-        let Some(nsq) = jump_dest(jump_base, code) else {
+        let Some(nsq) = jump_dest(sq, code) else {
             continue;
         };
         let target = board.cells[nsq];
