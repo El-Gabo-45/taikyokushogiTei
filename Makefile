@@ -383,7 +383,7 @@ verify:
 #   make qa            -> full local QA, API/CLI checks and USI contract
 #   make debug-cli     -> runtime diagnostics with backtraces enabled
 
-.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse3 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native bench-check bench-search tournament qa qa-fast qa-api qa-cli debug-cli
+.PHONY: check lint build build-simd build-sse build-avx build-avx2 build-avx512 build-native pgo check-x86 bench bench-micro bench-nnue bench-nps bench-api bench-scalar bench-sse2 bench-sse3 bench-sse41 bench-sse bench-avx bench-avx2 bench-avx512 bench-native bench-check bench-search tournament qa qa-fast qa-api qa-cli debug-cli
 
 check:
 	$(MAKE) -s verify
@@ -504,6 +504,19 @@ bench-avx512:
 
 bench-native:
 	$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=native"
+
+# ── Profile-guided optimization ─────────────────────────────────
+# Two-stage build: instrument, run a deterministic search workload, merge the
+# profiles and rebuild with -Cprofile-use.  PGO changes code layout only, so
+# the bench hash must stay identical.  Requires:
+#   rustup component add llvm-tools-preview
+#   make pgo                 # PGO_DIR=target/pgo, depths 4 and 5
+#   make pgo PGO_BENCH_ARGS="3 4"
+PGO_DIR ?= target/pgo
+PGO_BENCH_ARGS ?= 4 5
+
+pgo:
+	PGO_DIR="$(PGO_DIR)" PGO_BENCH_ARGS="$(PGO_BENCH_ARGS)" bash scripts/pgo.sh
 
 # ── Benchmark statistics / A/B ──────────────────────────────────
 # Repeat a release example and report median/min/max per metric (a single run

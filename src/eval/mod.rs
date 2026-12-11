@@ -85,10 +85,11 @@ pub fn evaluate(board: &Board) -> i32 {
 
     // Incremental PSQT score (combines material + family weight + zone
     // bonuses). Maintained O(1) in apply_move/undo_move — no O(pieces)
-    // scan needed.
-    let score = board.psqt_score + king_safety(board, BLACK) - king_safety(board, WHITE)
-        + king_mobility(board, BLACK)
-        - king_mobility(board, WHITE);
+    // scan needed. King squares are resolved once; each king term then
+    // popcounts only the handful of 64-bit words its (small) box covers.
+    let black_king = board.king_square(BLACK);
+    let white_king = board.king_square(WHITE);
+    let score = board.psqt_score + king_terms(board, black_king, white_king);
 
     // Return from side-to-move perspective.
     if board.side_to_move == BLACK {
@@ -98,21 +99,99 @@ pub fn evaluate(board: &Board) -> i32 {
     }
 }
 
+/// Popcount of `occ & zone(sq)` restricted to the zone's touched words.
+#[inline]
+fn zone_and_count(
+    occ: &crate::bitboard::Bitboard1296,
+    table: &crate::bitboard::ThreatZoneTable,
+    sq: usize,
+) -> i32 {
+    let (lo, hi) = table.word_range(sq);
+    let zone = table.zone(sq);
+    let mut n = 0u32;
+    for i in lo..=hi {
+        n += (occ.words[i] & zone.words[i]).count_ones();
+    }
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// Popcount of `!occupied & zone(sq)` restricted to the zone's touched words.
+#[inline]
+fn zone_free_count(
+    black: &crate::bitboard::Bitboard1296,
+    white: &crate::bitboard::Bitboard1296,
+    table: &crate::bitboard::ThreatZoneTable,
+    sq: usize,
+) -> i32 {
+    let (lo, hi) = table.word_range(sq);
+    let zone = table.zone(sq);
+    let mut n = 0u32;
+    for i in lo..=hi {
+        let all = black.words[i] | white.words[i];
+        n += ((!all) & zone.words[i]).count_ones();
+    }
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// Combined king safety + king mobility for both sides.
+///
+/// All four terms reduce to popcounts of an occupancy bitboard masked by a
+/// precomputed box. A box covers only ~3-6 words of the 1296-bit board, so
+/// each term walks just that slice instead of the full occupancy arrays.
+#[inline]
+fn king_terms(board: &Board, black_king: u16, white_king: u16) -> i32 {
+    let black_ok = black_king != INVALID_SQ && (black_king as usize) < NUM_SQUARES;
+    let white_ok = white_king != INVALID_SQ && (white_king as usize) < NUM_SQUARES;
+
+    let def_table = crate::bitboard::king_defender_zone_table();
+    let mob_table = crate::bitboard::king_mobility_zone_table();
+    let black_occ = &board.occupancy[BLACK as usize];
+    let white_occ = &board.occupancy[WHITE as usize];
+
+    let defenders_black = if black_ok {
+        zone_and_count(black_occ, def_table, black_king as usize)
+    } else {
+        0
+    };
+    let defenders_white = if white_ok {
+        zone_and_count(white_occ, def_table, white_king as usize)
+    } else {
+        0
+    };
+    let free_black = if black_ok {
+        zone_free_count(black_occ, white_occ, mob_table, black_king as usize)
+    } else {
+        0
+    };
+    let free_white = if white_ok {
+        zone_free_count(black_occ, white_occ, mob_table, white_king as usize)
+    } else {
+        0
+    };
+
+    let defenders = defenders_black - defenders_white;
+    let free = free_black - free_white;
+    defenders * params::KING_SAFETY_DEFENDER_WEIGHT + free * params::KING_MOBILITY_WEIGHT
+}
+
 /// Simple king safety: penalize if the king has no friendly pieces nearby.
 /// Uses the precomputed radius-3 box around the king — only genuinely nearby
 /// pieces count as defenders (the old full-ray zone counted pieces on the far
 /// side of the board).
 pub(crate) fn king_safety(board: &Board, color: u8) -> i32 {
-    let king_sq = board.king_square(color);
+    king_safety_sq(board, color, board.king_square(color))
+}
+
+#[inline]
+fn king_safety_sq(board: &Board, color: u8, king_sq: u16) -> i32 {
     if king_sq == INVALID_SQ || (king_sq as usize) >= NUM_SQUARES {
         return 0;
     }
 
-    // Intersect the king's radius-3 box with friendly occupancy — one AND +
-    // popcount instead of walking every friendly piece.
+    // Intersect the king's radius-3 box with friendly occupancy and popcount
+    // in one pass — no temporary bitboard, no walk over every friendly piece.
     let zone = crate::bitboard::king_defender_zone_table().zone(king_sq as usize);
-    let friendly = board.occupancy[color as usize].and_new(zone);
-    let defenders = friendly.count() as i32;
+    let defenders = board.occupancy[color as usize].and_count(zone) as i32;
 
     defenders * params::KING_SAFETY_DEFENDER_WEIGHT
 }
@@ -122,21 +201,21 @@ pub(crate) fn king_safety(board: &Board, color: u8) -> i32 {
 /// squares farther away are not escape squares; the old full-ray zone counted
 /// squares thirty ranks away as mobility.
 pub(crate) fn king_mobility(board: &Board, color: u8) -> i32 {
-    let king_sq = board.king_square(color);
+    let all_occupied = board.occupancy[0].or_new(&board.occupancy[1]);
+    king_mobility_sq(board.king_square(color), &all_occupied)
+}
+
+#[inline]
+fn king_mobility_sq(king_sq: u16, all_occupied: &crate::bitboard::Bitboard1296) -> i32 {
     if king_sq == INVALID_SQ || (king_sq as usize) >= NUM_SQUARES {
         return 0;
     }
     let zone = crate::bitboard::king_mobility_zone_table().zone(king_sq as usize);
-    let own = board.occupancy[color as usize].and_new(zone);
-    let enemy = board.occupancy[1 - color as usize].and_new(zone);
-    // `own` and `enemy` are disjoint and both subsets of `zone`, but a
-    // malformed/edge position (or a future occupancy bug) must not turn the
-    // difference into an unsigned underflow — that would wrap to a huge
-    // positive mobility and poison the evaluation.
-    let free = zone
-        .count()
-        .saturating_sub(own.count())
-        .saturating_sub(enemy.count()) as i32;
+    // Count zone squares that are not occupied by either side in one pass.
+    // This is `zone.count() - own.count() - enemy.count()` without the two
+    // temporary intersections (and without an underflow if occupancy were
+    // ever inconsistent).
+    let free = zone.and_not_count(all_occupied) as i32;
     free * params::KING_MOBILITY_WEIGHT
 }
 

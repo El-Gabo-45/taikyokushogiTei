@@ -75,4 +75,8 @@ pub struct UndoInfo {
     pub material_score: i32,
     /// Incremental PSQT score snapshot for fast undo.
     pub psqt_score: i32,
+    /// Occurrence count of the *parent* position when this move was applied.
+    /// Restored on undo so the cached repetition count never needs a second
+    /// hash-map probe after the child count has been decremented.
+    pub repetition_count: u32,
 }

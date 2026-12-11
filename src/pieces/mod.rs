@@ -28,6 +28,48 @@ pub(super) type SlideDir = (u8, u8);
 mod defs;
 use defs::PIECE_DEFS;
 
+// Compile-time copies of the per-piece material value and rank.
+//
+// `value` and `rank` are read for every captured square in `apply_move` /
+// `undo_move` and for every target square of a range-capture sweep. Resolving
+// the definition slice with a bounds check and a stride multiply was a visible
+// slice of the range-capture profile; a flat 512-entry table turns each query
+// into one indexed load from read-only data. Building them with `const fn`
+// (like the promotion-zone tables) avoids a runtime `OnceLock` check too.
+const fn build_value_table() -> [i32; 512] {
+    let mut table = [0i32; 512];
+    let mut i = 0usize;
+    while i < PIECE_DEFS.len() && i < 511 {
+        table[i + 1] = PIECE_DEFS[i].value;
+        i += 1;
+    }
+    table
+}
+
+const fn build_rank_table() -> [u8; 512] {
+    let mut table = [RANK_NORMAL; 512];
+    let mut i = 0usize;
+    while i < PIECE_DEFS.len() && i < 511 {
+        table[i + 1] = PIECE_DEFS[i].rank;
+        i += 1;
+    }
+    table
+}
+
+const fn build_can_promote_table() -> [bool; 512] {
+    let mut table = [false; 512];
+    let mut i = 0usize;
+    while i < PIECE_DEFS.len() && i < 511 {
+        table[i + 1] = PIECE_DEFS[i].promotes_to.is_some();
+        i += 1;
+    }
+    table
+}
+
+static VALUE_TABLE: [i32; 512] = build_value_table();
+static RANK_TABLE: [u8; 512] = build_rank_table();
+static CAN_PROMOTE_TABLE: [bool; 512] = build_can_promote_table();
+
 // ============================================================
 // Piece data store (initialized once)
 // ============================================================
@@ -42,6 +84,46 @@ static STORE: OnceLock<PieceStore> = OnceLock::new();
 
 pub fn store() -> &'static PieceStore {
     STORE.get_or_init(init_store)
+}
+
+/// Direct-indexed copy of [`PieceStore::promotes_to`] (0 = no promotion).
+///
+/// [`promotes_to`] is on the move-generation hot path: every generated move
+/// asks whether its piece can promote, so resolving the `OnceLock`-guarded
+/// store and bounds-checking a `Vec` per move showed up in profiles. A fixed
+/// 512-entry table turns that into one indexed load.
+type PromotesToTable = Box<[u16; 512]>;
+static PROMOTES_TO: OnceLock<PromotesToTable> = OnceLock::new();
+
+fn promotes_to_table() -> &'static [u16; 512] {
+    PROMOTES_TO.get_or_init(|| {
+        let s = store();
+        let mut table = Box::new([0u16; 512]);
+        for pt in 1..=s.count.min(511) {
+            table[pt] = s.promotes_to[pt];
+        }
+        table
+    })
+}
+
+/// `MUST_PROMOTE_FAR[pt]` is true when the piece must promote on the farthest
+/// rank. Precomputed because [`must_promote_at_far_rank`] is called for every
+/// generated promotion-zone move.
+type MustPromoteFarTable = Box<[bool; 512]>;
+static MUST_PROMOTE_FAR: OnceLock<MustPromoteFarTable> = OnceLock::new();
+
+fn must_promote_far_table() -> &'static [bool; 512] {
+    MUST_PROMOTE_FAR.get_or_init(|| {
+        let mut table = Box::new([false; 512]);
+        for ab in FORCED_PROMO_ABBREVS {
+            if let Some(pt) = find_by_abbrev(ab)
+                && (pt as usize) < 512
+            {
+                table[pt as usize] = true;
+            }
+        }
+        table
+    })
 }
 
 pub fn abbrev(pt: u16) -> &'static str {
@@ -59,17 +141,11 @@ pub fn name(pt: u16) -> &'static str {
 }
 
 pub fn value(pt: u16) -> i32 {
-    if pt == 0 || pt as usize > PIECE_DEFS.len() {
-        return 0;
-    }
-    PIECE_DEFS[pt as usize - 1].value
+    VALUE_TABLE[(pt as usize).min(511)]
 }
 
 pub fn rank(pt: u16) -> u8 {
-    if pt == 0 || pt as usize > PIECE_DEFS.len() {
-        return RANK_NORMAL;
-    }
-    PIECE_DEFS[pt as usize - 1].rank
+    RANK_TABLE[(pt as usize).min(511)]
 }
 
 pub fn is_royal(pt: u16) -> bool {
@@ -85,12 +161,14 @@ pub fn betza(pt: u16) -> Option<&'static str> {
 }
 
 pub fn promotes_to(pt: u16) -> Option<u16> {
-    let s = store();
-    if pt == 0 || pt as usize > s.count {
-        return None;
-    }
-    let p = s.promotes_to[pt as usize];
+    let p = promotes_to_table()[(pt as usize).min(511)];
     if p == 0 { None } else { Some(p) }
+}
+
+/// Whether a piece type has any promotion available at all.
+#[inline]
+pub fn can_promote(pt: u16) -> bool {
+    CAN_PROMOTE_TABLE[(pt as usize).min(511)]
 }
 
 pub fn movement(pt: u16) -> &'static Movement {
@@ -106,17 +184,19 @@ pub fn find_by_abbrev(ab: &str) -> Option<u16> {
     store().abbrev_to_id.get(ab).copied()
 }
 
-/// Piece id of the King ("K"), resolved once.
+/// Piece id of the King ("K"), resolved at compile time.
 ///
 /// [`king_square`](crate::board::Board::king_square) used to call
 /// `find_by_abbrev("K")` on every static evaluation (twice, once per
-/// colour), which meant a `HashMap` lookup and a string hash per node.
-/// The piece table is immutable after the first `store()` call, so the
-/// lookup result can be cached for the life of the process.
+/// colour), which meant a `HashMap` lookup and a string hash per node. The
+/// piece definitions are a `const` table, so the id is computed by `const`
+/// evaluation into a named constant and the hot path has no lazy-init check
+/// and no runtime scan.
+pub const KING_ID: Option<u16> = defs::abbrev_index("K");
+
 #[inline]
-pub fn king_id() -> Option<u16> {
-    static KING: OnceLock<Option<u16>> = OnceLock::new();
-    *KING.get_or_init(|| find_by_abbrev("K"))
+pub const fn king_id() -> Option<u16> {
+    KING_ID
 }
 
 pub fn num_piece_types() -> usize {
@@ -135,17 +215,9 @@ const FORCED_PROMO_ABBREVS: &[&str] = &[
     "TG", // Fierce Tiger
 ];
 
-static FORCED_PROMO_SET: OnceLock<Vec<u16>> = OnceLock::new();
-
 /// Check if this piece type MUST promote at the farthest rank.
 pub fn must_promote_at_far_rank(pt: u16) -> bool {
-    let set = FORCED_PROMO_SET.get_or_init(|| {
-        FORCED_PROMO_ABBREVS
-            .iter()
-            .filter_map(|ab| find_by_abbrev(ab))
-            .collect()
-    });
-    set.contains(&pt)
+    must_promote_far_table()[(pt as usize).min(511)]
 }
 
 // ============================================================

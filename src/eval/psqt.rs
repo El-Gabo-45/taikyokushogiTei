@@ -29,7 +29,7 @@ use crate::types::{BOARD_SIZE, EMPTY_CELL, NUM_SQUARES, cell_piece};
 use std::sync::OnceLock;
 
 /// Precomputed PSQT tensor: [`piece_type`][square][color].
-type PsqtTable = [[[i32; 2]; NUM_SQUARES]];
+pub(crate) type PsqtTable = [[[i32; 2]; NUM_SQUARES]];
 /// One piece type's PSQT: [square][color].
 type PsqtEntry = [[i32; 2]; NUM_SQUARES];
 
@@ -74,9 +74,13 @@ pub fn psqt_value(pt: u16, sq: usize, color: u8) -> i32 {
 /// table on the stack during construction and overflow test-thread stacks).
 static PSQT_TABLE: OnceLock<Box<PsqtTable>> = OnceLock::new();
 
-/// Get the precomputed PSQT value for a piece.
+/// Resolve the PSQT table once per caller.
+///
+/// `psqt()` is invoked several times per `apply_move`, and each invocation
+/// used to pay a `OnceLock::get_or_init` state check. Hoisting the resolved
+/// reference into `apply_move` leaves one check for the whole move.
 #[inline]
-pub fn psqt(pt: u16, sq: usize, color: u8) -> i32 {
+pub(crate) fn table() -> &'static PsqtTable {
     PSQT_TABLE.get_or_init(|| {
         // vec! allocates on the heap immediately; into_boxed_slice gives a
         // Box<[[[..]; NUM_SQUARES]]> without any large stack temporaries.
@@ -89,7 +93,20 @@ pub fn psqt(pt: u16, sq: usize, color: u8) -> i32 {
             }
         }
         table.into_boxed_slice()
-    })[(pt as usize).min(511)][sq][color as usize]
+    })
+}
+
+/// Index an already-resolved [`table`]. The caller carries the reference so a
+/// hot loop of PSQT updates pays the lazy-init check only once.
+#[inline]
+pub(crate) fn lookup(table: &PsqtTable, pt: u16, sq: usize, color: u8) -> i32 {
+    table[(pt as usize).min(511)][sq][color as usize]
+}
+
+/// Get the precomputed PSQT value for a piece.
+#[inline]
+pub fn psqt(pt: u16, sq: usize, color: u8) -> i32 {
+    lookup(table(), pt, sq, color)
 }
 
 /// Compute the full PSQT score for a board from Black's perspective.

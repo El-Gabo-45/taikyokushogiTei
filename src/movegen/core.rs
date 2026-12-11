@@ -17,6 +17,7 @@ use crate::types::{
     NUM_SQUARES, NW, RayTable, S, SE, SW, W, cell_color, cell_piece, get_deltas, in_promo_zone,
     is_farthest_rank, ray_table, sq_col, sq_row, step_sq,
 };
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 const HOOK_ORTHO_NS: [usize; 2] = [N, S];
@@ -28,9 +29,7 @@ const HOOK_TURN_NW: [usize; 2] = [NE, SW];
 
 /// Compact key for effect-dedup: two moves from the same piece are duplicates
 /// when they move to the same square with the same promotion flag, capture
-/// the same piece, and capture the same mid piece on the same square. Sorting
-/// the per-piece range by this key makes duplicates adjacent, so one linear
-/// pass removes them with no hash table and no thread-local state.
+/// the same piece, and capture the same mid piece on the same square.
 #[inline]
 fn effect_key(m: &Move) -> u64 {
     u64::from(m.from_sq)
@@ -41,32 +40,91 @@ fn effect_key(m: &Move) -> u64 {
         | ((u64::from(m.mid_sq) & 0xFFF) << 33)
 }
 
+/// Reusable per-thread open-addressing table for [`dedup_piece_range`].
+///
+/// `slots[i].1` is the generation stamp that wrote the slot: a slot whose
+/// stamp is not the current one is empty. Incrementing the stamp instead of
+/// clearing the table keeps the common case allocation-free and O(1) per
+/// move, which matters because the old sort-and-compact pass was ~15 % of all
+/// retired instructions in a depth-2 profile (the rollback-capable pieces
+/// emit large move ranges).
+struct DedupScratch {
+    slots: Vec<(u64, u32)>,
+    stamp: u32,
+}
+
+impl DedupScratch {
+    /// Start a new dedup call with room for `len` keys at a ≤50 % load factor.
+    fn begin(&mut self, len: usize) {
+        let needed = (len * 2).next_power_of_two().max(64);
+        if self.slots.len() < needed {
+            // Stale entries keep their old stamps, so the resize does not
+            // need to clear anything.
+            self.slots.resize(needed, (0, 0));
+        }
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            // A full 32-bit wrap: every slot's stamp could collide with the
+            // new one, so reset once every ~4 billion calls.
+            self.slots.fill((0, 0));
+            self.stamp = 1;
+        }
+    }
+
+    /// Insert `key`; returns `false` when it was already present.
+    #[inline]
+    fn insert(&mut self, key: u64) -> bool {
+        let mask = self.slots.len() - 1;
+        let stamp = self.stamp;
+        // Multiplication by an odd constant spreads the packed key (square,
+        // promotion and capture fields) across the whole table; the low bits
+        // are ignored because the table size is a power of two.
+        let mut idx = ((key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize) & mask;
+        loop {
+            let (slot_key, slot_stamp) = self.slots[idx];
+            if slot_stamp != stamp {
+                self.slots[idx] = (key, stamp);
+                return true;
+            }
+            if slot_key == key {
+                return false;
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+}
+
+thread_local! {
+    static DEDUP_SCRATCH: RefCell<DedupScratch> =
+        const { RefCell::new(DedupScratch { slots: Vec::new(), stamp: 0 }) };
+}
+
 /// Remove duplicate-effect moves appended in `moves[start..]`.
 ///
 /// Every generator emits one piece's moves contiguously into the shared
-/// buffer, so dedup only ever needs the range that piece just wrote. Sorting
-/// that range by [`effect_key`] and compacting in place keeps the buffer (and
-/// its allocation) owned by the caller — the search's pooled buffers flow
-/// straight through, and no global or thread-local set is involved.
+/// buffer, so dedup only ever needs the range that piece just wrote. A
+/// linear-time hash pass preserves the first occurrence of each effect and
+/// compacts in place, keeping the buffer (and its allocation) owned by the
+/// caller — the search's pooled buffers flow straight through.
 pub fn dedup_piece_range(moves: &mut Vec<Move>, start: usize) {
     let len = moves.len() - start;
     if len < 2 {
         return;
     }
-    moves[start..].sort_unstable_by_key(effect_key);
-    let mut write = start + 1;
-    let mut prev = effect_key(&moves[start]);
-    for read in start + 1..moves.len() {
-        let key = effect_key(&moves[read]);
-        if key != prev {
-            prev = key;
-            if write != read {
-                moves[write] = moves[read];
+    DEDUP_SCRATCH.with_borrow_mut(|scratch| {
+        scratch.begin(len);
+        let mut write = start;
+        for read in start..moves.len() {
+            let m = moves[read];
+            if scratch.insert(effect_key(&m)) {
+                if write != read {
+                    moves[write] = m;
+                }
+                write += 1;
             }
-            write += 1;
         }
-    }
-    moves.truncate(write);
+        moves.truncate(write);
+    });
 }
 
 /// Push `m` without any dedup bookkeeping. Public so the fast template path
@@ -83,10 +141,14 @@ pub fn push_move_raw(moves: &mut Vec<Move>, m: Move) {
 type JumpTable = Box<[[[[u16; 8]; 2]; NUM_SQUARES]]>;
 /// One piece type's jump table: [square][color] -> [target; 8].
 type JumpEntry = [[[u16; 8]; 2]; NUM_SQUARES];
+/// Resolved jump-destination table (`[pt] -> [sq][color] -> [dest; 8]`),
+/// stored as a boxed slice. Public within the crate so hot callers can
+/// resolve the `OnceLock` once and pass the reference down.
+pub(crate) type JumpDestTable = [[[u16; 8]; 2]; NUM_SQUARES];
 
 static JUMP_TABLE: OnceLock<JumpTable> = OnceLock::new();
 
-fn jump_table() -> &'static [[[[u16; 8]; 2]; NUM_SQUARES]] {
+pub(crate) fn jump_table() -> &'static [JumpDestTable] {
     JUMP_TABLE.get_or_init(|| {
         // Heap-allocated directly (a fixed-size Box<[[[..];..];512]> would
         // materialize ~21 MB on the stack during construction). Building via
@@ -177,7 +239,7 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
             );
         } else {
             let mv = pieces::movement(pt);
-            gen_special(
+            gen_special::<MODE_ALL>(
                 GenCtx {
                     board,
                     sq,
@@ -190,7 +252,9 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
                 moves,
             );
         }
-        dedup_piece_range(moves, start);
+        if !tmpl.valid || tmpl.needs_dedup {
+            dedup_piece_range(moves, start);
+        }
     }
 }
 
@@ -256,7 +320,9 @@ pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
             }
             moves.truncate(write);
         }
-        dedup_piece_range(moves, start);
+        if !tmpl.valid || tmpl.needs_dedup {
+            dedup_piece_range(moves, start);
+        }
     }
 }
 
@@ -271,67 +337,9 @@ pub fn generate_legal_moves(board: &Board) -> Vec<Move> {
     generate_pseudo_legal_moves(board)
 }
 
-/// Generate pseudo-legal capture/promotion moves only (fast), writing them
-/// into a caller-owned buffer (the search's per-ply scratch, so the hot path
-/// never allocates).
-pub fn generate_pseudo_legal_captures_into(moves: &mut Vec<Move>, board: &Board) {
-    moves.clear();
-    let (color, c) = (board.side_to_move, board.side_to_move as usize);
-    let (rt, jt, t) = (ray_table(), jump_table(), crate::attack::templates());
-    for i in 0..board.piece_list_len[c] {
-        let sq = board.piece_list[c][i] as usize;
-        if sq == INVALID_SQ as usize {
-            continue;
-        }
-        let cell = board.cells[sq];
-        if cell == EMPTY_CELL {
-            continue;
-        }
-        let (pt, start) = (cell_piece(cell), moves.len());
-        let tmpl = &t[(pt as usize).min(511)][color as usize];
-        if tmpl.valid {
-            crate::attack::fast_piece(
-                crate::attack::FastCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    tmpl,
-                    rt,
-                },
-                moves,
-            );
-            let mut write = start;
-            for read in start..moves.len() {
-                let m = moves[read];
-                if m.captured_piece != 0 || m.mid_piece != 0 || m.caps_value != 0 {
-                    if write != read {
-                        moves[write] = m;
-                    }
-                    write += 1;
-                }
-            }
-            moves.truncate(write);
-        } else {
-            let mv = pieces::movement(pt);
-            gen_special_captures(
-                GenCtx {
-                    board,
-                    sq,
-                    pt,
-                    color,
-                    mv,
-                    rt,
-                    jt,
-                },
-                moves,
-            );
-        }
-        dedup_piece_range(moves, start);
-    }
-}
-
-// capture generators
+// Capture-only generation lives in `attack.rs` (`generate_captures_bb_into`),
+// which emits tactical moves directly instead of generating and filtering the
+// full move list.
 
 #[derive(Clone, Copy)]
 pub(crate) struct SlideCtx<'a> {
@@ -350,7 +358,7 @@ struct JumpCtx<'a> {
     pt: u16,
     color: u8,
     mv: &'a Movement,
-    jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
+    jt: &'a [JumpDestTable],
 }
 
 #[derive(Clone, Copy)]
@@ -378,10 +386,10 @@ struct GenCtx<'a> {
     color: u8,
     mv: &'a Movement,
     rt: &'a RayTable,
-    jt: &'static [[[[u16; 8]; 2]; NUM_SQUARES]],
+    jt: &'a [JumpDestTable],
 }
 
-fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
+fn gen_special<const MODE: u8>(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
     let GenCtx {
         board,
         sq,
@@ -427,7 +435,7 @@ fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
         );
     }
     if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves);
+        gen_range_capture::<MODE>(s, moves);
     }
     if mv.igui {
         gen_igui(
@@ -442,65 +450,33 @@ fn gen_special(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
     }
 }
 
-fn gen_special_captures(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
-    let GenCtx {
-        board,
-        sq,
-        pt,
-        color,
-        mv,
-        rt,
-        jt,
-    } = ctx;
-    let s = SlideCtx {
-        board,
-        sq,
-        pt,
-        color,
-        mv,
-        rt,
-    };
-    gen_slides_captures(s, moves);
-    gen_jumps_captures(
-        JumpCtx {
+/// Generate the full move list for a "special" piece (hooks / range capture /
+/// lion area) into `moves`. The search's capture stage calls this and keeps
+/// only the tactical entries: it builds the range sweeps directly in
+/// captures-only mode, and guarantees their ordinary slide/jump captures are
+/// not lost.
+pub(crate) fn gen_special_into(
+    moves: &mut Vec<Move>,
+    board: &Board,
+    sq: usize,
+    pt: u16,
+    color: u8,
+    mv: &Movement,
+    rt: &RayTable,
+    jt: &[JumpDestTable],
+) {
+    gen_special::<MODE_CAPTURES>(
+        GenCtx {
             board,
             sq,
             pt,
             color,
             mv,
+            rt,
             jt,
         },
         moves,
     );
-    if mv.hook.is_some() {
-        gen_hooks_captures(s, moves);
-    }
-    if mv.area > 0 {
-        gen_area_captures(
-            AreaCtx {
-                board,
-                sq,
-                pt,
-                color,
-                mv,
-            },
-            moves,
-        );
-    }
-    if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves);
-    }
-    if mv.igui {
-        gen_igui(
-            PieceCtx {
-                board,
-                sq,
-                pt,
-                color,
-            },
-            moves,
-        );
-    }
 }
 
 fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
@@ -549,7 +525,7 @@ fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
         );
     }
     if !mv.range_capture.is_empty() {
-        gen_range_capture(s, moves);
+        gen_range_capture::<MODE_QUIETS>(s, moves);
     }
     if mv.igui {
         gen_igui(
@@ -563,228 +539,9 @@ fn gen_special_quiets(ctx: GenCtx<'_>, moves: &mut Vec<Move>) {
         );
     }
 }
-fn gen_slides_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
-    for &(dir, max_range) in &mv.slides {
-        let ray = rt.ray_for_color(sq, dir as usize, color);
-        let limit = if max_range == 0 {
-            ray.len()
-        } else {
-            (max_range as usize).min(ray.len())
-        };
-
-        for &rsq in ray.iter().take(limit) {
-            let target_sq = rsq as usize;
-            let target = board.cells[target_sq];
-            if target == EMPTY_CELL {
-                // Non-capturing promotion: only include if entering promo zone.
-                if in_promo_zone(target_sq, color) && can_promote(pt) {
-                    add_move(
-                        moves,
-                        AddMoveCtx {
-                            from: sq as u16,
-                            to: target_sq as u16,
-                            pt,
-                            color,
-                            target: EMPTY_CELL,
-                        },
-                    );
-                }
-            } else if cell_color(target) != color {
-                add_move(
-                    moves,
-                    AddMoveCtx {
-                        from: sq as u16,
-                        to: target_sq as u16,
-                        pt,
-                        color,
-                        target,
-                    },
-                );
-                break;
-            } else {
-                break;
-            }
-        }
-    }
-}
-
-fn gen_jumps_captures(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
-    let (board, sq, pt, color, mv, jt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.jt);
-    if mv.jumps.is_empty() {
-        return;
-    }
-    let dests = &jt[pt as usize][sq][color as usize];
-    for &nsq in dests.iter().take(mv.jumps.len().min(8)) {
-        if nsq == INVALID_SQ {
-            continue;
-        }
-        let nsq_u = nsq as usize;
-        let target = board.cells[nsq_u];
-        if target != EMPTY_CELL && cell_color(target) != color {
-            add_move(
-                moves,
-                AddMoveCtx {
-                    from: sq as u16,
-                    to: nsq,
-                    pt,
-                    color,
-                    target,
-                },
-            );
-        }
-    }
-}
-
-fn gen_hooks_captures(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
-    let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
-    let dirs: &[usize] = match mv.hook {
-        Some(HookType::Orthogonal) => &[N, E, S, W],
-        Some(HookType::Diagonal) => &[NE, SE, SW, NW],
-        None => return,
-    };
-
-    for &d in dirs {
-        let ray = rt.ray_for_color(sq, d, color);
-        for &mid_sq in ray {
-            let mid = mid_sq as usize;
-            let target = board.cells[mid];
-            if target != EMPTY_CELL {
-                if cell_color(target) != color {
-                    add_move(
-                        moves,
-                        AddMoveCtx {
-                            from: sq as u16,
-                            to: mid_sq,
-                            pt,
-                            color,
-                            target,
-                        },
-                    );
-                }
-                break;
-            }
-            let turn_dirs: &[usize] = match mv.hook {
-                Some(HookType::Orthogonal) => {
-                    if d == N || d == S {
-                        &HOOK_ORTHO_EW
-                    } else {
-                        &HOOK_ORTHO_NS
-                    }
-                }
-                Some(HookType::Diagonal) => match d {
-                    NE => &HOOK_TURN_NE,
-                    SE => &HOOK_TURN_SE,
-                    SW => &HOOK_TURN_SW,
-                    NW => &HOOK_TURN_NW,
-                    _ => &[],
-                },
-                None => &[],
-            };
-            for &td in turn_dirs {
-                let turn_ray = rt.ray_for_color(mid, td, color);
-                for &tsq in turn_ray {
-                    let t = board.cells[tsq as usize];
-                    if t == EMPTY_CELL {
-                        continue;
-                    }
-                    if cell_color(t) != color {
-                        add_move(
-                            moves,
-                            AddMoveCtx {
-                                from: sq as u16,
-                                to: tsq,
-                                pt,
-                                color,
-                                target: t,
-                            },
-                        );
-                    }
-                    break;
-                }
-            }
-        }
-    }
-}
-
-fn gen_area_captures(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
-    let (board, sq, pt, color, mv) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv);
-    let r = sq_row(sq) as i32;
-    let c = sq_col(sq) as i32;
-
-    for d1 in 0..NUM_DIRS {
-        let (dr1, dc1) = get_deltas(d1, color);
-        let r1 = r + dr1;
-        let c1 = c + dc1;
-        if r1 < 0 || r1 >= BOARD_SIZE as i32 || c1 < 0 || c1 >= BOARD_SIZE as i32 {
-            continue;
-        }
-        let sq1 = r1 as usize * BOARD_SIZE + c1 as usize;
-        let t1 = board.cells[sq1];
-        if t1 != EMPTY_CELL && cell_color(t1) == color {
-            continue;
-        }
-
-        if t1 != EMPTY_CELL && cell_color(t1) != color {
-            add_move(
-                moves,
-                AddMoveCtx {
-                    from: sq as u16,
-                    to: sq1 as u16,
-                    pt,
-                    color,
-                    target: t1,
-                },
-            );
-        }
-
-        if mv.area >= 2 {
-            for d2 in 0..NUM_DIRS {
-                let (dr2, dc2) = get_deltas(d2, color);
-                let r2 = r1 + dr2;
-                let c2 = c1 + dc2;
-                if r2 < 0 || r2 >= BOARD_SIZE as i32 || c2 < 0 || c2 >= BOARD_SIZE as i32 {
-                    continue;
-                }
-                let sq2 = r2 as usize * BOARD_SIZE + c2 as usize;
-                if sq2 == sq {
-                    continue;
-                }
-                let t2 = board.cells[sq2];
-                if t2 != EMPTY_CELL && cell_color(t2) == color {
-                    continue;
-                }
-
-                if t1 != EMPTY_CELL && cell_color(t1) != color {
-                    let mut m = Move::simple(sq as u16, sq2 as u16);
-                    m.mid_sq = sq1 as u16;
-                    m.mid_piece = cell_piece(t1);
-                    m.mid_color = cell_color(t1);
-                    if t2 != EMPTY_CELL {
-                        m.captured_piece = cell_piece(t2);
-                        m.captured_color = cell_color(t2);
-                    }
-                    moves.push(m);
-                } else if t2 != EMPTY_CELL && cell_color(t2) != color {
-                    add_move(
-                        moves,
-                        AddMoveCtx {
-                            from: sq as u16,
-                            to: sq2 as u16,
-                            pt,
-                            color,
-                            target: t2,
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
 #[inline]
 fn can_promote(pt: u16) -> bool {
-    pieces::promotes_to(pt).is_some()
+    pieces::can_promote(pt)
 }
 
 #[derive(Clone, Copy)]
@@ -860,7 +617,7 @@ fn gen_slides(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
             (max_range as usize).min(ray.len())
         };
 
-        for &rsq in ray.iter().take(limit) {
+        for &rsq in &ray[..limit] {
             let target_sq = rsq as usize;
             let target = board.cells[target_sq];
             if target == EMPTY_CELL {
@@ -900,7 +657,7 @@ fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
         return;
     }
     let dests = &jt[pt as usize][sq][color as usize];
-    for &nsq in dests.iter().take(mv.jumps.len().min(8)) {
+    for &nsq in &dests[..mv.jumps.len().min(8)] {
         if nsq == INVALID_SQ {
             continue;
         }
@@ -1096,6 +853,7 @@ struct RangeVariant {
 }
 
 /// Append one range-capture move variant with the given promotion flag.
+#[inline]
 fn push_range_variant(moves: &mut Vec<Move>, v: RangeVariant) {
     let mut m = Move::simple(v.from, v.to);
     m.promotion = v.promotion;
@@ -1119,7 +877,6 @@ fn push_range_variant(moves: &mut Vec<Move>, v: RangeVariant) {
 struct RangeMoveCtx {
     from: usize,
     to: usize,
-    pt: u16,
     color: u8,
     target: Cell,
     caps_value: i32,
@@ -1127,10 +884,19 @@ struct RangeMoveCtx {
     captures_enemy: bool,
 }
 
-fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
+/// `can_promo_piece` and `must_promo_far_piece` are piece-type constants that
+/// the caller resolves once per piece: both lookups go through the piece store
+/// (`promotes_to`, forced-promotion set) and were previously repeated for every
+/// square on every range-capture ray.
+#[inline]
+fn push_range_capture_move(
+    moves: &mut Vec<Move>,
+    ctx: RangeMoveCtx,
+    can_promo_piece: bool,
+    must_promo_far_piece: bool,
+) {
     let from = ctx.from;
     let to = ctx.to;
-    let pt = ctx.pt;
     let color = ctx.color;
     let target = ctx.target;
     let caps_value = ctx.caps_value;
@@ -1144,11 +910,10 @@ fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
     let to_in_zone = in_promo_zone(to, color);
     let enters_zone = !from_in_zone && to_in_zone;
     let may_promo =
-        can_promote(pt) && to_in_zone && (enters_zone || (from_in_zone && captures_enemy));
+        can_promo_piece && to_in_zone && (enters_zone || (from_in_zone && captures_enemy));
     // Mirror `add_move`: forced promotion on the farthest rank is independent
     // of the optional-promotion condition, so both generators agree.
-    let must_promo =
-        to_in_zone && is_farthest_rank(to, color) && pieces::must_promote_at_far_rank(pt);
+    let must_promo = must_promo_far_piece && to_in_zone && is_farthest_rank(to, color);
 
     let base = RangeVariant {
         from: from as u16,
@@ -1180,10 +945,35 @@ fn push_range_capture_move(moves: &mut Vec<Move>, ctx: RangeMoveCtx) {
     }
 }
 
-pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
+/// Which range-capture moves a caller actually needs.
+///
+/// Range sweeps emit one move per reachable landing square. The search's
+/// capture and quiet stages only keep a disjoint subset of them:
+///
+/// * [`MODE_ALL`] — both, for the full legal move generator.
+/// * [`MODE_CAPTURES`] — landings that capture something (`target != EMPTY`
+///   or swept `caps_value != 0`); pure empty-sweeps are skipped.
+/// * [`MODE_QUIETS`] — only pure empty-sweeps (`target == EMPTY &&
+///   caps_value == 0`), the exact complement.
+///
+/// The combined capture + quiet sets are unchanged; this only avoids building
+/// moves the stage would immediately discard.
+///
+/// The mode is a const generic rather than a runtime argument on purpose: the
+/// loop below revisits every square of every range-capture ray (~200 per
+/// call), and a runtime `match` there would re-run the dispatch for each
+/// square. With a const parameter the compiler emits one specialised loop per
+/// mode and the dispatch disappears entirely.
+const MODE_ALL: u8 = 0;
+const MODE_CAPTURES: u8 = 1;
+const MODE_QUIETS: u8 = 2;
+
+fn gen_range_capture<const MODE: u8>(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
     let (board, sq, pt, color, mv, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.mv, ctx.rt);
     let piece_rank = pieces::rank(pt);
     let from_in_zone = in_promo_zone(sq, color);
+    let can_promo_piece = can_promote(pt);
+    let must_promo_far_piece = pieces::must_promote_at_far_rank(pt);
 
     for &dir in &mv.range_capture {
         let ray = rt.ray_for_color(sq, dir as usize, color);
@@ -1199,18 +989,32 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
         for &rsq in ray {
             let target = board.cells[rsq as usize];
             if target == EMPTY_CELL {
+                // Pure empty sweep: a quiet move. Only emit it in the stages
+                // that keep quiets; a sweep that already captured something
+                // (`caps_value != 0`) is tactical instead.
+                let wanted = if MODE == MODE_ALL {
+                    true
+                } else if MODE == MODE_CAPTURES {
+                    caps_value != 0
+                } else {
+                    caps_value == 0
+                };
+                if !wanted {
+                    continue;
+                }
                 push_range_capture_move(
                     moves,
                     RangeMoveCtx {
                         from: sq,
                         to: rsq as usize,
-                        pt,
                         color,
                         target: EMPTY_CELL,
                         caps_value,
                         from_in_zone,
                         captures_enemy,
                     },
+                    can_promo_piece,
+                    must_promo_far_piece,
                 );
             } else {
                 let t_pt = cell_piece(target);
@@ -1220,19 +1024,22 @@ pub(crate) fn gen_range_capture(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
                     // square; for later destinations along this ray it becomes
                     // an intermediate capture and its value joins `caps_value`.
                     let target_is_enemy = cell_color(target) != color;
-                    push_range_capture_move(
-                        moves,
-                        RangeMoveCtx {
-                            from: sq,
-                            to: rsq as usize,
-                            pt,
-                            color,
-                            target,
-                            caps_value,
-                            from_in_zone,
-                            captures_enemy: captures_enemy || target_is_enemy,
-                        },
-                    );
+                    if MODE != MODE_QUIETS {
+                        push_range_capture_move(
+                            moves,
+                            RangeMoveCtx {
+                                from: sq,
+                                to: rsq as usize,
+                                color,
+                                target,
+                                caps_value,
+                                from_in_zone,
+                                captures_enemy: captures_enemy || target_is_enemy,
+                            },
+                            can_promo_piece,
+                            must_promo_far_piece,
+                        );
+                    }
                     caps_value += pieces::value(t_pt);
                     captures_enemy |= target_is_enemy;
                 } else {
@@ -1304,5 +1111,81 @@ pub fn add_igui_move(moves: &mut Vec<Move>, ctx: IguiCtx) {
         push_move_raw(moves, base(true));
     } else {
         push_move_raw(moves, base(false));
+    }
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::{Move, dedup_piece_range, effect_key};
+
+    /// The previous sort-and-compact implementation, kept as the reference.
+    fn sort_dedup(moves: &mut Vec<Move>, start: usize) {
+        let len = moves.len() - start;
+        if len < 2 {
+            return;
+        }
+        moves[start..].sort_unstable_by_key(effect_key);
+        let mut write = start + 1;
+        let mut prev = effect_key(&moves[start]);
+        for read in start + 1..moves.len() {
+            let key = effect_key(&moves[read]);
+            if key != prev {
+                prev = key;
+                if write != read {
+                    moves[write] = moves[read];
+                }
+                write += 1;
+            }
+        }
+        moves.truncate(write);
+    }
+
+    #[test]
+    fn hash_dedup_matches_sort_dedup() {
+        let mut state = 0x1234_5678_9ABC_DEF0u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for round in 0..500usize {
+            let prefix = round % 7;
+            let n = (next() % 200) as usize;
+            let mut original = Vec::with_capacity(prefix + n);
+            for i in 0..prefix {
+                original.push(Move::simple(i as u16, (i as u16) * 3));
+            }
+            for _ in 0..n {
+                let mut m = Move::simple((next() % 40) as u16, (next() % 1296) as u16);
+                m.promotion = next() & 1 == 0;
+                m.captured_piece = (next() % 5) as u16;
+                if next() % 3 == 0 {
+                    m.mid_piece = (next() % 5) as u16;
+                    m.mid_sq = (next() % 1296) as u16;
+                }
+                m.range_cap = next() % 4 == 0;
+                m.caps_value = (next() % 9) as i32;
+                original.push(m);
+            }
+            let mut sorted = original.clone();
+            let mut hashed = original.clone();
+            sort_dedup(&mut sorted, prefix);
+            dedup_piece_range(&mut hashed, prefix);
+
+            let mut sorted_keys: Vec<u64> = sorted[prefix..].iter().map(effect_key).collect();
+            let mut hashed_keys: Vec<u64> = hashed[prefix..].iter().map(effect_key).collect();
+            sorted_keys.sort_unstable();
+            hashed_keys.sort_unstable();
+            assert_eq!(sorted_keys, hashed_keys, "round {round}");
+            let mut unique = hashed_keys.clone();
+            unique.dedup();
+            assert_eq!(
+                unique.len(),
+                hashed_keys.len(),
+                "round {round}: duplicates left"
+            );
+            assert_eq!(&hashed[..prefix], &original[..prefix], "prefix disturbed");
+        }
     }
 }

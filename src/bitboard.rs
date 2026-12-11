@@ -373,6 +373,47 @@ impl Bitboard1296 {
         }
     }
 
+    /// Return a new bitboard that is the OR of self and other.
+    ///
+    /// Used to build the combined occupancy once per evaluation so the king
+    /// mobility term can count free squares with a single pass instead of
+    /// materialising two per-colour intersections.
+    #[inline]
+    pub fn or_new(&self, other: &Bitboard1296) -> Bitboard1296 {
+        let mut out = Bitboard1296::new();
+        for i in 0..U64_COUNT {
+            out.words[i] = self.words[i] | other.words[i];
+        }
+        out
+    }
+
+    /// Popcount of `self & other`, without materialising the intersection.
+    ///
+    /// One pass loads both words, ANDs them and counts the set bits, instead
+    /// of writing a temporary bitboard (`and_new`) and reading it back for
+    /// `count()`. `king_safety` calls this on every static evaluation.
+    #[inline]
+    pub fn and_count(&self, other: &Bitboard1296) -> u32 {
+        let mut total = 0u32;
+        for i in 0..U64_COUNT {
+            total += (self.words[i] & other.words[i]).count_ones();
+        }
+        total
+    }
+
+    /// Popcount of `self & !other`, without materialising the result.
+    ///
+    /// `king_mobility` uses this to count the squares of a king's zone that
+    /// are free (not occupied by either side) in one pass.
+    #[inline]
+    pub fn and_not_count(&self, other: &Bitboard1296) -> u32 {
+        let mut total = 0u32;
+        for i in 0..U64_COUNT {
+            total += (self.words[i] & !other.words[i]).count_ones();
+        }
+        total
+    }
+
     /// Return a new bitboard that is the AND of self and other.
     ///
     /// This writes straight into the result instead of copying `self` and
@@ -789,6 +830,12 @@ impl Bitboard1296 {
 /// neither, so the old full-ray threat zone was wrong for both terms.
 pub struct ThreatZoneTable {
     pub zones: Vec<Bitboard1296>,
+    /// Inclusive range of `Bitboard1296::words` indices that each zone touches.
+    /// A radius-3 box spans only ~5-6 words of the 1296-bit board, so callers
+    /// can popcount just that slice instead of walking all words for every
+    /// king term (defender + mobility for both sides).
+    word_lo: Vec<u8>,
+    word_hi: Vec<u8>,
 }
 
 impl ThreatZoneTable {
@@ -797,6 +844,8 @@ impl ThreatZoneTable {
     /// so full-board rays are not meaningful mobility or "nearby" defenders.
     fn boxed(radius: i32) -> Self {
         let mut zones = Vec::with_capacity(NUM_SQUARES);
+        let mut word_lo = Vec::with_capacity(NUM_SQUARES);
+        let mut word_hi = Vec::with_capacity(NUM_SQUARES);
         for sq in 0..NUM_SQUARES {
             let mut bb = Bitboard1296::new();
             let r = sq_row(sq) as i32;
@@ -813,13 +862,28 @@ impl ThreatZoneTable {
                     }
                 }
             }
+            let lo = bb.words.iter().position(|&w| w != 0).unwrap_or(0);
+            let hi = bb.words.iter().rposition(|&w| w != 0).unwrap_or(0);
+            word_lo.push(lo as u8);
+            word_hi.push(hi as u8);
             zones.push(bb);
         }
-        ThreatZoneTable { zones }
+        ThreatZoneTable {
+            zones,
+            word_lo,
+            word_hi,
+        }
     }
 
     pub fn zone(&self, sq: usize) -> &Bitboard1296 {
         &self.zones[sq]
+    }
+
+    /// Inclusive word range touched by `sq`'s zone. Words outside it are zero
+    /// in the zone bitboard, so iterating only this slice is exact.
+    #[inline]
+    pub fn word_range(&self, sq: usize) -> (usize, usize) {
+        (self.word_lo[sq] as usize, self.word_hi[sq] as usize)
     }
 }
 
