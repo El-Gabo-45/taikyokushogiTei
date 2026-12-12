@@ -11,6 +11,13 @@
 #   scripts/pgo.sh                       # depths 4 and 5, target/pgo
 #   PGO_DIR=/tmp/pgo scripts/pgo.sh
 #   PGO_BENCH_ARGS="3 4" scripts/pgo.sh  # shallower, faster profile run
+#   PGO_NET=/path/to/network.tkn scripts/pgo.sh
+#
+# A net-attached search is part of the profile. Without it LLVM treats the
+# NNUE kernels as cold and the resulting binary is *slower* in real play
+# (measured +12.6 % instructions on a depth-4 search). PGO_NET selects the
+# network; when unset, the published name is picked up if present and
+# loadable, otherwise the NNUE run is skipped with a warning.
 #
 # The final binaries live in target/release (the instrumented ones are
 # overwritten). PGO changes performance only, never search behaviour: the
@@ -37,6 +44,17 @@ MERGED="$PGO_DIR/merged.profdata"
 # stack; depth 5 adds a deeper, narrower tree. Keep this bounded: the
 # instrumented binary is ~2-3x slower and every run writes profile data.
 PGO_BENCH_ARGS=${PGO_BENCH_ARGS:-"4 5"}
+
+# Network used for the NNUE part of the profile (see the header).
+PGO_NET=${PGO_NET:-}
+if [[ -z "$PGO_NET" ]]; then
+    for candidate in nets/experimental-v1.tkn nets/experimental-v1.tkn.zst; do
+        if [[ -f "$candidate" ]]; then
+            PGO_NET=$candidate
+            break
+        fi
+    done
+fi
 
 # Rust ships llvm-profdata with llvm-tools-preview inside the sysroot.
 find_profdata() {
@@ -82,6 +100,21 @@ echo "==> 2/4 collecting profiles (bench_fixed $PGO_BENCH_ARGS)"
 target/release/examples/bench_fixed $PGO_BENCH_ARGS >/dev/null
 # microbench covers the standalone component hot paths (apply/undo, move lists).
 target/release/examples/microbench >/dev/null
+
+if [[ -n "$PGO_NET" && -f "$PGO_NET" ]]; then
+    echo "==> profiling NNUE workload ($PGO_NET, depth 4)"
+    # A network from a different architecture is rejected at load time; probe
+    # first so a stale nets/ file cannot abort the whole PGO build.
+    if target/release/taikyokushogi-cli --net "$PGO_NET" --depth 1 --go >/dev/null 2>&1; then
+        target/release/taikyokushogi-cli --net "$PGO_NET" --depth 4 --go >/dev/null
+    else
+        echo "warning: $PGO_NET cannot be loaded by this build; skipping the" >&2
+        echo "         NNUE profile. Pass PGO_NET=<compatible.tkn> to include it." >&2
+    fi
+else
+    echo "warning: no NNUE network found; the PGO build will be slower with a" >&2
+    echo "         network attached. Set PGO_NET=<file.tkn|.tkn.zst> to include it." >&2
+fi
 
 shopt -s nullglob
 profraws=("$PROFILE_DIR"/*.profraw)

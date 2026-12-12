@@ -338,6 +338,12 @@ impl TtSnapshot {
             // hash: if it changed, the slot was overwritten mid-read and the
             // entry is treated as a miss.
             let stored = t[idx].load(Ordering::Acquire);
+            if stored == 0 {
+                // `store` always fills the first empty slot of a bucket and
+                // entries are never deleted, so a zero here means the rest of
+                // the bucket is empty too: stop instead of probing it.
+                break;
+            }
             if stored == hash {
                 let entry = tt_unpack(t[idx + 1].load(Ordering::Acquire));
                 if t[idx].load(Ordering::Relaxed) != stored {

@@ -20,30 +20,31 @@ use crate::types::{
 };
 use std::fmt::Write;
 
-/// Open-addressing `hash → occurrence-count` map for repetition tracking.
+/// Open-addressing `hash → occurrence-count` map, kept as the reference model
+/// for repetition tests.
 ///
-/// Keys are Zobrist position hashes, i.e. already uniformly distributed
-/// 64-bit values, so the key's own bits index the table — no separate mixing
-/// pass. Linear probing keeps the whole lookup a short walk over a contiguous
-/// `RepSlot` array, which measured noticeably cheaper than `std`'s hashbrown
-/// `SwissTable` control-byte scan on the search's per-move apply/undo path.
-///
-/// A slot with `count == 0` is empty; counts are always ≥ 1 for a stored key,
-/// so a zero count is an unambiguous sentinel even when the key itself is 0.
-/// Removals use backward-shift deletion to keep probe chains intact (a plain
-/// "mark empty" would strand keys that probed past the removed slot).
+/// Production code does not use it any more: `record_repetition` scans the
+/// live search path (bounded by `no_progress_plies`) instead, which avoids a
+/// random table probe on every apply *and* undo. This type stays compiled
+/// under `cfg(test)` so its unit tests keep pinning the exact semantics the
+/// old implementation had, and so a randomized board-level test can compare
+/// the path scan against a straightforward count.
+#[cfg(test)]
 #[derive(Clone, Default)]
 struct RepetitionMap {
     slots: Vec<RepSlot>,
     occupied: usize,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Default)]
 struct RepSlot {
     key: u64,
     count: u32,
 }
 
+#[cfg(test)]
+#[allow(dead_code)] // `clear` is only exercised indirectly by the board tests.
 impl RepetitionMap {
     /// Replace the table with `cap` empty slots and reinsert every live entry.
     fn grow_to(&mut self, cap: usize) {
@@ -200,18 +201,15 @@ pub struct Board {
     /// Incremental PSQT score from Black's perspective. Combines material,
     /// family weight, and zone bonuses. Makes `evaluate()` near O(1).
     pub psqt_score: i32,
-    // Undo stack
+    // Undo stack. Each entry also stores the parent position's hash (and the
+    // parent's repetition count), which is what makes repetition detection
+    // O(recent plies) instead of a hash-map probe per move.
     history: Vec<UndoInfo>,
-    /// How many times each position hash has occurred in the current game.
-    /// Used by `repetition_count()` and `repetition_reached()`. Kept in sync
-    /// with the applied-move stack by `apply_move()` / `undo_move()`; the
-    /// parent's cached count travels in each `UndoInfo`, so no parallel hash
-    /// stack (and no extra probe on undo) is needed.
-    repetition_counts: RepetitionMap,
-    /// Cached `repetition_counts[hash]`. The read path (`game_result`, called
-    /// at every node, and every candidate move's `repetition_reached`) must not
-    /// pay for a map lookup, so the count is maintained incrementally here and
-    /// only the apply/undo paths touch the map.
+    /// How many times the current position hash has occurred in the current
+    /// game, including the current occurrence. Read at every node through
+    /// `repetition_count()` / `repetition_reached()`; recomputed on apply by
+    /// scanning the path since the last irreversible move and restored from
+    /// `UndoInfo` on undo.
     current_repetition_count: u32,
     /// Optional NNUE network plus its incrementally-maintained accumulator
     /// (`Board::set_network`). `None` on the hand-crafted-eval path, which
@@ -245,7 +243,6 @@ impl Clone for Board {
             material_score: self.material_score,
             psqt_score: self.psqt_score,
             history: self.history.clone(),
-            repetition_counts: self.repetition_counts.clone(),
             current_repetition_count: self.current_repetition_count,
             cap_stack: self.cap_stack.clone(),
             nnue: self.nnue.clone(),
@@ -276,7 +273,6 @@ impl Board {
             material_score: self.material_score,
             psqt_score: self.psqt_score,
             history: Vec::new(),
-            repetition_counts: RepetitionMap::default(),
             current_repetition_count: 0,
             cap_stack: Vec::new(),
             nnue: self.nnue.as_ref().map(|st| Box::new(st.without_history())),
@@ -375,7 +371,6 @@ impl Board {
             material_score: 0,
             psqt_score: 0,
             history: Vec::new(),
-            repetition_counts: RepetitionMap::default(),
             current_repetition_count: 0,
             cap_stack: Vec::with_capacity(256),
             nnue: None,
@@ -397,7 +392,6 @@ impl Board {
         self.material_score = 0;
         self.psqt_score = 0;
         self.history.clear();
-        self.repetition_counts.clear();
         self.current_repetition_count = 0;
         self.cap_stack.clear();
         self.occupancy = [Bitboard1296::new(), Bitboard1296::new()];
@@ -800,12 +794,9 @@ impl Board {
             return false;
         };
 
-        // Pop repetition tracking for the position being undone. `self.hash`
-        // is still the child's hash here, and the parent's cached count was
-        // snapshotted in `undo`, so this needs no parallel history stack and
-        // no second map probe.
-        self.repetition_counts.decrement(self.hash);
-
+        // The parent's repetition count was snapshotted in `undo`, so undo
+        // only has to restore it; nothing to un-count. See `record_repetition`
+        // for why the count is derived from the live path instead of a map.
         self.hash = undo.hash;
         // Restore the cached count for the position we are returning to.
         self.current_repetition_count = undo.repetition_count;
@@ -975,19 +966,27 @@ impl Board {
         }
     }
 
-    // O(1) removal using piece_index
+    // O(1) removal using piece_index. This runs for every piece moved or
+    // captured, so the index bounds checks are pure overhead: squares come
+    // from the board and the colour is always 0 or 1.
     fn remove_sq_from_piece_list(&mut self, sq: usize, color: usize) {
-        let idx = self.piece_index[sq] as usize;
-        let len = self.piece_list_len[color];
-        if idx >= len {
-            return;
+        let c = color & 1;
+        debug_assert!(sq < NUM_SQUARES);
+        // SAFETY: `sq` is a board square and `c` is 0 or 1 (see above).
+        unsafe {
+            let idx = *self.piece_index.get_unchecked(sq) as usize;
+            let len = *self.piece_list_len.get_unchecked(c);
+            if idx >= len {
+                return;
+            }
+            let list = self.piece_list.get_unchecked_mut(c);
+            let last_sq = *list.get_unchecked(len - 1) as usize;
+            *list.get_unchecked_mut(idx) = last_sq as u16;
+            *self.piece_index.get_unchecked_mut(last_sq) = idx as u16;
+            *list.get_unchecked_mut(len - 1) = INVALID_SQ;
+            *self.piece_index.get_unchecked_mut(sq) = INVALID_SQ;
+            *self.piece_list_len.get_unchecked_mut(c) = len - 1;
         }
-        let last_sq = self.piece_list[color][len - 1] as usize;
-        self.piece_list[color][idx] = last_sq as u16;
-        self.piece_index[last_sq] = idx as u16;
-        self.piece_list[color][len - 1] = INVALID_SQ;
-        self.piece_index[sq] = INVALID_SQ;
-        self.piece_list_len[color] = len - 1;
     }
 
     fn remove_sq_from_royal_list(&mut self, sq: usize, color: usize) {
@@ -1004,13 +1003,18 @@ impl Board {
     }
 
     fn add_sq_to_piece_list(&mut self, sq: usize, color: usize) {
-        let idx = self.piece_list_len[color];
-        if idx >= MAX_PIECES_PER_SIDE {
-            return;
+        let c = color & 1;
+        debug_assert!(sq < NUM_SQUARES);
+        // SAFETY: `sq` is a board square and `c` is 0 or 1 (see above).
+        unsafe {
+            let idx = *self.piece_list_len.get_unchecked(c);
+            if idx >= MAX_PIECES_PER_SIDE {
+                return;
+            }
+            *self.piece_index.get_unchecked_mut(sq) = idx as u16;
+            *self.piece_list.get_unchecked_mut(c).get_unchecked_mut(idx) = sq as u16;
+            *self.piece_list_len.get_unchecked_mut(c) = idx + 1;
         }
-        self.piece_index[sq] = idx as u16;
-        self.piece_list[color][idx] = sq as u16;
-        self.piece_list_len[color] = idx + 1;
     }
 
     fn update_royal_status(&mut self, sq: usize, old_pt: u16, new_pt: u16, color: usize) {
@@ -1074,12 +1078,33 @@ impl Board {
         }
     }
 
-    /// Record the current position hash for repetition detection. Called
-    /// at the end of `apply_move`, `apply_igui` and `null_move`, and once
-    /// during `setup_initial` for the starting position.
+    /// Count how often the current position has occurred in the current game.
+    ///
+    /// Called at the end of `apply_move`, `apply_igui` and `null_move`, and
+    /// once while building the starting position.
+    ///
+    /// Instead of maintaining a global `hash -> count` map (one random probe
+    /// per apply *and* per undo, on a table that grows with the whole search),
+    /// this walks the undo stack backwards. Captures and promotions are
+    /// irreversible, so no earlier position can be equal to the current one
+    /// across them; `no_progress_plies` is exactly the number of plies since
+    /// the last such move, which bounds the walk to the recent tail of the
+    /// path. That tail is contiguous and cache-hot, and typical windows are a
+    /// handful of plies.
+    ///
+    /// The parent's count travels in `UndoInfo`, so undo is a plain restore.
     #[inline]
     pub fn record_repetition(&mut self) {
-        self.current_repetition_count = self.repetition_counts.increment(self.hash);
+        let hash = self.hash;
+        let window = (self.no_progress_plies as usize).min(self.history.len());
+        let start = self.history.len() - window;
+        let mut count = 1u32;
+        for undo in self.history[start..].iter().rev() {
+            if undo.hash == hash {
+                count += 1;
+            }
+        }
+        self.current_repetition_count = count;
     }
 
     /// How many times the current position (side to move included) has
@@ -1150,8 +1175,6 @@ impl Board {
 
     pub fn undo_null_move(&mut self) {
         if let Some(undo) = self.history.pop() {
-            // Pop repetition tracking for the null-move position.
-            self.repetition_counts.decrement(self.hash);
             self.hash = undo.hash;
             // Restore the cached count for the position we are returning to.
             self.current_repetition_count = undo.repetition_count;
@@ -1253,5 +1276,87 @@ mod repetition_map_tests {
         for k in 0..64 {
             assert_eq!(map.get(k), 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod repetition_tests {
+    use super::Board;
+    use crate::types::Move;
+
+    /// Reference count from the full live path (root included), independent
+    /// of the `no_progress_plies` window used by `record_repetition`. Across a
+    /// capture/promotion no two positions can be equal, so the full-path count
+    /// must agree with the windowed one.
+    fn reference_count(path: &[u64], hash: u64) -> u32 {
+        1 + path.iter().filter(|&&h| h == hash).count() as u32
+    }
+
+    #[test]
+    #[allow(clippy::cognitive_complexity)] // one linear scenario is clearer than split helpers
+    fn path_scan_matches_full_path_reference_over_random_walk() {
+        let mut board = Board::new();
+        board.setup_initial();
+        // Root hash is not on the undo stack; carry it in the reference path.
+        let mut path: Vec<u64> = vec![board.hash];
+        assert_eq!(board.repetition_count(), reference_count(&[], board.hash));
+
+        // Deterministic LCG so failures are reproducible.
+        let mut state = 0x0BAD_C0DE_1234_5678u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state
+        };
+
+        let mut applied: Vec<(u64, u32)> = Vec::new();
+        let mut saw_capture = false;
+        let mut saw_promotion = false;
+        for _ in 0..48 {
+            let moves = crate::movegen::generate_legal_moves(&board);
+            if moves.is_empty() {
+                break;
+            }
+            let mv: &Move = &moves[(next() as usize) % moves.len()];
+            if mv.captured_piece != 0 || mv.caps_value != 0 {
+                saw_capture = true;
+            }
+            if mv.promotion {
+                saw_promotion = true;
+            }
+            let parent_count = board.repetition_count();
+            board.apply_move(mv);
+            path.push(board.hash);
+            assert_eq!(
+                board.repetition_count(),
+                reference_count(&path[..path.len() - 1], board.hash),
+                "apply: path scan disagreed with full-path count"
+            );
+            applied.push((board.hash, parent_count));
+        }
+        assert!(saw_capture, "random walk never captured; weak test");
+        assert!(saw_promotion, "random walk never promoted; weak test");
+
+        // Undo must restore the parent counts exactly and stay consistent with
+        // the shrinking reference path.
+        while let Some((child_hash, parent_count)) = applied.pop() {
+            path.pop();
+            assert!(board.undo_move());
+            let Some(&root) = path.last() else {
+                panic!("root remains")
+            };
+            assert_eq!(board.hash, root);
+            assert_eq!(
+                board.repetition_count(),
+                parent_count,
+                "undo: restored count diverged for child {child_hash:#x}"
+            );
+            assert_eq!(
+                board.repetition_count(),
+                reference_count(&path[..path.len() - 1], board.hash)
+            );
+        }
+        assert_eq!(board.repetition_count(), 1);
     }
 }
