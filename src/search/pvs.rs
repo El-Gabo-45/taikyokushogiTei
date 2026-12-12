@@ -181,7 +181,18 @@ impl Ctx<'_> {
         if self.stop.load(Ordering::Relaxed) || self.node_limit_reached() {
             return true;
         }
-        self.deadline.is_some_and(|dl| Instant::now() >= dl)
+        if self.deadline.is_some_and(|dl| Instant::now() >= dl) {
+            // An expired wall-clock budget must be sticky. Otherwise every
+            // remaining move loop keeps calling the recursive search (which
+            // aborts only on its next 64-node clock sample), and a large
+            // 36×36 move list can spend seconds of extra work after the
+            // budget is gone. Publishing the stop flag makes `abort_requested`
+            // unwind those loops immediately, exactly as an external `stop`
+            // does. Fixed-depth searches have no deadline and are unaffected.
+            self.stop.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
     }
 
     /// Cheap abort test for per-move loops: the cooperative stop flag and the
@@ -1196,6 +1207,14 @@ mod tests {
         assert!(
             nodes > 1,
             "the node must have searched at least one move (nodes={nodes})"
+        );
+        assert!(
+            stop.load(Ordering::Relaxed),
+            "an expired deadline must publish the sticky stop flag"
+        );
+        assert!(
+            nodes <= 256,
+            "the abort must unwind the 36x36 move loops promptly (nodes={nodes})"
         );
         assert!(
             tt.probe(hash).is_none(),
