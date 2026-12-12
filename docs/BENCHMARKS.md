@@ -5,7 +5,9 @@
 Measured on the development machine (Intel Xeon E3-1230 V2, 4c/8t,
 16 GB RAM) with the release-mode benchmarks (`cargo run --release
 --example microbench` and `--example bench_fixed <depth>`). All search rows
-are **single-threaded** (`threads = 1`).
+are **single-threaded** (`threads = 1`); the
+[multi-core scaling](#multi-core-scaling-lazy-smp) subsection is the
+deliberate exception.
 
 Every figure is a median, not a single sample. Component rows are the median
 of five `microbench` invocations, and each invocation is itself the median of
@@ -379,6 +381,150 @@ transposition table; each worker rotates the root move ordering by its
 index, and the master adopts a worker's result when that worker completed
 a deeper iteration than the master did. Results with `threads > 1` are
 **not bit-reproducible**.
+
+### Multi-core scaling (Lazy SMP)
+
+Measured on 2026-12-12 on the same host as the single-thread numbers (Intel
+Xeon E3-1230 V2: 4 cores, 8 logical CPUs with SMT siblings 0/4, 1/5, 2/6,
+3/7, 3.3 GHz nominal; shared desktop, load average ~3.8). Every run is a
+fresh process, pinned with `taskset -c 0-7`, `production` config. Two
+protocols are reported: **fixed depth with no time limit** (the first four
+tables) and a **fixed 5 s budget** (the last table). The CLI chooses an
+adaptive default transposition-table size from free memory (128–256 MiB on
+this host); the fixed-time table pins `--hash 128` explicitly. Five rounds
+were run per setting with the thread order rotated each round; the tables
+give the median, with the min–max across the five samples in parentheses.
+`CPU-s` is `user + sys` from `/usr/bin/time`, `M NPS` is aggregate
+`nodes / wall`, and efficiency is `speedup / threads`. The deterministic
+`bench search` gate stays single-threaded; these runs are throughput
+measurements, not hashes.
+
+**Start position, hand-crafted eval, depth 4** (2,595,247 nodes at 1 thread):
+
+| Threads | Wall ms (min–max) | Nodes | M NPS | Speedup | Efficiency | CPU-s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2,919 (2,823–3,096) | 2,595,247 | 0.889 | 1.000 | 100 % | 2.93 |
+| 2 | 2,589 (2,524–2,611) | 4,634,069 | 1.790 | 1.127 | 56.4 % | 5.17 |
+| 4 | 2,267 (2,162–2,276) | 8,006,066 | 3.532 | 1.288 | 32.2 % | 9.03 |
+| 8 | 2,193 (2,172–2,362) | 8,444,048 | 3.850 | 1.331 | 16.6 % | 16.05 |
+
+**Start position, hand-crafted eval, depth 6** (13,901,476 nodes at 1 thread):
+
+| Threads | Wall ms (min–max) | Nodes | M NPS | Speedup | Efficiency | CPU-s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 22,243 (21,694–23,184) | 13,901,476 | 0.625 | 1.000 | 100 % | 22.24 |
+| 2 | 28,125 (26,707–29,285) | 30,648,635 | 1.090 | 0.791 | 39.5 % | 52.45 |
+| 4 | 21,956 (20,242–22,923) | 57,694,114 | 2.628 | 1.013 | 25.3 % | 83.05 |
+| 8 | 18,755 (17,247–20,770) | 59,227,401 | 3.158 | 1.186 | 14.8 % | 118.43 |
+
+**Midgame position 2 from [`src/bench_data.rs`](../src/bench_data.rs)**
+(24-ply random walk, Black to move), hand-crafted eval, depth 7
+(3,312,832 nodes at 1 thread):
+
+| Threads | Wall ms (min–max) | Nodes | M NPS | Speedup | Efficiency | CPU-s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6,854 (6,683–7,443) | 3,312,832 | 0.483 | 1.000 | 100 % | 6.86 |
+| 2 | 5,725 (5,532–6,516) | 5,507,707 | 0.962 | 1.197 | 59.9 % | 11.46 |
+| 4 | 7,112 (4,999–7,673) | 13,334,061 | 1.875 | 0.964 | 24.1 % | 28.35 |
+| 8 | 9,515 (8,174–12,178) | 21,274,002 | 2.236 | 0.720 | 9.0 % | 67.31 |
+
+**Start position, NNUE (`nets/tk-1m.tkn`), depth 4** (2,639,314 nodes at
+1 thread):
+
+| Threads | Wall ms (min–max) | Nodes | M NPS | Speedup | Efficiency | CPU-s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 10,524 (10,522–10,637) | 2,639,314 | 0.251 | 1.000 | 100 % | 10.60 |
+| 2 | 9,691 (9,557–9,774) | 4,818,237 | 0.497 | 1.086 | 54.3 % | 19.41 |
+| 4 | 8,810 (8,747–8,955) | 8,651,495 | 0.982 | 1.195 | 29.9 % | 35.23 |
+| 8 | 13,372 (13,254–13,538) | 14,896,322 | 1.114 | 0.787 | 9.8 % | 95.80 |
+
+**Start position, hand-crafted eval, fixed 5,000 ms budget, 128 MiB TT**
+(no depth limit; nodes are the total work completed in the budget):
+
+| Threads | Wall ms | Nodes | M NPS | Node speedup | Efficiency | CPU-s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4,999 | 4,589,448 | 0.918 | 1.00× | 100 % | 5.00 |
+| 2 | 4,999 | 8,671,308 | 1.735 | 1.89× | 94.5 % | 9.99 |
+| 4 | 4,999 | 15,926,844 | 3.186 | 3.47× | 86.8 % | 19.94 |
+| 8 | 4,999 | 18,554,246 | 3.712 | 4.04× | 50.5 % | 36.61 |
+
+These figures use the corrected time-management path: an expired wall-clock
+deadline now publishes the cooperative stop flag, so the per-move loops
+unwind immediately. Before that fix the same 5 s command could overshoot by
+1–4 s on this 36×36 board (the extra nodes inflated the one-worker sample);
+every run above stopped at 4,999–5,000 ms.
+
+A `debug search 8` trace (one sample per thread count, so treat it as
+indicative) shows how the gains move with depth: eight workers finished
+depth 4 in 2.3 s versus 3.1 s and depth 7 in 31 s versus 53 s (a worker had
+already filled the depth-7 tree while the master was still at depth 6). In
+that same trace the depth-6 iteration was *slower* (28.8 s versus 22.9 s
+cumulative) — the opposite of the five-round median above, which is exactly
+why the conclusions use medians and a fresh process per sample.
+
+What the data says:
+
+* **Aggregate throughput scales; single-search wall time does not.** Four
+  physical cores give 3.9–4.2× the total nodes per second at fixed depth and
+  3.47× the work in a fixed 5 s budget. But the wall-clock speedup of one
+  *fixed-depth* search is much smaller: 1.29–1.33× at depth 4 with the
+  hand-crafted evaluator, 1.20× with NNUE, and 1.20× on the midgame
+  position. The shared TT helps, but everyone still walks the same tree.
+* **Fixed-depth timing is the worst case for Lazy SMP.** Every worker runs
+  the same deepening loop capped at the same depth, the master stops only
+  when *its own* iteration completes, and `adopt_deeper_worker_result`
+  accepts only a strictly deeper result — impossible when no worker may pass
+  depth D. A worker that finishes first therefore cannot hand its result to
+  the master; its only contribution is TT entries, which do help but far
+  less than the duplicated tree costs. The depth-6 two-worker regression
+  (0.79×) is the extreme case: the master still needs its own 13.9 M-node
+  tree while sharing bandwidth with a duplicate search. Time-limited play is
+  the fairer scaling measurement.
+* **SMT adds little, and can hurt.** 8 logical threads on 4 cores are only
+  ~1.19–1.33× faster at fixed depth 4/6 on the start position, and actively
+  regress on the midgame position (0.72×) and with NNUE (0.79×): the
+  hyperthreads share execution units and memory bandwidth, and the 36×36
+  board already stresses the caches. Placement matters a lot: two workers
+  forced onto the siblings 0/4 took 42.6 s at depth 6, versus 29.1 s on
+  separate physical cores 0/1 and 23.3 s for one worker; `taskset -c 0-7`
+  measured 28.0 s, so the default placement was already the good one. The
+  two-worker regression is therefore contention, not misplacement.
+* **The engine is bandwidth/cache-bound under SMT.** Eight workers burn 7.3×
+  the CPU-seconds of one for 4.04× the fixed-time nodes (50.5 % efficiency),
+  and 5.3–5.5× for at most 1.33× fixed-depth wall speedup. Per-thread node
+  counts fall as workers overlap (at depth 4, 8.4 M total nodes with 8
+  threads is only 3.3× the single-thread tree), so much of the extra CPU time
+  is redundant work plus cache/TT traffic.
+* **Scores, not just moves, need care.** At the 5 s budget every thread count
+  returned `f34f10`, but one worker scored 26068 while 2–8 scored 43650 at
+  the same nominal depth: history and TT state change which moves selective
+  pruning drops, so fixed-depth scores are not comparable across thread
+  counts. At fixed depth 4 every configuration returned `f34f10` (19030),
+  but at depth 6 the 1-thread search returned `r33r4` (1507) while 4 and 8
+  threads returned `r33r3` (28337). That is why the golden hashes above are
+  single-threaded only.
+* **Practical setting on this host:** for time-limited play, 2–4 workers are
+  the safest choice; in the 5 s test four workers did 3.47× the work of one
+  and eight added 16 % on top of that, at roughly 1.8× the CPU. For
+  fixed-depth tests use one worker: extra threads can make the reported time
+  worse and change the score. The engine default stays at 1 worker because
+  that is the reproducible configuration; raise it per call when
+  time-to-depth matters, and re-measure on hosts with more physical cores or
+  no SMT.
+
+Reproduce with, for example:
+
+```bash
+# one interleaved round of 1/2/4/8 workers, hand-crafted eval, start position;
+# repeat five times, rotating the order to cancel host drift
+for j in 1 2 4 8; do
+  taskset -c 0-7 ./target/release/taikyokushogi-cli --net none -j "$j" -d 4 --go
+done
+# NNUE at depth 4, one worker count at a time
+taskset -c 0-7 ./target/release/taikyokushogi-cli --net nets/tk-1m.tkn -j 4 -d 4 --go
+# fixed 5 s budget (no depth cap) to measure completed work, not time-to-depth
+taskset -c 0-7 ./target/release/taikyokushogi-cli --net none -j 4 -d 64 -t 5000 --go
+```
 
 ## Strength testing
 
