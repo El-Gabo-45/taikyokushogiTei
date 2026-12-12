@@ -64,8 +64,12 @@ interchangeable:
 
 * **Retired instructions** (`perf stat -e instructions` on the deterministic
   `bench_fixed` workload) is the metric used to decide whether a change is
-  kept. On the development host repeated runs spread by at most ~±0.05 %, so
-  an instruction delta below ~0.2 % is treated as noise.
+  kept. Inside one `perf stat -r N` invocation the estimate is stable to
+  ~±0.05 %, but the same binary can drift by up to ~0.5 % between sessions
+  with host load. Builds are therefore preserved and compared **alternated in
+  one loop**, and a change is judged by the median of the paired ratios, not
+  by two absolute means; an interleaved delta below ~0.2 % is treated as
+  noise.
 * **Wall time / cycles** is what the table above reports, but on a shared host
   cycle counts vary by several percent between runs (scheduler and sibling
   hyperthread effects). A change is only called a cycle win when every paired
@@ -93,8 +97,13 @@ perf stat -e instructions -r 5 -- ./target/release/examples/bench_fixed 4
 `bench_fixed 4` searches 2,595,247 nodes from the initial position; the
 four-position CLI benchmark searches 2,617,202 nodes at depth 4. The
 instruction deltas quoted below are means of 4–5 `perf stat` runs of
-`bench_fixed 4`; ± figures, where quoted, are the spreads `perf stat -r`
-reports for that pair.
+`bench_fixed 4`, or interleaved paired ratios where explicitly stated; ±
+figures, where quoted, are the spreads `perf stat -r` reports for that pair.
+
+Both benches run with the **hand-crafted evaluator**: `bench_fixed` and
+`bench search` build their own boards and never attach a network, so the
+golden hashes do not exercise the NNUE kernels. NNUE costs are measured
+separately, with an explicit `--net` search.
 
 ### What made these numbers
 
@@ -125,6 +134,16 @@ The component rows include the recent SIMD and movegen work:
   replaced it. The promotion-zone / farthest-rank tables are compile-time
   `const` arrays instead of `OnceLock`s, removing an atomic load from every
   emitted move.
+* The three ray walkers no longer build a checked `&ray[..limit]` subslice:
+  the `(start, len)` invariant of `RayTable::new` is asserted in debug and the
+  slice is taken unchecked. Move order and contents are unchanged: −1.46 %
+  instructions (20.979 → 20.673 B, n = 5).
+* Each flat template now carries its `(dr, dc)` jump offsets next to the
+  delta codes, so `jump_dest` no longer reloads the 49-byte `JUMP_DELTA`
+  table: −0.63 % instructions (20.673 → 20.542 B, n = 5); the template grows
+  32 B (+32 KiB for the 1,024 templates). An interleaved A/B of the preserved
+  binaries confirms the pair at −2.1 % (21.108 → 20.655 B, 3 pairs), with
+  both golden hashes unchanged.
 * The range-capture generator takes its stage (all / captures / quiets) as a
   const generic parameter instead of a runtime enum, and the forced-promotion
   test checks the per-piece constant before loading the farthest-rank table.
@@ -186,6 +205,49 @@ spread (median 2,943 ms versus 2,917 ms for the previous build, with the two
 builds trading places across the five rounds). That matches its cycle samples,
 which were also flat.
 
+### Build-level round: bounds checks, jump deltas and PGO
+
+Two movegen changes and the build-level measurements from the 2026-12-11
+round (command lines, hashes and the full diagnostics are in
+[PERF_PLAN.md](PERF_PLAN.md)). All rows are interleaved A/Bs of preserved
+binaries, so host drift cancels:
+
+| Pair | Instructions | Δ | Time |
+| --- | ---: | ---: | ---: |
+| baseline → unchecked ray subslices + template jump deltas | 21.108 → 20.655 B | −2.1 % | flat |
+| same tree → PGO (bench-only profile) | 20.655 → 19.268 B | −6.7 % | −6.2 % |
+| same tree → PGO (bench + NNUE profile), classical bench | — | ≈ −6.1 % vs no PGO | — |
+| NNUE depth-4 search, no PGO → bench+NNUE PGO | 69.63 → 67.35 B | −3.3 % | −4.2 % (cycles) |
+
+Both golden hashes are unchanged in all four builds. The NNUE comparison is
+why the PGO profile now includes a network run: a bench-only profile makes
+the NNUE path *slower* (+12.6 % instructions, 78.38 B), because LLVM sees the
+network kernels as cold. The NNUE row is measured with
+`taikyokushogi-cli --net nets/tk-1m.tkn --depth 4 --go` (2,639,314 nodes,
+`e34f33`, identical in every build).
+
+### Hot-path round: unchecked accessors, path repetition and TT early exit
+
+The 2026-12-12 round (details in §5 of
+[PERF_PLAN.md](PERF_PLAN.md)). Same protocol: preserved binaries, interleaved
+pairs, median paired ratio, both golden hashes re-checked on every build.
+
+| Step | Instructions | Δ |
+| --- | ---: | ---: |
+| §1 build (ray walk + jump deltas) | 20.663 B | — |
+| path-scan repetition instead of a hash-map probe per apply/undo | 20.524 B | −0.70 % |
+| drop dead compact-list skips in the generators | 20.230 B | −1.44 % |
+| unchecked template lookup | 20.055 B | −0.86 % |
+| unchecked cell reads in the generators | 19.578 B | −2.42 % |
+| piece list iterated as a slice | 19.528 B | −0.21 % |
+| TT probe stops at the bucket's first empty slot | 19.482 B | −0.25 % |
+| unchecked piece-list add/remove | 19.317 B | −0.84 % |
+| **cumulative (median of 5 pairs)** | **19.310 B** | **−6.5 %** |
+
+`perft(2) = 261150`, `perft(3) = 143266370`, `stress_undo` reports
+`mismatches=0`, and the release test suite passes. Time stayed inside the
+run-to-run spread, so the table is an instruction result only.
+
 ### Measured and rejected
 
 Negative results are kept on the record so they are not retried blind. All
@@ -215,6 +277,16 @@ figures are `bench_fixed 4` instruction counts unless stated otherwise.
   more than 90 % of slider rays are blocked on their first square, so
   maintaining four line masks per apply/undo would cost more than the scans
   it replaces.
+* **Unchecked cell access inside `apply_move` / `undo_move`.** Removing the
+  bounds checks with `get_unchecked` there measured **+0.9 %** instructions
+  (19.572 → 19.748 B, n = 7); LLVM already handles the loop-carried indices,
+  and the unsafe accessors only constrain aliasing. Reverted.
+* **Unchecked range-capture destination read/write** measured +0.15 %, and
+  **unchecked royal-list/occupancy arrays** in apply/undo +0.65 % (an
+  occupancy-only variant was neutral at +0.02 %). Reverted.
+* **Hoisting the `JUMP_VALID` mask load** out of the jump-atom loop and
+  computing destinations inline was neutral to slightly worse (+0.04 %), so
+  `jump_dest` keeps its current shape.
 
 Reproduce with:
 
@@ -244,27 +316,45 @@ cargo run --release --example bench_nps          # full component + NPS report
 ### Profile-guided optimization (PGO)
 
 `make pgo` produces a profile-guided release build. It instruments the engine,
-runs `bench_fixed` (depths 4 and 5) plus the component microbenchmark, merges
-the LLVM profiles, and rebuilds with `-Cprofile-use`. The result is a normal
-`target/release` binary with the hot movegen/search/eval branches laid out for
-the real workload; search behaviour—and therefore the bench golden hash—is
-unchanged.
+runs `bench_fixed` (depths 4 and 5), the component microbenchmark and—when a
+network is available—a net-attached depth-4 search, merges the LLVM profiles,
+and rebuilds with `-Cprofile-use`. The result is a normal `target/release`
+binary with the hot movegen/search/eval branches laid out for the real
+workload; search behaviour—and therefore the bench golden hash—is unchanged.
 
 ```bash
 rustup component add llvm-tools-preview
 make pgo                                  # PGO_DIR=target/pgo, PGO_BENCH_ARGS="4 5"
+make pgo PGO_NET=/path/to/network.tkn     # explicit network for the NNUE samples
 make pgo PGO_BENCH_ARGS="3 4" PGO_DIR=/tmp/pgo
 scripts/pgo.sh                            # same, without make
 ```
 
-PGO is opt-in: the portable and SIMD build profiles above remain the shipped
-defaults. On the revision where it was measured, PGO cut `bench_fixed`
-depth-4 time about 14 % versus the same source built without it (≈5.21 s vs
-≈5.94 s on one pinned core), with an identical bench hash. Both absolute
-values come from that older, slower tree, so only the ratio carries over.
-Compare component timings with `make bench-ab A=/tmp/plain-microbench
+The network run is not optional in spirit: a profile collected only from the
+classical bench marks the NNUE kernels as cold, and the resulting binary is
+**slower** in real play. Measured on 2026-12-11, the bench-only profile cost
++12.6 % instructions on the depth-4 NNUE search (78.38 B versus 69.63 B for
+the same tree without PGO), while a profile that also includes one
+net-attached search cut it to 67.35 B (−3.3 %) and cost only +0.7 % on the
+classical bench relative to the bench-only profile. `scripts/pgo.sh` uses
+`PGO_NET`, else `nets/experimental-v1.tkn[.zst]`, and probe-loads the file
+before profiling: a network that fails the engine's architecture check, or a
+missing file, produces a warning and a classical-only profile instead of
+aborting the build.
+
+On the classical bench, PGO cut `bench_fixed 4` from 20.655 B to 19.268 B
+instructions (−6.7 %, five interleaved pairs, all lower), cycles by 6.4 % and
+depth-4 time by 6.2 % (seven interleaved pairs, all faster), with both golden
+hashes identical. PGO is opt-in: the instrumented build takes 2–3 minutes, is
+not bit-reproducible, and the portable and SIMD build profiles above remain
+the shipped defaults. Compare component timings with
+`make bench-ab A=/tmp/plain-microbench
 B=target/release/examples/microbench BENCH_CPU=2`, or run `bench_fixed` from
 both builds and compare its `time=` fields.
+
+The BOLT check on top of PGO (viable, but instruction-neutral over PGO,
+so not shipped), the counter/TT/buffer diagnostics and the ranked next steps
+are in [PERF_PLAN.md](PERF_PLAN.md).
 
 Every depth from 1 upward runs a real alpha-beta search: the old depth≤3
 material-delta shortcut (which made shallow depths equivalent to depth 1)

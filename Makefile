@@ -506,17 +506,20 @@ bench-native:
 	$(MAKE) bench-stat BENCH_RUSTFLAGS="-C target-cpu=native"
 
 # ── Profile-guided optimization ─────────────────────────────────
-# Two-stage build: instrument, run a deterministic search workload, merge the
-# profiles and rebuild with -Cprofile-use.  PGO changes code layout only, so
-# the bench hash must stay identical.  Requires:
+# Two-stage build: instrument, run a deterministic search workload (plus a
+# net-attached search when PGO_NET or a loadable nets/experimental-v1.tkn is
+# available), merge the profiles and rebuild with -Cprofile-use.  PGO changes
+# code layout only, so the bench hash must stay identical.  Requires:
 #   rustup component add llvm-tools-preview
 #   make pgo                 # PGO_DIR=target/pgo, depths 4 and 5
 #   make pgo PGO_BENCH_ARGS="3 4"
+#   make pgo PGO_NET=/path/to/network.tkn   # profile the NNUE path too
 PGO_DIR ?= target/pgo
 PGO_BENCH_ARGS ?= 4 5
 
 pgo:
-	PGO_DIR="$(PGO_DIR)" PGO_BENCH_ARGS="$(PGO_BENCH_ARGS)" bash scripts/pgo.sh
+	PGO_DIR="$(PGO_DIR)" PGO_BENCH_ARGS="$(PGO_BENCH_ARGS)" \
+	PGO_NET="$(PGO_NET)" bash scripts/pgo.sh
 
 # ── Benchmark statistics / A/B ──────────────────────────────────
 # Repeat a release example and report median/min/max per metric (a single run

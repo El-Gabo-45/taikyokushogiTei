@@ -42,7 +42,7 @@ use std::sync::OnceLock;
 const MAX_JUMP_DELTAS: usize = 32;
 const MAX_SLIDES: usize = 10;
 
-/// Side of the 7×7 delta grid used by [`JUMP_DESTS`]. Taikyoku jump atoms
+/// Side of the 7×7 delta grid used by [`JUMP_VALID`]. Taikyoku jump atoms
 /// reach up to three files/ranks (e.g. the knight-like `(1, 2)` and
 /// `(3, 3)` jumps), so the grid covers `dr, dc ∈ [-3, 3]`:
 /// `(dr + 3) * GRID + (dc + 3)`.
@@ -53,7 +53,7 @@ const DELTA_OFFSET: i32 = 3;
 ///
 /// The movement database never exceeds a Chebyshev distance of three (the
 /// largest jump atom is `(3, 3)`). Asserting here keeps a future out-of-range
-/// atom from silently indexing the wrong square's slice of [`JUMP_DESTS`];
+/// atom from silently indexing the wrong square's slice of [`JUMP_VALID`];
 /// this runs once while the templates are built.
 #[inline]
 const fn delta_code(dr: i32, dc: i32) -> u8 {
@@ -112,14 +112,91 @@ static JUMP_DELTA: [i8; DELTA_GRID * DELTA_GRID] = const {
     delta
 };
 
-/// Destination of a jump from `sq` with `code`, or `None` if it leaves the
-/// board.
+/// Destination of a jump from `sq` with `code` and its precomputed `delta`,
+/// or `None` if it leaves the board.
 #[inline]
-fn jump_dest(sq: usize, code: u8) -> Option<usize> {
+fn jump_dest(sq: usize, code: u8, delta: i8) -> Option<usize> {
     if JUMP_VALID[sq] & (1u64 << code) == 0 {
         return None;
     }
-    Some((sq as isize + isize::from(JUMP_DELTA[code as usize])) as usize)
+    Some((sq as isize + isize::from(delta)) as usize)
+}
+
+/// Read a board cell without the per-access bounds check.
+///
+/// Every square handled by the generators is either a table entry (ray /
+/// jump destination) or comes from the compact piece list, so it is always
+/// `< NUM_SQUARES`; the check is pure overhead in the hottest loops.
+#[allow(clippy::inline_always)] // tiny hot-path accessor: force-inline is the point.
+#[inline(always)]
+pub(crate) fn cell_at(board: &Board, sq: usize) -> Cell {
+    debug_assert!(sq < crate::types::NUM_SQUARES);
+    // SAFETY: callers only pass board squares (see the contract above).
+    unsafe { *board.cells.get_unchecked(sq) }
+}
+
+/// The moving side's compact piece-square list, as a slice.
+///
+/// Iterating the slice lets the generator avoid an indexed bounds check per
+/// piece; `piece_list_len` is maintained ≤ `MAX_PIECES_PER_SIDE` by
+/// apply/undo and the side is always 0 or 1.
+#[allow(clippy::inline_always)] // tiny hot-path accessor: force-inline is the point.
+#[inline(always)]
+pub(crate) fn moving_piece_list(board: &Board, color: u8) -> &[u16] {
+    let c = color as usize & 1;
+    // SAFETY: `c` is 0 or 1 and the prefix length is the maintained list len.
+    unsafe {
+        board
+            .piece_list
+            .get_unchecked(c)
+            .get_unchecked(..*board.piece_list_len.get_unchecked(c))
+    }
+}
+
+/// Bounds-check-free `(piece, color)` template lookup.
+///
+/// The template table has one entry per piece ID (0..=511) and the side to
+/// move is always 0 or 1, so both indices are in range by construction.
+#[allow(clippy::inline_always)] // tiny hot-path accessor: force-inline is the point.
+#[inline(always)]
+pub(crate) fn template_for(t: &[[Template; 2]], pt: u16, color: u8) -> &Template {
+    debug_assert!((pt as usize) < t.len());
+    // SAFETY: see the contract above.
+    unsafe {
+        t.get_unchecked(pt as usize)
+            .get_unchecked(color as usize & 1)
+    }
+}
+
+/// Jump atoms of a template without the slice bounds checks that the compiler
+/// cannot prove away from the `u8` count fields.
+#[allow(clippy::inline_always)] // tiny hot-path accessor: force-inline is the point.
+#[inline(always)]
+fn jump_atoms(t: &Template) -> (&[u8], &[i8]) {
+    let n = t.n_jumps as usize;
+    debug_assert!(n <= MAX_JUMP_DELTAS);
+    // SAFETY: `build_template` never stores more than MAX_JUMP_DELTAS atoms.
+    unsafe { (t.jumps.get_unchecked(..n), t.jump_deltas.get_unchecked(..n)) }
+}
+
+/// Slide atoms of a template, with the same unchecked-slice rationale.
+#[allow(clippy::inline_always)] // tiny hot-path accessor: force-inline is the point.
+#[inline(always)]
+fn slide_atoms(t: &Template) -> &[(u8, u8)] {
+    let n = t.n_slides as usize;
+    debug_assert!(n <= MAX_SLIDES);
+    // SAFETY: `build_template` never stores more than MAX_SLIDES atoms.
+    unsafe { t.slides.get_unchecked(..n) }
+}
+
+/// Store a jump atom as both its validation code and its square offset, so
+/// the hot generator reads the offset from the template instead of the
+/// 49-byte global table.
+#[inline]
+fn set_jump(t: &mut Template, ti: usize, dr: i32, dc: i32) {
+    let code = delta_code(dr, dc);
+    t.jumps[ti] = code;
+    t.jump_deltas[ti] = JUMP_DELTA[code as usize];
 }
 
 /// Flat movement template per (`piece_type`, color). Only valid for pieces
@@ -129,6 +206,8 @@ fn jump_dest(sq: usize, code: u8) -> Option<usize> {
 pub struct Template {
     /// Delta codes (see [`delta_code`]) for non-sliding destinations.
     pub jumps: [u8; MAX_JUMP_DELTAS],
+    /// Square offset (`dr * BOARD_SIZE + dc`) for each entry of `jumps`.
+    pub jump_deltas: [i8; MAX_JUMP_DELTAS],
     pub n_jumps: u8,
     pub slides: [(u8, u8); MAX_SLIDES],
     pub n_slides: u8,
@@ -145,6 +224,7 @@ pub struct Template {
 const fn empty_template() -> Template {
     Template {
         jumps: [0; MAX_JUMP_DELTAS],
+        jump_deltas: [0; MAX_JUMP_DELTAS],
         n_jumps: 0,
         slides: [(0, 0); MAX_SLIDES],
         n_slides: 0,
@@ -182,7 +262,7 @@ fn add_area_jumps(t: &mut Template, mv: &Movement, ti: &mut usize) {
             if *ti >= MAX_JUMP_DELTAS {
                 break;
             }
-            t.jumps[*ti] = delta_code(i32::from(dr), i32::from(dc));
+            set_jump(t, *ti, i32::from(dr), i32::from(dc));
             *ti += 1;
         }
     }
@@ -200,7 +280,7 @@ fn build_template(mv: &Movement, color: u8) -> Template {
             break;
         }
         let (dr, dc) = (jdr * flip, jdc * flip);
-        t.jumps[ti] = delta_code(i32::from(dr), i32::from(dc));
+        set_jump(&mut t, ti, i32::from(dr), i32::from(dc));
         ti += 1;
     }
 
@@ -208,7 +288,7 @@ fn build_template(mv: &Movement, color: u8) -> Template {
     for &(dir, max_range) in &mv.slides {
         if max_range == 1 && ti < MAX_JUMP_DELTAS {
             let (dr, dc) = get_deltas(dir as usize, color);
-            t.jumps[ti] = delta_code(dr, dc);
+            set_jump(&mut t, ti, dr, dc);
             ti += 1;
         }
     }
@@ -368,11 +448,12 @@ impl CaptureGen<'_> {
     /// Flat template: jumps/steps/area, sliders and igui.
     fn flat(&mut self, sq: usize, pt: u16, color: u8, tmpl: &Template) {
         // Jumps/steps/area: only capture if target is an enemy piece.
-        for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
-            let Some(nsq) = jump_dest(sq, code) else {
+        let (codes, deltas) = jump_atoms(tmpl);
+        for (&code, &delta) in codes.iter().zip(deltas) {
+            let Some(nsq) = jump_dest(sq, code, delta) else {
                 continue;
             };
-            let target = self.board.cells[nsq];
+            let target = cell_at(self.board, nsq);
             if target != EMPTY_CELL && cell_color(target) != color {
                 push_move(
                     self.moves,
@@ -388,7 +469,7 @@ impl CaptureGen<'_> {
         }
 
         // Sliders: walk rays (occupancy-dependent blocking).
-        for &(dir, max_range) in &tmpl.slides[..tmpl.n_slides as usize] {
+        for &(dir, max_range) in slide_atoms(tmpl) {
             walk_ray_captures(
                 RayCtx {
                     board: self.board,
@@ -407,7 +488,7 @@ impl CaptureGen<'_> {
         if tmpl.has_igui {
             for d in 0..NUM_DIRS {
                 if let Some(nsq) = step_sq(sq, d, color) {
-                    let target = self.board.cells[nsq];
+                    let target = cell_at(self.board, nsq);
                     if target != EMPTY_CELL && cell_color(target) != color {
                         push_move_igui(
                             self.moves,
@@ -429,7 +510,6 @@ impl CaptureGen<'_> {
 pub fn generate_captures_bb_into(moves: &mut Vec<crate::types::Move>, board: &Board) {
     moves.clear();
     let color = board.side_to_move;
-    let c = color as usize;
     let mut cg = CaptureGen {
         board,
         templates: templates(),
@@ -438,18 +518,19 @@ pub fn generate_captures_bb_into(moves: &mut Vec<crate::types::Move>, board: &Bo
         moves,
     };
 
-    for i in 0..board.piece_list_len[c] {
-        let sq = board.piece_list[c][i] as usize;
-        if sq == INVALID_SQ as usize {
-            continue;
-        }
-        let cell = board.cells[sq];
-        if cell == EMPTY_CELL {
-            continue;
-        }
+    for &sq16 in moving_piece_list(board, color) {
+        let sq = sq16 as usize;
+        // The piece list is compact by construction: `piece_list_len` excludes
+        // the `INVALID_SQ` tail left by swap-remove, and every live entry names
+        // a non-empty cell. The old defensive skips here were dead work on
+        // every node; keep them as assertions and index the table directly.
+        debug_assert_ne!(sq, INVALID_SQ as usize);
+        let cell = cell_at(board, sq);
+        debug_assert_ne!(cell, EMPTY_CELL);
         let pt = cell_piece(cell);
+        debug_assert!((pt as usize) < 512);
         let start = cg.moves.len();
-        let tmpl = &cg.templates[(pt as usize).min(511)][color as usize];
+        let tmpl = template_for(cg.templates, pt, color);
 
         if !tmpl.valid {
             cg.special(sq, pt, color, start);
@@ -518,9 +599,11 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     } else {
         (max_range as usize).min(ray.len())
     };
-    for &rsq_raw in &ray[..limit] {
+    debug_assert!(limit <= ray.len());
+    // SAFETY: `limit` never exceeds `ray.len()` (see above).
+    for &rsq_raw in unsafe { ray.get_unchecked(..limit) } {
         let rsq = rsq_raw as usize;
-        let target = board.cells[rsq];
+        let target = cell_at(board, rsq);
         if target == EMPTY_CELL {
             // Quiet move: the quiet stage generates it (including promotions).
             continue;
@@ -545,11 +628,12 @@ fn walk_ray_captures(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 /// igui moves into `moves` using the flat template `tmpl`.
 pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
-    for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
-        let Some(nsq) = jump_dest(sq, code) else {
+    let (codes, deltas) = jump_atoms(tmpl);
+    for (&code, &delta) in codes.iter().zip(deltas) {
+        let Some(nsq) = jump_dest(sq, code, delta) else {
             continue;
         };
-        let target = board.cells[nsq];
+        let target = cell_at(board, nsq);
         if target == EMPTY_CELL {
             push_move(
                 moves,
@@ -575,7 +659,7 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
         }
     }
 
-    for &(dir, max_range) in &tmpl.slides[..tmpl.n_slides as usize] {
+    for &(dir, max_range) in slide_atoms(tmpl) {
         walk_ray(
             RayCtx {
                 board,
@@ -593,7 +677,7 @@ pub fn fast_piece(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     if tmpl.has_igui {
         for d in 0..NUM_DIRS {
             if let Some(nsq) = step_sq(sq, d, color) {
-                let target = board.cells[nsq];
+                let target = cell_at(board, nsq);
                 if target != EMPTY_CELL && cell_color(target) != color {
                     push_move_igui(
                         moves,
@@ -668,9 +752,11 @@ fn walk_ray(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     } else {
         (max_range as usize).min(ray.len())
     };
-    for &rsq_raw in &ray[..limit] {
+    debug_assert!(limit <= ray.len());
+    // SAFETY: `limit` never exceeds `ray.len()` (see above).
+    for &rsq_raw in unsafe { ray.get_unchecked(..limit) } {
         let rsq = rsq_raw as usize;
-        let target = board.cells[rsq];
+        let target = cell_at(board, rsq);
         if target == EMPTY_CELL {
             push_move(
                 moves,
@@ -719,9 +805,11 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     } else {
         (max_range as usize).min(ray.len())
     };
-    for &rsq_raw in &ray[..limit] {
+    debug_assert!(limit <= ray.len());
+    // SAFETY: `limit` never exceeds `ray.len()` (see above).
+    for &rsq_raw in unsafe { ray.get_unchecked(..limit) } {
         let rsq = rsq_raw as usize;
-        let target = board.cells[rsq];
+        let target = cell_at(board, rsq);
         if target == EMPTY_CELL {
             push_move(
                 moves,
@@ -748,11 +836,12 @@ fn walk_ray_quiets(ctx: RayCtx<'_>, moves: &mut Vec<crate::types::Move>) {
 pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) {
     let (board, sq, pt, color, tmpl, rt) = (ctx.board, ctx.sq, ctx.pt, ctx.color, ctx.tmpl, ctx.rt);
     // Jumps/steps/area: only quiet when target is empty.
-    for &code in &tmpl.jumps[..tmpl.n_jumps as usize] {
-        let Some(nsq) = jump_dest(sq, code) else {
+    let (codes, deltas) = jump_atoms(tmpl);
+    for (&code, &delta) in codes.iter().zip(deltas) {
+        let Some(nsq) = jump_dest(sq, code, delta) else {
             continue;
         };
-        let target = board.cells[nsq];
+        let target = cell_at(board, nsq);
         if target == EMPTY_CELL {
             push_move(
                 moves,
@@ -768,7 +857,7 @@ pub fn fast_piece_quiets(ctx: FastCtx<'_>, moves: &mut Vec<crate::types::Move>) 
     }
 
     // Sliders: walk rays, stop at first occupancy.
-    for &(dir, max_range) in &tmpl.slides[..tmpl.n_slides as usize] {
+    for &(dir, max_range) in slide_atoms(tmpl) {
         walk_ray_quiets(
             RayCtx {
                 board,
