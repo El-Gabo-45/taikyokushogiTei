@@ -212,19 +212,20 @@ pub fn generate_pseudo_legal_moves(board: &Board) -> Vec<Move> {
 /// nodes the buffer already has capacity and nothing is allocated at all.
 pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
     moves.clear();
-    let (color, c) = (board.side_to_move, board.side_to_move as usize);
+    let color = board.side_to_move;
     let (rt, jt, t) = (ray_table(), jump_table(), crate::attack::templates());
-    for i in 0..board.piece_list_len[c] {
-        let sq = board.piece_list[c][i] as usize;
-        if sq == INVALID_SQ as usize {
-            continue;
-        }
-        let cell = board.cells[sq];
-        if cell == EMPTY_CELL {
-            continue;
-        }
+    for &sq16 in crate::attack::moving_piece_list(board, color) {
+        let sq = sq16 as usize;
+        // Compact-list invariant: `piece_list_len` excludes the `INVALID_SQ`
+        // tail left by swap-remove and every live entry names a non-empty
+        // cell. These defensive skips ran once per piece on every node; they
+        // are now assertions and the template table is indexed directly.
+        debug_assert_ne!(sq, INVALID_SQ as usize);
+        let cell = crate::attack::cell_at(board, sq);
+        debug_assert_ne!(cell, EMPTY_CELL);
         let (pt, start) = (cell_piece(cell), moves.len());
-        let tmpl = &t[(pt as usize).min(511)][color as usize];
+        debug_assert!((pt as usize) < 512);
+        let tmpl = crate::attack::template_for(t, pt, color);
         if tmpl.valid {
             crate::attack::fast_piece(
                 crate::attack::FastCtx {
@@ -269,19 +270,20 @@ pub fn generate_pseudo_legal_moves_into(moves: &mut Vec<Move>, board: &Board) {
 /// only — special pieces are rare on the board so the cost is negligible.
 pub fn generate_pseudo_legal_quiets_into(moves: &mut Vec<Move>, board: &Board) {
     moves.clear();
-    let (color, c) = (board.side_to_move, board.side_to_move as usize);
+    let color = board.side_to_move;
     let (rt, jt, t) = (ray_table(), jump_table(), crate::attack::templates());
-    for i in 0..board.piece_list_len[c] {
-        let sq = board.piece_list[c][i] as usize;
-        if sq == INVALID_SQ as usize {
-            continue;
-        }
-        let cell = board.cells[sq];
-        if cell == EMPTY_CELL {
-            continue;
-        }
+    for &sq16 in crate::attack::moving_piece_list(board, color) {
+        let sq = sq16 as usize;
+        // Compact-list invariant: `piece_list_len` excludes the `INVALID_SQ`
+        // tail left by swap-remove and every live entry names a non-empty
+        // cell. These defensive skips ran once per piece on every node; they
+        // are now assertions and the template table is indexed directly.
+        debug_assert_ne!(sq, INVALID_SQ as usize);
+        let cell = crate::attack::cell_at(board, sq);
+        debug_assert_ne!(cell, EMPTY_CELL);
         let (pt, start) = (cell_piece(cell), moves.len());
-        let tmpl = &t[(pt as usize).min(511)][color as usize];
+        debug_assert!((pt as usize) < 512);
+        let tmpl = crate::attack::template_for(t, pt, color);
         if tmpl.valid {
             crate::attack::fast_piece_quiets(
                 crate::attack::FastCtx {
@@ -619,7 +621,7 @@ fn gen_slides(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
 
         for &rsq in &ray[..limit] {
             let target_sq = rsq as usize;
-            let target = board.cells[target_sq];
+            let target = crate::attack::cell_at(board, target_sq);
             if target == EMPTY_CELL {
                 add_move(
                     moves,
@@ -662,7 +664,7 @@ fn gen_jumps_fast(ctx: JumpCtx<'_>, moves: &mut Vec<Move>) {
             continue;
         }
         let nsq_u = nsq as usize;
-        let target = board.cells[nsq_u];
+        let target = crate::attack::cell_at(board, nsq_u);
         if target == EMPTY_CELL {
             add_move(
                 moves,
@@ -718,7 +720,7 @@ fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
     for &d in dirs {
         for &mid_sq in rt.ray_for_color(sq, d, color) {
             let mid = mid_sq as usize;
-            let target = board.cells[mid];
+            let target = crate::attack::cell_at(board, mid);
             if target != EMPTY_CELL {
                 if cell_color(target) != color {
                     add_move(
@@ -736,7 +738,7 @@ fn gen_hooks(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
             }
             for &td in hook_turn_dirs(mv, d) {
                 for &tsq in rt.ray_for_color(mid, td, color) {
-                    let t = board.cells[tsq as usize];
+                    let t = crate::attack::cell_at(board, tsq as usize);
                     if t == EMPTY_CELL {
                         add_move(
                             moves,
@@ -782,7 +784,7 @@ fn gen_area(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
             continue;
         }
         let sq1 = r1 as usize * BOARD_SIZE + c1 as usize;
-        let t1 = board.cells[sq1];
+        let t1 = crate::attack::cell_at(board, sq1);
         if t1 != EMPTY_CELL && cell_color(t1) == color {
             continue;
         }
@@ -810,7 +812,7 @@ fn gen_area(ctx: AreaCtx<'_>, moves: &mut Vec<Move>) {
                 if sq2 == sq {
                     continue;
                 }
-                let t2 = board.cells[sq2];
+                let t2 = crate::attack::cell_at(board, sq2);
                 if t2 != EMPTY_CELL && cell_color(t2) == color {
                     continue;
                 }
@@ -987,7 +989,7 @@ fn gen_range_capture<const MODE: u8>(ctx: SlideCtx<'_>, moves: &mut Vec<Move>) {
         let mut captures_enemy = false;
 
         for &rsq in ray {
-            let target = board.cells[rsq as usize];
+            let target = crate::attack::cell_at(board, rsq as usize);
             if target == EMPTY_CELL {
                 // Pure empty sweep: a quiet move. Only emit it in the stages
                 // that keep quiets; a sweep that already captured something
@@ -1054,7 +1056,7 @@ fn gen_igui(ctx: PieceCtx<'_>, moves: &mut Vec<Move>) {
     let (board, sq, pt, color) = (ctx.board, ctx.sq, ctx.pt, ctx.color);
     for d in 0..NUM_DIRS {
         if let Some(nsq) = step_sq(sq, d, color) {
-            let target = board.cells[nsq];
+            let target = crate::attack::cell_at(board, nsq);
             if target != EMPTY_CELL && cell_color(target) != color {
                 add_igui_move(
                     moves,

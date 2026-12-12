@@ -66,7 +66,10 @@ impl RayTable {
         let packed = self.meta[sq * NUM_DIRS + dir];
         let start = (packed >> 8) as usize;
         let len = (packed & 0xFF) as usize;
-        &self.data[start..start + len]
+        debug_assert!(start + len <= self.data.len());
+        // SAFETY: `meta` and `data` are built together in `new` and never
+        // mutated afterwards, so every packed (start, len) is in range.
+        unsafe { self.data.get_unchecked(start..start + len) }
     }
 
     /// Get ray adjusted for color (Black uses dir directly, White uses opposite).
