@@ -59,15 +59,31 @@
     <TextView style="@style/PanelTitle" android:text="@string/appearance" />
 
     <LinearLayout
+        android:id="@+id/appearance_panel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/panel_bg"
         android:orientation="vertical"
         android:padding="10dp">
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:text="@string/appearance_hint"
+            android:textColor="@color/muted"
+            android:textSize="11sp" />
+
+        <LinearLayout
+            android:id="@+id/theme_gallery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -89,32 +105,80 @@
                 android:saveEnabled="false" />
         </LinearLayout>
 
-        <HorizontalScrollView
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/theme_colors"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="@string/colors" />
+            <Button
+                android:id="@+id/theme_load_file"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_weight="1"
+                android:text="@string/load_theme" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:scrollbars="none">
+            android:orientation="horizontal">
 
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
+            <Button
+                android:id="@+id/theme_export"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="@string/export_theme" />
+            <Button
+                android:id="@+id/theme_copy"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_weight="1"
+                android:text="@string/copy_theme" />
+        </LinearLayout>
 
-                <Button android:id="@+id/theme_colors" style="@style/SmallButton" android:text="@string/colors" />
-                <Button android:id="@+id/theme_export" style="@style/SmallButton" android:text="@string/export_theme" />
-                <Button android:id="@+id/theme_copy" style="@style/SmallButton" android:text="@string/copy_theme" />
-                <Button android:id="@+id/theme_template" style="@style/SmallButton" android:text="@string/copy_template" />
-                <Button android:id="@+id/theme_reset" style="@style/SmallButton" android:text="@string/reset_theme" />
-                <Button android:id="@+id/theme_delete" style="@style/SmallButton" android:text="@string/delete_theme" />
-                <Button android:id="@+id/theme_load_file" style="@style/SmallButton" android:text="@string/load_theme" />
-            </LinearLayout>
-        </HorizontalScrollView>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/theme_template"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="@string/copy_template" />
+            <Button
+                android:id="@+id/theme_reset"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="@string/reset_theme" />
+            <Button
+                android:id="@+id/theme_delete"
+                style="@style/SmallButton"
+                android:layout_width="0dp"
+                android:layout_marginEnd="0dp"
+                android:layout_weight="1"
+                android:text="@string/delete_theme" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/theme_message"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:textColor="@color/muted"
             android:textSize="11sp" />
     </LinearLayout>

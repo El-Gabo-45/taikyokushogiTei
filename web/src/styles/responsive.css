@@ -79,6 +79,30 @@
     gap: 6px;
   }
 
+  /* Match the native toolbar: one row per tool group, side by side and
+     horizontally scrollable, instead of an unpredictable wrap where a label
+     ends up on one line and its control on the next. */
+  header.header > .toolbar {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    inline-size: 100%;
+    padding-block-end: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  header.header > .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  header.header > .toolbar > * {
+    flex: 0 0 auto;
+  }
+  header.header > .toolbar > [role='group'],
+  header.header > .toolbar > .toolbar-group {
+    flex-wrap: nowrap;
+  }
+
   header.header h1 {
     white-space: normal;
     font-size: clamp(1rem, 0.9rem + 1vw, 1.25rem);
@@ -112,7 +136,7 @@
     min-block-size: var(--target-size);
     min-inline-size: var(--target-size);
   }
-  .theme-color-grid input[type='color'] {
+  .theme-color input[type='color'] {
     inline-size: 36px;
     block-size: 36px;
   }

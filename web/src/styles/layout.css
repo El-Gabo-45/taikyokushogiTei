@@ -33,6 +33,11 @@ header.header h1 small {
   flex-wrap: wrap;
 }
 
+/* The native UI uses two tool rows: game controls, then view/theme tools. */
+.toolbar-secondary {
+  margin-block-start: 4px;
+}
+
 .toolbar label {
   font-size: 11px;
   color: var(--muted);

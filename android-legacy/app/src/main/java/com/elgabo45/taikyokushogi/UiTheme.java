@@ -47,6 +47,15 @@ final class UiTheme {
         applyView(context, root, palette, colors);
     }
 
+    /**
+     * Keep a dynamically built view's own background and colours. Used by the
+     * theme gallery and colour swatches, whose fills are palette previews and
+     * must not be replaced by the generic panel/button styling.
+     */
+    static void preserve(View view) {
+        view.setTag(R.id.theme_role, ROLE_NONE);
+    }
+
     private static void applyView(
         Context context,
         View view,

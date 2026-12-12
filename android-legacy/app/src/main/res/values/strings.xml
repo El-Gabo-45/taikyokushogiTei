@@ -60,7 +60,13 @@
     <string name="ready">Ready</string>
 
     <string name="appearance">Appearance</string>
+    <string name="appearance_hint">Pick a theme, then tune its board, pieces and highlights. Changes are saved on this device.</string>
     <string name="theme">Theme</string>
+    <string name="theme_picker_title">Choose a theme</string>
+    <string name="theme_gallery_description">Theme presets</string>
+    <string name="colors_board">Board</string>
+    <string name="colors_pieces">Pieces</string>
+    <string name="colors_highlights">Highlights</string>
     <string name="board_style">Board</string>
     <string name="piece_style">Pieces</string>
     <string name="colors">Colours…</string>

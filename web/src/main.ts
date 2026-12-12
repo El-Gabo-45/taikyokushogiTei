@@ -183,6 +183,7 @@ const COLOR_FIELDS = [
 	"boardLight",
 	"boardDark",
 	"bg",
+	"grid",
 	"pieceLight",
 	"pieceDark",
 	"pieceInk",
@@ -190,10 +191,33 @@ const COLOR_FIELDS = [
 	"pieceBorder",
 	"coord",
 	"select",
+	"legalEmpty",
+	"legalCapture",
+	"lastMove",
+	"hover",
+	"inspect",
 ] as const;
 
-const colorInputId = (key: (typeof COLOR_FIELDS)[number]): string =>
-	`color-${key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+type ColorKey = (typeof COLOR_FIELDS)[number];
+
+const cssKey = (key: ColorKey): string =>
+	key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+const colorInputId = (key: ColorKey): string => `color-${cssKey(key)}`;
+const colorPreviewId = (key: ColorKey): string => `preview-${cssKey(key)}`;
+
+/** CSS colours accepted by the theme schema, including alpha highlights. */
+const CSS_COLOR = /^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-zA-Z]+)$/i;
+
+function isCssColor(value: string): boolean {
+	const trimmed = value.trim();
+	return trimmed.length > 0 && trimmed.length <= 64 && CSS_COLOR.test(trimmed);
+}
+
+/** Paint a compact two-tone preview of a theme. */
+function paintThemeSwatch(element: HTMLElement, theme: Theme): void {
+	element.style.background = `linear-gradient(135deg, ${theme.colors.boardLight} 0 50%, ${theme.colors.boardDark} 50% 100%)`;
+	element.style.borderColor = theme.colors.select;
+}
 
 /** `<input type="color">` only accepts #rrggbb; normalise saved values. */
 function asColorInput(value: string): string {
@@ -220,6 +244,59 @@ function editTheme(mutate: (theme: Theme) => Theme): void {
 	syncAppearance();
 }
 
+/** Colours that make a theme recognisable in the gallery preview. */
+const PREVIEW_COLORS = [
+	"boardLight",
+	"boardDark",
+	"bg",
+	"pieceLight",
+	"pieceDark",
+	"select",
+] as const satisfies ReadonlyArray<ColorKey>;
+
+/** A compact gallery of swatch cards; the active theme is marked by colour. */
+function renderThemeGallery(themes: readonly Theme[], activeId: string): void {
+	const gallery = $("theme-gallery");
+	const signature = themes
+		.map(
+			(t) =>
+				`${t.id}|${t.name}|${t.boardStyle}|${t.pieceStyle}|${PREVIEW_COLORS.map((k) => t.colors[k]).join(",")}`,
+		)
+		.join("~");
+	if (gallery.dataset["signature"] !== signature) {
+		gallery.dataset["signature"] = signature;
+		gallery.replaceChildren(
+			...themes.map((theme) => {
+				const card = document.createElement("button");
+				card.type = "button";
+				card.className = "theme-card";
+				card.dataset["themeId"] = theme.id;
+				card.title = `Use ${theme.name}`;
+				const preview = document.createElement("span");
+				preview.className = "theme-preview";
+				preview.setAttribute("aria-hidden", "true");
+				for (const key of PREVIEW_COLORS) {
+					const cell = document.createElement("span");
+					cell.style.background = theme.colors[key];
+					preview.append(cell);
+				}
+				const label = document.createElement("span");
+				label.className = "theme-card-name";
+				label.textContent = theme.name;
+				card.append(preview, label);
+				return card;
+			}),
+		);
+	}
+	for (const card of gallery.querySelectorAll<HTMLButtonElement>(
+		"button[data-theme-id]",
+	)) {
+		const active = card.dataset["themeId"] === activeId;
+		card.setAttribute("aria-pressed", String(active));
+		card.classList.toggle("is-active", active);
+	}
+}
+
 function syncAppearance(): void {
 	const theme = state.activeTheme;
 	const picker = select("theme-select");
@@ -238,15 +315,23 @@ function syncAppearance(): void {
 	}
 	picker.value = theme.id;
 	$("theme-name").textContent = theme.name;
+	paintThemeSwatch($("theme-swatch"), theme);
+	renderThemeGallery(themes, theme.id);
 	select("board-style-select").value = theme.boardStyle;
 	select("piece-style-select").value = theme.pieceStyle;
 	for (const key of COLOR_FIELDS) {
-		$<HTMLInputElement>(colorInputId(key)).value = asColorInput(
-			theme.colors[key],
-		);
+		const input = $<HTMLInputElement>(colorInputId(key));
+		if (input.type === "color") {
+			input.value = asColorInput(theme.colors[key]);
+		} else {
+			input.value = theme.colors[key];
+		}
+		const preview = document.getElementById(colorPreviewId(key));
+		if (preview) preview.style.background = theme.colors[key];
 	}
 	const custom = state.customThemes.some((t) => t.id === theme.id);
 	const del = $<HTMLButtonElement>("btn-theme-delete");
+	del.disabled = !custom;
 	del.setAttribute("aria-disabled", String(!custom));
 	del.title = custom
 		? "Delete this imported theme"
@@ -387,12 +472,45 @@ select("piece-style-select").addEventListener("change", (event) => {
 		.value as Theme["pieceStyle"];
 	editTheme((t) => ({ ...t, pieceStyle: value }));
 });
+$("theme-gallery").addEventListener("click", (event) => {
+	const card = (event.target as HTMLElement).closest<HTMLButtonElement>(
+		"button[data-theme-id]",
+	);
+	const id = card?.dataset["themeId"];
+	if (id) state.setTheme(id);
+	syncAppearance();
+});
 for (const key of COLOR_FIELDS) {
-	$<HTMLInputElement>(colorInputId(key)).addEventListener("input", (event) => {
-		const value = (event.target as HTMLInputElement).value;
-		editTheme((t) => ({ ...t, colors: { ...t.colors, [key]: value } }));
-	});
+	const input = $<HTMLInputElement>(colorInputId(key));
+	if (input.type === "color") {
+		input.addEventListener("input", (event) => {
+			const value = (event.target as HTMLInputElement).value;
+			editTheme((t) => ({ ...t, colors: { ...t.colors, [key]: value } }));
+		});
+	} else {
+		// Alpha highlights (grid, legal-move markers, last move, hover) are
+		// rgba() values, which <input type="color"> cannot represent. Keep a
+		// text field for them, but preview the colour live as the user types.
+		input.addEventListener("input", (event) => {
+			const value = (event.target as HTMLInputElement).value.trim();
+			const preview = document.getElementById(colorPreviewId(key));
+			if (preview && isCssColor(value)) preview.style.background = value;
+		});
+		input.addEventListener("change", (event) => {
+			const value = (event.target as HTMLInputElement).value.trim();
+			if (!isCssColor(value)) {
+				setThemeMessage(
+					"Use #rrggbb, rgb()/rgba(), or a CSS colour name.",
+				);
+				return;
+			}
+			editTheme((t) => ({ ...t, colors: { ...t.colors, [key]: value } }));
+		});
+	}
 }
+$("btn-theme-load-panel").addEventListener("click", () => {
+	$<HTMLInputElement>("theme-import-file").click();
+});
 $("btn-theme-delete").addEventListener("click", () => {
 	if (state.customThemes.some((t) => t.id === state.settings.theme)) {
 		const name = state.activeTheme.name;

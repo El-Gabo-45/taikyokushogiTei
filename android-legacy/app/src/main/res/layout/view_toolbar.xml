@@ -151,11 +151,16 @@
 
             <TextView style="@style/FieldLabel" android:text="@string/theme" />
 
-            <Spinner
+            <View
+                android:id="@+id/theme_swatch"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_marginEnd="5dp" />
+
+            <Button
                 android:id="@+id/theme_select"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:saveEnabled="false" />
+                style="@style/SmallButton"
+                android:text="@string/theme" />
 
             <Button
                 android:id="@+id/load_theme"

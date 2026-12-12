@@ -9,7 +9,9 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,6 +25,7 @@ import android.text.TextWatcher;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -166,7 +169,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private Spinner aiDepthSelect;
     private TextView colorLabelView;
     private TextView depthLabelView;
-    private Spinner themeSelect;
+    private Button themeSelect;
+    private View themeSwatch;
     private Spinner boardStyleSelect;
     private Spinner pieceStyleSelect;
     private Spinner blackController;
@@ -238,7 +242,6 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     private int analysisGeneration;
     private boolean syncingMode;
     private boolean syncingPlayers;
-    private boolean syncingTheme;
     private boolean syncingStyle;
     private boolean updatingReview;
 
@@ -276,7 +279,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         bindViews();
         loadPrefs();
         currentTheme = resolveTheme(themeId);
-        rebuildThemeSpinner();
+        refreshThemeControls();
         setupSpinners();
         wireButtons();
         setupTextWatchers();
@@ -468,7 +471,8 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         aiDepthSelect = (Spinner) findViewById(R.id.ai_depth);
         colorLabelView = (TextView) findViewById(R.id.color_label_view);
         depthLabelView = (TextView) findViewById(R.id.depth_label_view);
-        themeSelect = (Spinner) findViewById(R.id.theme_select);
+        themeSelect = (Button) findViewById(R.id.theme_select);
+        themeSwatch = findViewById(R.id.theme_swatch);
         boardStyleSelect = (Spinner) findViewById(R.id.board_style_select);
         pieceStyleSelect = (Spinner) findViewById(R.id.piece_style_select);
         blackController = (Spinner) findViewById(R.id.black_controller);
@@ -837,6 +841,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 syncZoomControls();
             }
         });
+        themeSelect.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) { showThemePickerDialog(); }
+        });
         bind(R.id.load_theme, new Runnable() {
             @Override public void run() { showThemeLoadDialog(); }
         });
@@ -876,7 +883,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 themeId = "auto";
                 currentTheme = BoardTheme.resolve("auto");
                 savePrefs();
-                rebuildThemeSpinner();
+                refreshThemeControls();
                 applyActiveTheme();
                 setThemeMessage("Theme reset to Auto.");
             }
@@ -984,17 +991,6 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 if (syncingMode) return;
                 aiDepth = Math.max(0, Math.min(12, position));
                 savePrefs();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) { }
-        });
-        themeSelect.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (syncingTheme) return;
-                if (position < 0 || position >= themeIds.size()) return;
-                themeId = themeIds.get(position);
-                currentTheme = themeList.get(position);
-                savePrefs();
-                applyActiveTheme();
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
@@ -2781,7 +2777,12 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         return BoardTheme.resolve(id);
     }
 
-    private void rebuildThemeSpinner() {
+    /**
+     * Rebuild the theme list, the toolbar swatch/button and the Appearance
+     * gallery. Themes are chosen by tapping a colour card, never by a
+     * check-mark menu, and the active card is marked with an accent ring.
+     */
+    private void refreshThemeControls() {
         themeIds = new ArrayList<>();
         themeList = new ArrayList<>();
         for (BoardTheme theme : BoardTheme.builtins()) {
@@ -2792,19 +2793,209 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             themeIds.add(theme.id);
             themeList.add(theme);
         }
-        List<String> names = new ArrayList<>();
-        for (BoardTheme theme : themeList) names.add(theme.name);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-            this,
-            android.R.layout.simple_spinner_item,
-            names
+        BoardTheme active = findListedTheme(themeId);
+        if (themeSelect != null) {
+            if (active != null) {
+                themeSelect.setText(active.name);
+                themeSelect.setContentDescription("Theme: " + active.name);
+            }
+        }
+        if (themeSwatch != null) {
+            int first = active == null ? 0xFFD8B87A : active.color("boardLight");
+            int second = active == null ? 0xFFD1AE6D : active.color("boardDark");
+            GradientDrawable swatch = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] { first, second }
+            );
+            swatch.setCornerRadius(dp(4));
+            swatch.setStroke(
+                dp(1),
+                pageTheme == null ? 0xFF808080 : pageTheme.border
+            );
+            themeSwatch.setBackgroundDrawable(swatch);
+            themeSwatch.setContentDescription(
+                active == null ? "Theme colours" : active.name + " theme colours"
+            );
+            UiTheme.preserve(themeSwatch);
+        }
+        rebuildThemeGallery();
+    }
+
+    private BoardTheme findListedTheme(String id) {
+        int index = themeIds.indexOf(id);
+        if (index >= 0 && index < themeList.size()) return themeList.get(index);
+        return null;
+    }
+
+    private void rebuildThemeGallery() {
+        LinearLayout gallery = (LinearLayout) findViewById(R.id.theme_gallery);
+        if (gallery == null || themeList.isEmpty()) return;
+        gallery.removeAllViews();
+        gallery.setContentDescription(getString(R.string.theme_gallery_description));
+        addThemeRows(gallery, themeGalleryColumns(), null);
+    }
+
+    /** Card columns adapt to the screen so phones get 3 and tablets up to 6. */
+    private int themeGalleryColumns() {
+        float density = Math.max(1f, getResources().getDisplayMetrics().density);
+        float widthDp = getResources().getDisplayMetrics().widthPixels / density;
+        int columns = Math.round(widthDp / 96f);
+        return Math.max(3, Math.min(6, columns));
+    }
+
+    private void addThemeRows(
+        LinearLayout container,
+        int columns,
+        final AlertDialog[] dismiss
+    ) {
+        LinearLayout row = null;
+        for (int i = 0; i < themeList.size(); i++) {
+            if (i % columns == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                if (i > 0) rowParams.topMargin = dp(4);
+                container.addView(row, rowParams);
+            }
+            View card = createThemeCard(themeList.get(i), dismiss);
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            );
+            cardParams.setMargins(dp(3), dp(2), dp(3), dp(2));
+            row.addView(card, cardParams);
+        }
+        int remainder = themeList.size() % columns;
+        if (row != null && remainder != 0) {
+            for (int i = remainder; i < columns; i++) {
+                View spacer = new View(this);
+                row.addView(spacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
+            }
+        }
+    }
+
+    private View createThemeCard(final BoardTheme theme, final AlertDialog[] dismiss) {
+        boolean active = theme.id.equals(themeId);
+        int fill;
+        int border;
+        if (pageTheme == null) {
+            fill = active ? 0xFF2A2C3A : 0xFF14141F;
+            border = active ? 0xFF6FA8FF : 0xFF3A3D4D;
+        } else {
+            fill = active
+                ? BoardTheme.mix(pageTheme.bg, pageTheme.accent, 0.14f)
+                : pageTheme.bg;
+            border = active ? pageTheme.accent : pageTheme.border;
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(4), dp(4), dp(4), dp(4));
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setContentDescription(
+            (active ? "Selected theme: " : "Use theme: ") + theme.name
         );
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        syncingTheme = true;
-        themeSelect.setAdapter(adapter);
-        int index = themeIds.indexOf(themeId);
-        themeSelect.setSelection(index >= 0 ? index : 0);
-        syncingTheme = false;
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(fill);
+        background.setCornerRadius(dp(6));
+        background.setStroke(active ? dp(2) : dp(1), border);
+        card.setBackgroundDrawable(background);
+        UiTheme.preserve(card);
+
+        // 3×2 miniature: board colours, canvas, pieces and highlight colour.
+        LinearLayout preview = new LinearLayout(this);
+        preview.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(android.graphics.Color.TRANSPARENT);
+        frame.setCornerRadius(dp(3));
+        frame.setStroke(dp(1), pageTheme == null ? 0xFF3A3D4D : pageTheme.border);
+        preview.setBackgroundDrawable(frame);
+        UiTheme.preserve(preview);
+        int[][] cells = {
+            {
+                theme.color("boardLight"),
+                theme.color("boardDark"),
+                theme.color("bg"),
+            },
+            {
+                theme.color("pieceLight"),
+                theme.color("pieceDark"),
+                theme.color("select"),
+            },
+        };
+        for (int[] line : cells) {
+            LinearLayout previewRow = new LinearLayout(this);
+            previewRow.setOrientation(LinearLayout.HORIZONTAL);
+            preview.addView(previewRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            ));
+            for (int color : line) {
+                View cell = new View(this);
+                cell.setBackgroundColor(color);
+                previewRow.addView(cell, new LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    1f
+                ));
+            }
+        }
+        card.addView(preview, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(30)
+        ));
+
+        TextView name = new TextView(this);
+        name.setText(theme.name);
+        name.setTextSize(9f);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setGravity(android.view.Gravity.CENTER);
+        name.setPadding(0, dp(3), 0, 0);
+        name.setTextColor(pageTheme == null ? 0xFFB0B4C4 : pageTheme.muted);
+        card.addView(name);
+
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) {
+                if (dismiss != null && dismiss[0] != null) dismiss[0].dismiss();
+                selectTheme(theme.id);
+            }
+        });
+        return card;
+    }
+
+    private void selectTheme(String id) {
+        int index = themeIds.indexOf(id);
+        if (index < 0 || index >= themeList.size()) return;
+        themeId = id;
+        currentTheme = themeList.get(index);
+        savePrefs();
+        refreshThemeControls();
+        applyActiveTheme();
+    }
+
+    private void showThemePickerDialog() {
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(10), dp(4), dp(10), dp(4));
+        addThemeRows(root, themeGalleryColumns(), holder);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle(R.string.theme_picker_title)
+            .setView(scroll)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create();
+        holder[0] = dialog;
+        dialog.show();
     }
 
     private void applyActiveTheme() {
@@ -2832,11 +3023,18 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         pieceStyleSelect.setSelection(currentTheme.pieceStyle);
         syncingStyle = false;
         View deleteTheme = findViewById(R.id.theme_delete);
-        if (deleteTheme != null) deleteTheme.setEnabled(!BoardTheme.isBuiltin(themeId));
+        if (deleteTheme != null) {
+            boolean custom = !BoardTheme.isBuiltin(themeId);
+            deleteTheme.setEnabled(custom);
+            deleteTheme.setAlpha(custom ? 1f : 0.45f);
+        }
         applyPageTheme();
         if (themeMessage != null) {
             themeMessage.setText("Theme: " + currentTheme.name);
         }
+        // The gallery previews and toolbar swatch must use the page palette of
+        // the theme that was just applied, not the previous one.
+        refreshThemeControls();
     }
 
     /** Repaint the native chrome with the active web theme's page scheme. */
@@ -2863,7 +3061,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         themeId = custom.id;
         currentTheme = custom;
         savePrefs();
-        rebuildThemeSpinner();
+        refreshThemeControls();
         applyActiveTheme();
         setThemeMessage("Theme updated.");
     }
@@ -2878,7 +3076,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         themeId = theme.id;
         currentTheme = theme;
         savePrefs();
-        rebuildThemeSpinner();
+        refreshThemeControls();
         applyActiveTheme();
         setThemeMessage("Loaded theme “" + theme.name + "”.");
         return true;
@@ -2896,7 +3094,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 themeId = "auto";
                 currentTheme = BoardTheme.resolve("auto");
                 savePrefs();
-                rebuildThemeSpinner();
+                refreshThemeControls();
                 applyActiveTheme();
                 setThemeMessage("Custom theme deleted.");
                 return;
@@ -2921,21 +3119,128 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     }
 
     private void showColorsDialog() {
-        final String[] keys = BoardTheme.colorKeys();
-        String[] labels = new String[keys.length];
-        for (int i = 0; i < keys.length; i++) {
-            labels[i] = BoardTheme.colorLabel(keys[i]) + "  " +
-                BoardTheme.hex(currentTheme.color(keys[i]));
-        }
-        new AlertDialog.Builder(this)
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(10), 0, dp(10), dp(4));
+        addColorGroup(root, R.string.colors_board, new String[] {
+            "boardLight", "boardDark", "bg", "grid",
+        }, holder);
+        addColorGroup(root, R.string.colors_pieces, new String[] {
+            "pieceLight", "pieceDark", "pieceInk", "promotedInk", "pieceBorder",
+        }, holder);
+        addColorGroup(root, R.string.colors_highlights, new String[] {
+            "select", "coord", "legalEmpty", "legalCapture", "lastMove",
+            "hover", "inspect",
+        }, holder);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("Theme colours")
-            .setItems(labels, new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface dialog, int which) {
-                    promptColor(keys[which]);
-                }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            .setView(scroll)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create();
+        holder[0] = dialog;
+        dialog.show();
+    }
+
+    /** One titled swatch section in the colour editor. */
+    private void addColorGroup(
+        LinearLayout root,
+        int titleRes,
+        String[] keys,
+        final AlertDialog[] dismiss
+    ) {
+        TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextSize(10f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setAllCaps(true);
+        title.setTextColor(pageTheme == null ? 0xFF8FB4FF : pageTheme.accent2);
+        title.setPadding(dp(2), dp(10), dp(2), dp(3));
+        root.addView(title);
+        for (String key : keys) root.addView(createColorRow(key, dismiss));
+    }
+
+    /** A tappable colour row: live swatch, name and exact CSS value. */
+    private View createColorRow(final String key, final AlertDialog[] dismiss) {
+        final int value = currentTheme.color(key);
+        int surface = pageTheme == null ? 0xFF14141F : pageTheme.bg;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(6), dp(6), dp(6));
+        row.setMinimumHeight(dp(44));
+        row.setClickable(true);
+        row.setFocusable(true);
+        TypedValue selectable = new TypedValue();
+        getTheme().resolveAttribute(
+            android.R.attr.selectableItemBackground,
+            selectable,
+            true
+        );
+        if (selectable.resourceId != 0) {
+            row.setBackgroundResource(selectable.resourceId);
+        }
+        row.setContentDescription(
+            BoardTheme.colorLabel(key) + " " + BoardTheme.hex(value) +
+            ". Tap to edit."
+        );
+
+        View swatch = new View(this);
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(compositeOver(value, surface));
+        fill.setCornerRadius(dp(4));
+        fill.setStroke(dp(1), pageTheme == null ? 0xFF3A3D4D : pageTheme.border);
+        swatch.setBackgroundDrawable(fill);
+        row.addView(swatch, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        TextView label = new TextView(this);
+        label.setText(BoardTheme.colorLabel(key));
+        label.setTextSize(12f);
+        label.setTextColor(pageTheme == null ? 0xFFE0E0E0 : pageTheme.text);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        );
+        labelParams.leftMargin = dp(10);
+        row.addView(label, labelParams);
+
+        TextView hex = new TextView(this);
+        hex.setText(BoardTheme.hex(value));
+        hex.setTextSize(11f);
+        hex.setTypeface(Typeface.MONOSPACE);
+        hex.setTextColor(pageTheme == null ? 0xFF8A8FA8 : pageTheme.muted);
+        row.addView(hex);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) {
+                if (dismiss != null && dismiss[0] != null) dismiss[0].dismiss();
+                promptColor(key);
+            }
+        });
+        return row;
+    }
+
+    /** Flatten a translucent highlight over the panel so its swatch is visible. */
+    private int compositeOver(int color, int background) {
+        int alpha = (color >>> 24) & 0xFF;
+        if (alpha == 0xFF) return color;
+        float t = alpha / 255f;
+        int r = Math.round(
+            ((color >>> 16) & 0xFF) * t +
+            ((background >>> 16) & 0xFF) * (1f - t)
+        );
+        int g = Math.round(
+            ((color >>> 8) & 0xFF) * t +
+            ((background >>> 8) & 0xFF) * (1f - t)
+        );
+        int b = Math.round(
+            (color & 0xFF) * t +
+            (background & 0xFF) * (1f - t)
+        );
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     private void promptColor(final String key) {
