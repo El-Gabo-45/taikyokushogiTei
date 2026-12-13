@@ -499,9 +499,7 @@ for (const key of COLOR_FIELDS) {
 		input.addEventListener("change", (event) => {
 			const value = (event.target as HTMLInputElement).value.trim();
 			if (!isCssColor(value)) {
-				setThemeMessage(
-					"Use #rrggbb, rgb()/rgba(), or a CSS colour name.",
-				);
+				setThemeMessage("Use #rrggbb, rgb()/rgba(), or a CSS colour name.");
 				return;
 			}
 			editTheme((t) => ({ ...t, colors: { ...t.colors, [key]: value } }));

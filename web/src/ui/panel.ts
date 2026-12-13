@@ -362,7 +362,9 @@ function updateInspector(state: GameState): void {
 	const sources = info ? promotedFrom(info.abbrev) : [];
 	setText(
 		"inspect-promoted-from",
-		sources.length ? sources.map((abbrev) => pieceGlyph(abbrev)).join(" · ") : "—",
+		sources.length
+			? sources.map((abbrev) => pieceGlyph(abbrev)).join(" · ")
+			: "—",
 	);
 	setText("inspect-betza", info?.betza ? `Betza: ${info.betza}` : "");
 

@@ -83,16 +83,7 @@ export function diagramRadius(pattern: MovementPattern, cap = 5): number {
 	return Math.max(1, Math.min(cap, radius));
 }
 
-const DIRECTION_NAMES = [
-	"N",
-	"NE",
-	"E",
-	"SE",
-	"S",
-	"SW",
-	"W",
-	"NW",
-] as const;
+const DIRECTION_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
 
 /**
  * Exact movement breakdown, mirroring the native inspector's mono text:
