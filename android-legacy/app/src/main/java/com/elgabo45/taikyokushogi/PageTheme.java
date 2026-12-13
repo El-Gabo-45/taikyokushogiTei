@@ -30,6 +30,7 @@ final class PageTheme {
     final int err;
     final int buttonBg;
     final int buttonFg;
+    final int accentFg;
     final int focus;
 
     private PageTheme(
@@ -48,6 +49,7 @@ final class PageTheme {
         int err,
         int buttonBg,
         int buttonFg,
+        int accentFg,
         int focus
     ) {
         this.id = id;
@@ -65,6 +67,7 @@ final class PageTheme {
         this.err = err;
         this.buttonBg = buttonBg;
         this.buttonFg = buttonFg;
+        this.accentFg = accentFg;
         this.focus = focus;
     }
 
@@ -73,7 +76,7 @@ final class PageTheme {
         0xFF1A1A2E, 0xFF16213E, 0xFF0A0A1A, 0xFF0F3460,
         0xFFF0526C, 0xFF4A90D9, 0xFFE0E0E0, 0xFF8A8FA8,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFF13294B, 0xFFE0E0E0, 0xFFFFD700
+        0xFF13294B, 0xFFE0E0E0, 0xFF08131D, 0xFFFFD700
     );
 
     static final PageTheme LIGHT = new PageTheme(
@@ -81,7 +84,7 @@ final class PageTheme {
         0xFFF4F5F8, 0xFFFFFFFF, 0xFFE8EAF0, 0xFFC8CEDB,
         0xFFC0223C, 0xFF1668B0, 0xFF1B2030, 0xFF5A6070,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFFE3E7EF, 0xFF1B2030, 0xFFA86000
+        0xFFE3E7EF, 0xFF1B2030, 0xFFFFFFFF, 0xFFA86000
     );
 
     static final PageTheme PARCHMENT = new PageTheme(
@@ -89,7 +92,7 @@ final class PageTheme {
         0xFFEFE9D8, 0xFFFAF7EF, 0xFFE6DFCC, 0xFFC9C2B0,
         0xFF2F5D50, 0xFF3578C5, 0xFF272822, 0xFF6A6356,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFFE6DFCC, 0xFF272822, 0xFFC47A2C
+        0xFFE6DFCC, 0xFF272822, 0xFFFFFFFF, 0xFFC47A2C
     );
 
     static final PageTheme MIDNIGHT = new PageTheme(
@@ -97,7 +100,7 @@ final class PageTheme {
         0xFF0B1020, 0xFF141C34, 0xFF070B16, 0xFF2B3A63,
         0xFFFFD166, 0xFF7AA2F7, 0xFFDCE3F5, 0xFF8A99BD,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFF1A2542, 0xFFDCE3F5, 0xFFFFD166
+        0xFF1A2542, 0xFFDCE3F5, 0xFF0B1020, 0xFFFFD166
     );
 
     static final PageTheme FOREST = new PageTheme(
@@ -105,7 +108,7 @@ final class PageTheme {
         0xFF101C14, 0xFF172A1D, 0xFF0A120C, 0xFF2F5137,
         0xFFF2C14E, 0xFF7EE081, 0xFFE4EFDF, 0xFF8BA482,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFF1F3525, 0xFFE4EFDF, 0xFFF2C14E
+        0xFF1F3525, 0xFFE4EFDF, 0xFF101C14, 0xFFF2C14E
     );
 
     static final PageTheme CRIMSON = new PageTheme(
@@ -113,7 +116,7 @@ final class PageTheme {
         0xFF23131A, 0xFF331B25, 0xFF160B10, 0xFF5C2C3A,
         0xFFFF9F68, 0xFFE07A8F, 0xFFF5E3E5, 0xFFA88B83,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFF3D202B, 0xFFF5E3E5, 0xFFFFD166
+        0xFF3D202B, 0xFFF5E3E5, 0xFF23131A, 0xFFFFD166
     );
 
     static final PageTheme SOLAR = new PageTheme(
@@ -121,7 +124,7 @@ final class PageTheme {
         0xFFFDF3DC, 0xFFFFFAF0, 0xFFF0E2C0, 0xFFD8BD82,
         0xFFC47A2C, 0xFF3A8FB7, 0xFF4A3510, 0xFF7A6640,
         0xFF5CB85C, 0xFFE8B84A, 0xFFD9534F,
-        0xFFF0E2C0, 0xFF4A3510, 0xFFC47A2C
+        0xFFF0E2C0, 0xFF4A3510, 0xFFFFFFFF, 0xFFC47A2C
     );
 
     /** Map a web theme's {@code scheme} to its page palette. */

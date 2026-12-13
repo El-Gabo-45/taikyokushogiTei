@@ -56,6 +56,29 @@ final class UiTheme {
         view.setTag(R.id.theme_role, ROLE_NONE);
     }
 
+    /**
+     * Paint a toolbar toggle. Active options use the accent fill and
+     * accent-foreground text, mirroring the web buttons' {@code aria-pressed}
+     * style instead of appending a check mark to the label.
+     */
+    static void applyToggle(
+        Context context,
+        View view,
+        PageTheme palette,
+        boolean active
+    ) {
+        view.setTag(R.id.theme_role, ROLE_BUTTON);
+        if (view instanceof TextView) {
+            ((TextView) view).setTextColor(
+                active ? palette.accentFg : palette.buttonFg
+            );
+        }
+        setBackground(
+            view,
+            active ? activeButton(context, palette) : button(context, palette)
+        );
+    }
+
     private static void applyView(
         Context context,
         View view,
@@ -190,6 +213,28 @@ final class UiTheme {
         states.addState(
             new int[] { },
             shape(context, palette.buttonBg, palette.border, 4f)
+        );
+        return states;
+    }
+
+    private static Drawable activeButton(Context context, PageTheme palette) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(
+            new int[] { android.R.attr.state_pressed },
+            shape(
+                context,
+                BoardTheme.mix(palette.accent, palette.bg, 0.22f),
+                palette.accent,
+                4f
+            )
+        );
+        states.addState(
+            new int[] { -android.R.attr.state_enabled },
+            shape(context, palette.buttonDisabled(), palette.border, 4f)
+        );
+        states.addState(
+            new int[] { },
+            shape(context, palette.accent, palette.accent, 4f)
         );
         return states;
     }

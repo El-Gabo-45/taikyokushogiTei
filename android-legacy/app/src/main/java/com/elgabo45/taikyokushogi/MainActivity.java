@@ -1172,20 +1172,36 @@ public final class MainActivity extends Activity implements BoardView.Listener {
     }
 
     private void updateToggleLabels() {
-        String autoLabel = getString(R.string.auto);
-        autoButton.setText(autoPlay ? autoLabel + " ✓" : autoLabel);
-        kanjiButton.setText(useKanji ? R.string.kanji : R.string.abbr);
-        String legalLabel = getString(R.string.legal);
-        legalButton.setText(showLegal ? legalLabel + " ✓" : legalLabel);
-        String coordsLabel = getString(R.string.coords);
-        coordsButton.setText(showCoords ? coordsLabel + " ✓" : coordsLabel);
-        dragButton.setText(dragMove ? R.string.drag_on : R.string.drag_off);
-        String evalBarLabel = getString(R.string.eval_bar);
-        evalBarButton.setText(showEvalBar ? evalBarLabel + " ✓" : evalBarLabel);
+        setToggleState(autoButton, getString(R.string.auto), autoPlay);
+        setToggleState(
+            kanjiButton,
+            getString(useKanji ? R.string.kanji : R.string.abbr),
+            useKanji
+        );
+        setToggleState(legalButton, getString(R.string.legal), showLegal);
+        setToggleState(coordsButton, getString(R.string.coords), showCoords);
+        setToggleState(
+            dragButton,
+            getString(dragMove ? R.string.drag_on : R.string.drag_off),
+            dragMove
+        );
+        setToggleState(evalBarButton, getString(R.string.eval_bar), showEvalBar);
         evalSideButton.setText(
             "left".equals(evalSide) ? R.string.eval_left : R.string.eval_right
         );
         syncModeControls();
+    }
+
+    /**
+     * Label a toolbar toggle and let colour carry its state, like the web.
+     * No check marks: the active option uses the accent fill.
+     */
+    private void setToggleState(Button button, String label, boolean active) {
+        if (button == null) return;
+        button.setText(label);
+        if (pageTheme != null) {
+            UiTheme.applyToggle(this, button, pageTheme, active);
+        }
     }
 
     private void syncModeControls() {
@@ -1518,6 +1534,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
                 return;
             }
             if (cell != null && cell.color == sideToMove) {
+                // Re-selecting a friendly piece must also refresh the inspector;
+                // otherwise the movement diagram keeps showing the first piece.
+                inspectCell(row, col, cell);
                 select(row, col, cell, -1, -1);
                 return;
             }
@@ -1546,6 +1565,7 @@ public final class MainActivity extends Activity implements BoardView.Listener {
             return;
         }
         if (fromRow == toRow && fromCol == toCol) return;
+        inspectCell(fromRow, fromCol, cell);
         select(fromRow, fromCol, cell, toRow, toCol);
     }
 
@@ -3046,6 +3066,9 @@ public final class MainActivity extends Activity implements BoardView.Listener {
         if (mainScroll != null) mainScroll.setBackgroundColor(pageTheme.bg);
         if (evalBarView != null) evalBarView.setPalette(pageTheme);
         if (scoreChartView != null) scoreChartView.setPalette(pageTheme);
+        // UiTheme.apply() repaints every button with the neutral style, so
+        // re-assert the accent fill on the active toggles.
+        updateToggleLabels();
     }
 
     private void editTheme(BoardTheme edited) {
