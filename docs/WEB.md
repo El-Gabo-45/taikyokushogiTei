@@ -154,17 +154,15 @@ starts in shared mode, the `-monolithic` package includes
 "Frontend not built" page unless `TAIKYOKU_DIST` points at a frontend you
 build yourself). See the README's "Prebuilt binaries".
 
-The compiled frontend (`web/dist/`) is committed in the repository, so you
-can run the server immediately after building — no npm required. Rebuild it
-only after modifying `web/src/`:
+The compiled frontend is not committed. Build it once after cloning so the
+server can serve it:
 
 ```bash
 cd web && npm install && npm run build && cd ..
 ```
 
-> **Note:** `web/dist/` is tracked in git (`!web/dist/` in `.gitignore`). If
-> you clone and the directory is missing, run `cd web && npm install && npm
-> run build` before starting the server.
+Rebuild it after modifying `web/src/`. Release packages, the Docker image
+and the Pages workflow all ship a freshly built frontend.
 
 ## Features
 

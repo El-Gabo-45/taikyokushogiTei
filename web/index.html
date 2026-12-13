@@ -94,7 +94,6 @@
               <option value="ai_vs_ai">AI vs AI</option>
             </select>
           </div>
-          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
           <div role="group" aria-label="Player color" id="color-group">
             <label for="color-select">Play as</label>
             <select id="color-select" aria-label="Player color">
@@ -102,7 +101,6 @@
               <option value="1">White</option>
             </select>
           </div>
-          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
           <div role="group" aria-label="AI depth" id="depth-group">
             <label for="ai-depth">AI</label>
             <select id="ai-depth" aria-label="AI search depth">
@@ -121,7 +119,6 @@
               <option value="12">D12</option>
             </select>
           </div>
-          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
           <button type="button" id="btn-new" aria-label="New game (N)">New Game</button>
           <!-- Shown only when both sides are computer-controlled. -->
           <button type="button" id="btn-start" hidden aria-pressed="false" title="Start or stop an automatic game">▶ Start game</button>
@@ -129,6 +126,14 @@
           <button type="button" id="btn-auto" aria-pressed="false" title="Auto-play (A)">Auto</button>
           <button type="button" id="btn-ai-move" title="Ask the AI to move (Space)">AI Move</button>
           <button type="button" id="btn-analyze" title="Analyze without moving">Analyze</button>
+        </div>
+        <div class="toolbar toolbar-secondary" role="toolbar" aria-label="View and theme controls" aria-controls="board-canvas">
+          <div class="toolbar-group theme-controls" role="group" aria-label="Theme">
+            <label for="theme-select">Theme</label>
+            <span id="theme-swatch" class="theme-swatch" aria-hidden="true"></span>
+            <select id="theme-select" title="Choose a theme" aria-label="Theme"></select>
+            <button type="button" id="btn-theme-load" title="Load a theme from a JSON file" aria-label="Load theme">Load theme…</button>
+          </div>
           <button type="button" id="btn-kanji" aria-pressed="true" title="Kanji / English (K)">Kanji</button>
           <button type="button" id="btn-flip" aria-pressed="false" title="Flip board (F)">Flip</button>
           <button type="button" id="btn-eval-bar" aria-pressed="true" title="Toggle evaluation bar">Eval bar</button>
@@ -137,12 +142,8 @@
           <button type="button" id="btn-coords" aria-pressed="true" title="Show board coordinates">Coords</button>
           <button type="button" id="btn-drag" aria-pressed="true" title="Toggle drag to move pieces">Drag: on</button>
           <button type="button" id="btn-fit" title="Fit the whole board on screen">Fit</button>
-          <select id="theme-select" title="Change theme" aria-label="Theme"></select>
-          <button type="button" id="btn-theme-load" title="Load theme from JSON file" aria-label="Load theme">Load theme</button>
-          <input id="theme-import-file" class="theme-file" type="file" accept=".json,application/json" hidden />
           <button type="button" id="btn-help" aria-label="Open keyboard shortcuts and help">Help</button>
           <a id="repo-link" class="repo-link" href="https://github.com/El-Gabo-45/taikyokushogiTei" target="_blank" rel="noopener noreferrer" aria-label="View source on GitHub">GitHub ↗</a>
-          <span role="separator" aria-orientation="vertical" style="opacity: 0"></span>
           <span class="zoom">
             <label for="zoom-range">Zoom</label>
             <input id="zoom-range" type="range" min="70" max="180" step="5" value="100" aria-label="Board zoom" />
@@ -190,56 +191,81 @@
             <div id="status-msg" class="status-msg info" role="status">—</div>
           </section>
 
-          <section class="panel appearance-panel" aria-label="Appearance and themes">
-            <h2>Appearance <span class="hint" id="theme-name">Auto</span></h2>
-            <div class="engine-tool-row">
-              <button type="button" id="btn-theme-delete" aria-label="Delete the selected custom theme">Delete</button>
-              <span class="hint">Change theme from the selector in the top toolbar.</span>
+          <section id="appearance" class="panel appearance-panel" aria-labelledby="appearance-title">
+            <h2 id="appearance-title">Appearance <span class="hint" id="theme-name">Auto</span></h2>
+            <p class="hint appearance-hint">Pick a theme, then tune its board, pieces and highlights. Changes are saved in this browser.</p>
+
+            <div id="theme-gallery" class="theme-gallery" role="group" aria-label="Theme presets"></div>
+
+            <div class="appearance-styles">
+              <label class="appearance-field" for="board-style-select">Board
+                <select id="board-style-select">
+                  <option value="classic">Classic</option>
+                  <option value="plain">Plain</option>
+                  <option value="contrast">Contrast</option>
+                </select>
+              </label>
+              <label class="appearance-field" for="piece-style-select">Pieces
+                <select id="piece-style-select">
+                  <option value="classic">Wooden</option>
+                  <option value="flat">Flat</option>
+                  <option value="outline">Outline</option>
+                </select>
+              </label>
             </div>
-            <div class="engine-tool-row">
-              <label for="board-style-select">Board</label>
-              <select id="board-style-select">
-                <option value="classic">Classic</option>
-                <option value="plain">Plain</option>
-                <option value="contrast">Contrast</option>
-              </select>
-              <label for="piece-style-select">Pieces</label>
-              <select id="piece-style-select">
-                <option value="classic">Wooden</option>
-                <option value="flat">Flat</option>
-                <option value="outline">Outline</option>
-              </select>
+
+            <div class="theme-actions">
+              <button type="button" id="btn-theme-load-panel" title="Load a theme from a JSON file">Load theme…</button>
+              <button type="button" id="btn-theme-delete" aria-label="Delete the selected custom theme">Delete theme</button>
             </div>
+
             <details class="theme-details">
               <summary>Colours</summary>
-              <div class="theme-color-grid">
-                <label for="color-board-light">Square A <input id="color-board-light" type="color" value="#d8b87a" /></label>
-                <label for="color-board-dark">Square B <input id="color-board-dark" type="color" value="#d1ae6d" /></label>
-                <label for="color-bg">Canvas <input id="color-bg" type="color" value="#0a0a1a" /></label>
-                <label for="color-piece-light">Piece A <input id="color-piece-light" type="color" value="#ddd190" /></label>
-                <label for="color-piece-dark">Piece B <input id="color-piece-dark" type="color" value="#d3ae5f" /></label>
-                <label for="color-piece-ink">Ink <input id="color-piece-ink" type="color" value="#000000" /></label>
-                <label for="color-promoted-ink">Promoted <input id="color-promoted-ink" type="color" value="#b40100" /></label>
-                <label for="color-piece-border">Border <input id="color-piece-border" type="color" value="#000000" /></label>
-                <label for="color-coord">Coords <input id="color-coord" type="color" value="#888888" /></label>
-                <label for="color-select">Selection <input id="color-select" type="color" value="#ffd700" /></label>
-              </div>
-              <p class="hint">Changing a colour saves a custom theme in this browser.</p>
+              <fieldset class="theme-color-group">
+                <legend>Board</legend>
+                <div class="theme-color-grid">
+                  <label class="theme-color" for="color-board-light"><span class="theme-color-name">Square A</span><input id="color-board-light" type="color" value="#d8b87a" /></label>
+                  <label class="theme-color" for="color-board-dark"><span class="theme-color-name">Square B</span><input id="color-board-dark" type="color" value="#d1ae6d" /></label>
+                  <label class="theme-color" for="color-bg"><span class="theme-color-name">Canvas</span><input id="color-bg" type="color" value="#0a0a1a" /></label>
+                  <label class="theme-color" for="color-grid"><span class="theme-color-name">Grid</span><span class="theme-color-preview" id="preview-grid"></span><input id="color-grid" class="theme-color-css" type="text" value="rgba(0, 0, 0, 0.65)" spellcheck="false" autocomplete="off" /></label>
+                </div>
+              </fieldset>
+              <fieldset class="theme-color-group">
+                <legend>Pieces</legend>
+                <div class="theme-color-grid">
+                  <label class="theme-color" for="color-piece-light"><span class="theme-color-name">Piece A</span><input id="color-piece-light" type="color" value="#ddd190" /></label>
+                  <label class="theme-color" for="color-piece-dark"><span class="theme-color-name">Piece B</span><input id="color-piece-dark" type="color" value="#d3ae5f" /></label>
+                  <label class="theme-color" for="color-piece-ink"><span class="theme-color-name">Ink</span><input id="color-piece-ink" type="color" value="#000000" /></label>
+                  <label class="theme-color" for="color-promoted-ink"><span class="theme-color-name">Promoted</span><input id="color-promoted-ink" type="color" value="#b40100" /></label>
+                  <label class="theme-color" for="color-piece-border"><span class="theme-color-name">Border</span><input id="color-piece-border" type="color" value="#000000" /></label>
+                </div>
+              </fieldset>
+              <fieldset class="theme-color-group">
+                <legend>Highlights</legend>
+                <div class="theme-color-grid">
+                  <label class="theme-color" for="color-select"><span class="theme-color-name">Selection</span><input id="color-select" type="color" value="#ffd700" /></label>
+                  <label class="theme-color" for="color-coord"><span class="theme-color-name">Coords</span><input id="color-coord" type="color" value="#888888" /></label>
+                  <label class="theme-color" for="color-legal-empty"><span class="theme-color-name">Legal empty</span><span class="theme-color-preview" id="preview-legal-empty"></span><input id="color-legal-empty" class="theme-color-css" type="text" value="rgba(92, 184, 92, 0.55)" spellcheck="false" autocomplete="off" /></label>
+                  <label class="theme-color" for="color-legal-capture"><span class="theme-color-name">Legal capture</span><span class="theme-color-preview" id="preview-legal-capture"></span><input id="color-legal-capture" class="theme-color-css" type="text" value="rgba(217, 83, 79, 0.55)" spellcheck="false" autocomplete="off" /></label>
+                  <label class="theme-color" for="color-last-move"><span class="theme-color-name">Last move</span><span class="theme-color-preview" id="preview-last-move"></span><input id="color-last-move" class="theme-color-css" type="text" value="rgba(74, 144, 217, 0.45)" spellcheck="false" autocomplete="off" /></label>
+                  <label class="theme-color" for="color-hover"><span class="theme-color-name">Hover</span><span class="theme-color-preview" id="preview-hover"></span><input id="color-hover" class="theme-color-css" type="text" value="rgba(255, 215, 0, 0.20)" spellcheck="false" autocomplete="off" /></label>
+                  <label class="theme-color" for="color-inspect"><span class="theme-color-name">Inspect</span><input id="color-inspect" type="color" value="#4ad9d9" /></label>
+                </div>
+              </fieldset>
             </details>
+
             <details class="theme-details">
-              <summary>Load / share a theme</summary>
-              <div class="engine-tool-row">
-                <button type="button" id="btn-theme-export">Download JSON</button>
-                <button type="button" id="btn-theme-copy">Copy JSON</button>
-                <button type="button" id="btn-theme-reset">Reset</button>
-              </div>
+              <summary>Import / export</summary>
               <label for="theme-import-file">Theme file (.json)</label>
               <input id="theme-import-file" class="theme-file" type="file" accept=".json,application/json" />
               <label for="theme-import-json">Or paste theme JSON</label>
               <textarea id="theme-import-json" class="tsfen-box" spellcheck="false" aria-label="Theme JSON"></textarea>
-              <div class="engine-tool-row">
-                <button type="button" id="btn-theme-import">Load theme</button>
+              <div class="theme-actions">
+                <button type="button" id="btn-theme-import">Load JSON</button>
+                <button type="button" id="btn-theme-export">Download JSON</button>
+                <button type="button" id="btn-theme-copy">Copy JSON</button>
                 <button type="button" id="btn-theme-template">Copy template</button>
+                <button type="button" id="btn-theme-reset">Reset</button>
               </div>
               <p id="theme-message" class="hint" role="status"></p>
               <p class="hint"><button type="button" class="link-button" id="btn-theme-format">Theme format (docs/THEMES.md)</button></p>
@@ -283,6 +309,7 @@
             <div class="info-row"><span class="label">Abbrev</span><span class="value" id="inspect-abbrev">—</span></div>
             <div class="info-row"><span class="label">Value</span><span class="value" id="inspect-value">—</span></div>
             <div class="info-row"><span class="label">Promotion</span><span class="value" id="inspect-promotes">—</span></div>
+            <div class="info-row"><span class="label">Promoted from</span><span class="value" id="inspect-promoted-from">—</span></div>
             <div class="info-row"><span class="label">Betza</span><span class="value" id="inspect-betza">—</span></div>
             <div id="inspect-tags" class="piece-tags"></div>
             <div id="inspect-hint" class="hint">Hover/click any piece to inspect its movement data.</div>

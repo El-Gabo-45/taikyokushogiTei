@@ -110,8 +110,8 @@ jobs:
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: cargo build --release --bins --features server --target ${{ matrix.target }}
 
-      # Rebuild the frontend instead of packaging the committed web/dist —
-      # CI may have green for a dist that no longer matches the sources.
+      # Rebuild the frontend; web/dist is not committed, so never package a
+      # stale local build or assume one exists in a fresh checkout.
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -165,7 +165,7 @@ jobs:
           done
 
           # full and monolithic additionally carry the freshly built web
-          # frontend (rebuilt above, not the committed web/dist).
+          # frontend (rebuilt above, not a stale local web/dist).
           for variant in full monolithic; do
             STAGE="${BASE}-${variant}"
             mkdir -p "$STAGE/web"

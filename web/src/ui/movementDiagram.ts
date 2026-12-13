@@ -83,6 +83,44 @@ export function diagramRadius(pattern: MovementPattern, cap = 5): number {
 	return Math.max(1, Math.min(cap, radius));
 }
 
+const DIRECTION_NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+
+/**
+ * Exact movement breakdown, mirroring the native inspector's mono text:
+ * one line per descriptor (slides, jumps, hook, lion area, range capture,
+ * igui). Returns an empty string when the piece only needs the diagram.
+ */
+export function describeMovementDetails(piece: PieceInfo): string {
+	const pattern = movementPatternFrom(piece);
+	const lines: string[] = [];
+	if (pattern.slides.length) {
+		lines.push(
+			`Slides: ${pattern.slides
+				.map(
+					([dir, range]) =>
+						`${DIRECTION_NAMES[dir] ?? "?"}${range === 0 ? "∞" : range}`,
+				)
+				.join(", ")}`,
+		);
+	}
+	if (pattern.jumps.length) {
+		lines.push(
+			`Jumps: ${pattern.jumps.map(([dr, dc]) => `(${dr},${dc})`).join(" ")}`,
+		);
+	}
+	if (pattern.hook) lines.push(`Hook: ${pattern.hook}`);
+	if (pattern.area > 0) lines.push(`Lion area: ${pattern.area} step(s)`);
+	if (pattern.rangeCapture.length) {
+		lines.push(
+			`Range capture: ${pattern.rangeCapture
+				.map((dir) => DIRECTION_NAMES[dir] ?? "?")
+				.join(", ")}`,
+		);
+	}
+	if (pattern.igui) lines.push("Igui: yes");
+	return lines.join("\n");
+}
+
 /** Short human-readable summary used as the diagram's accessible name. */
 export function describeMovement(pattern: MovementPattern): string {
 	const parts: string[] = [];
@@ -122,6 +160,10 @@ export function createMovementDiagram(
 	svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
 	svg.setAttribute("role", "img");
 	svg.setAttribute("aria-label", `${piece.name}: ${describeMovement(pattern)}`);
+	// Native caps the board at 210dp but shrinks it for short-range pieces
+	// (22dp per square), so small diagrams do not get blown up into coarse
+	// 3×3 grids. Mirror that sizing here.
+	svg.style.width = `min(100%, ${Math.min(210, size)}px)`;
 	svg.classList.add("movement-diagram-svg");
 
 	const title = document.createElementNS(SVG_NS, "title");
@@ -295,6 +337,15 @@ export function createMovementDiagram(
 	if (pattern.igui) symbols.push("igui");
 	legend.textContent = symbols.join(" · ");
 	wrap.appendChild(legend);
+
+	// Mono breakdown under the diagram, same content as the native inspector.
+	const detailsText = describeMovementDetails(piece);
+	if (detailsText) {
+		const details = document.createElement("pre");
+		details.className = "movement-details";
+		details.textContent = detailsText;
+		wrap.appendChild(details);
+	}
 
 	return wrap;
 }

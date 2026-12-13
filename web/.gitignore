@@ -8,9 +8,6 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-# dist is committed — the Rust server serves web/dist at runtime.
-# Remove this line if you want to require `npm run build` after every clone.
-!dist
 dist-ssr
 *.local
 

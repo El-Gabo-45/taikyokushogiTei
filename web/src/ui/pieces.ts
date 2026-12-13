@@ -25,6 +25,11 @@ for (const piece of PIECES.pieces) {
 	PROMOTED_FROM.set(piece.promotes_to, list);
 }
 
+/** Piece codes that promote into `abbrev`, sorted for stable display. */
+export function promotedFrom(abbrev: string): string[] {
+	return [...(PROMOTED_FROM.get(abbrev) ?? [])];
+}
+
 /** Kanji glyph for a piece code; promoted codes strip the leading `+` first. */
 export function pieceGlyph(abbrev: string): string {
 	const base = abbrev.startsWith("+") ? abbrev.slice(1) : abbrev;
@@ -67,6 +72,7 @@ export function renderPieceIndex(
 ): void {
 	const pieces = filterPieces(query);
 	container.replaceChildren();
+	container.classList.remove("is-detail");
 
 	const status = document.createElement("p");
 	status.className = "hint";
@@ -96,6 +102,8 @@ export function renderPieceDetail(
 	onBack: () => void,
 ): void {
 	container.replaceChildren();
+	container.classList.add("is-detail");
+	container.scrollTop = 0;
 
 	const back = document.createElement("button");
 	back.type = "button";
@@ -147,15 +155,19 @@ export function renderPieceDetail(
 		),
 	);
 
-	const promotedFrom = PROMOTED_FROM.get(piece.abbrev);
-	if (promotedFrom?.length) {
+	const sources = promotedFrom(piece.abbrev);
+	if (sources.length) {
 		const links = document.createElement("span");
-		promotedFrom.forEach((abbrev, index) => {
+		sources.forEach((abbrev, index) => {
 			if (index) links.append(", ");
 			links.appendChild(pieceLink(abbrev));
 		});
 		meta.appendChild(addRow("Promoted from", links));
 	}
+
+	meta.appendChild(
+		addRow("Betza", piece.betza ? `Betza: ${piece.betza}` : "—"),
+	);
 
 	const tags: string[] = [];
 	if (piece.slide_directions > 0) tags.push(`${piece.slide_directions} slides`);

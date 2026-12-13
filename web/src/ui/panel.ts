@@ -18,7 +18,7 @@ import {
 	sideName,
 } from "../game/view";
 import { paintMovementDiagram } from "./movementDiagram";
-import { pieceGlyph } from "./pieces";
+import { pieceGlyph, promotedFrom } from "./pieces";
 import { drawToken } from "./renderer";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
@@ -335,6 +335,7 @@ function updateInspector(state: GameState): void {
 		setText("inspect-abbrev", "");
 		setText("inspect-value", "");
 		setText("inspect-promotes", "");
+		setText("inspect-promoted-from", "");
 		setText("inspect-betza", "");
 		setText("inspect-tags", "");
 		setInspectorMovement(null, null);
@@ -357,6 +358,13 @@ function updateInspector(state: GameState): void {
 	setText(
 		"inspect-promotes",
 		info?.promotes_to ? `promotes to ${info.promotes_to}` : "no promotion",
+	);
+	const sources = info ? promotedFrom(info.abbrev) : [];
+	setText(
+		"inspect-promoted-from",
+		sources.length
+			? sources.map((abbrev) => pieceGlyph(abbrev)).join(" · ")
+			: "—",
 	);
 	setText("inspect-betza", info?.betza ? `Betza: ${info.betza}` : "");
 
